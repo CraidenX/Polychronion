@@ -145,7 +145,7 @@ LEGO_FILES.update({'lego_hill': _pk('parts_hilltops') + _pk('parts_hilltops_rock
 _can, _sg = _pk('parts_forest_canopy'), _pk('parts_trees_single'); _tr = {c: _pk(f'parts_trees_{c}') for c in 'abcd'}
 LEGO_FILES.update({'tree_can_oak': _can[0:2], 'tree_can_fir': _can[2:4], 'tree_can_mix': _can[4:6],
     'tree_k_oak': [f for c in 'abcd' for f in _tr[c][0:4]], 'tree_k_fir': _tr['c'][4:8] + _tr['d'][4:8], 'tree_k_olv': [f for c in 'abcd' for f in _tr[c][8:16]],
-    'tree_s_oak': _sg[0:5] + _sg[15:20], 'tree_s_pine': _sg[5:10], 'tree_s_olv': _sg[10:15] + _sg[20:25]})
+    'tree_s_oak': _sg[0:5], 'tree_s_pine': _sg[5:10], 'tree_s_olv': _sg[10:15], 'tree_s_bush': _sg[15:20], 'tree_s_maq': _sg[20:25]})   # K7: виды по отдельности — рощица одного вида с примесью другого
 TREE_PAD, TREE_PB, TREE_AN = 0.2, 0.32, 0.92   # поля под тень (доля ширины с боков, доля высоты снизу), привязка дерева (низ ствола)
 for n, fs in LEGO_FILES.items():
     NV[n] = len(fs)
@@ -213,18 +213,42 @@ Ixx = nd.gaussian_filter(gxi * gxi, 6); Iyy = nd.gaussian_filter(gyi * gyi, 6); 
 iang = 0.5 * np.degrees(np.arctan2(2 * Ixy, Ixx - Iyy)) + 90; iang = (iang + 90) % 180 - 90
 icoh = np.sqrt((Ixx - Iyy) ** 2 + 4 * Ixy ** 2) / (Ixx + Iyy + 1e-9)
 del mi, gyi, gxi, Ixx, Iyy, Ixy
+# K8: хребет ставится всегда — по ближайшему из трёх направлений (h, d1, d2); одиночные вершины и скалы — дополнение (≈ одно на хребет):
+#     отроги у подножия по обе стороны оси (0,5–1 ширины, 60–80 % размера), затухающая цепочка 2–3 вершин на концах хребта, изредка (~15 %) — вершина выше хребта на оси
+AX = {'h': (1.0, 0.0), 'd1': (0.7071, 0.7071), 'd2': (0.7071, -0.7071)}   # (dx, dy): d1 — из верхнего левого в нижний правый, d2 — из нижнего левого в верхний правый
+okx = land & ~lm_block & (saddle < 0.35)
+n_ext = {'отроги': 0, 'концы': 0, 'вершина над хребтом': 0}
 for y, x in sparse(impm, rng.random((H, W)).astype(np.float32), 13, 1.0):
-    a = iang[y, x]; d = ('h' if abs(a) < 25 else ('d1' if a > 0 else 'd2')) if icoh[y, x] > 0.2 else None
-    if d and rng.random() < 0.75: add(y, x, f'lego_ridge_{d}', px=4)
-    else: add(y, x, 'lego_summit', px=4)
+    a = iang[y, x]; d = 'h' if abs(a) < 22.5 else ('d1' if a > 0 else 'd2')
+    add(y, x, f'lego_ridge_{d}', px=4); wr = items[-1][4]; ax, ay = AX[d]; px_, py_ = -ay, ax   # ширина хребта (px карты), ось и перпендикуляр
+    def ext(yy, xx, name, sc):
+        yy, xx = int(round(yy)), int(round(xx))
+        if 0 <= yy < H and 0 <= xx < W and okx[yy, xx]: lo_, hi_ = SIZE[name]; items.append((yy, name, xx, int(rng.integers(NV[name])), round(float(wr * sc), 1))); return True
+        return False
+    side = lambda s_: impm[int(np.clip(y + ay * s_, 0, H - 1)), int(np.clip(x + ax * s_, 0, W - 1))]
+    ends = [sg for sg in (1, -1) if not side(sg * 16) and not side(sg * 24)]
+    if ends and rng.random() < 0.3:   # конец хребта: 2–3 вершины, каждая мельче, наружу по оси
+        sg = ends[0]; sc = 0.75
+        for k_ in range(int(rng.integers(2, 4))):
+            if not ext(y + ay * sg * wr * (0.55 + 0.45 * k_), x + ax * sg * wr * (0.55 + 0.45 * k_), 'lego_summit', sc * 0.85): break
+            sc *= 0.78; n_ext['концы'] += 1
+    elif rng.random() < 0.15:   # вершина выше хребта прямо на оси (y чуть больше — рисуется перед хребтом)
+        if ext(y + 1, x + rng.normal(0, wr * 0.15), 'lego_summit', rng.uniform(0.75, 0.9)): n_ext['вершина над хребтом'] += 1
+    elif rng.random() < 0.85:   # отрог у подножия, по одну из сторон оси
+        sg = 1 if rng.random() < 0.5 else -1; dd = wr * rng.uniform(0.5, 1.0); al = rng.normal(0, wr * 0.25)
+        if ext(y + py_ * sg * dd * 0.6 + ay * al, x + px_ * sg * dd + ax * al, *(('lego_summit', rng.uniform(0.6, 0.8)) if rng.random() < 0.55 else ('lego_rock', rng.uniform(0.4, 0.55)))): n_ext['отроги'] += 1
+print('K8: дополнения хребтов', n_ext)
 # 1б) деревья — три слоя (образец lego_render.py): маска леса вне непроходимых гор с просветами по крупному шуму;
 #     сердцевина (> 6 px от края, не на проходимых горах) — полог, шаг 14; пояс (1,5–7 px) — купы, шаг 8; опушка (до 3 px снаружи) — одиночные, шаг 5, 35 %;
 #     холмы вне леса — редкие кусты и деревья (шаг 14), поля — очень редкие одиночные (шаг 40). Размеры — px экрана при 4×; тени — в атласе (мягкий эллипс на юго-восток)
 rt = np.random.default_rng(23)
 ASP = {n: [Image.open(f).height / Image.open(f).width for f in LEGO_FILES[n]] for n in LEGO_FILES if n.startswith('tree_')}
-def tadd(y, x, name, lo, hi_):   # высокие (кипарисы) — по высоте: не выше ~1,5 ширины набора, иначе одиночный кипарис выше холма
+GRP = {}   # K7: рощица каждого одиночного дерева (id элемента → номер рощицы): прореживание — рощицами целиком
+def tadd(y, x, name, lo, hi_, size=None, grp=None):   # высокие (кипарисы) — по высоте: не выше ~1,5 ширины набора, иначе одиночный кипарис выше холма
     v = int(rt.integers(NV[name])); k = min(1.0, 1.5 / ASP[name][v])
-    items.append((int(y), name, int(x), v, round(float(rt.uniform(lo, hi_) / 4 * k * (1 + 2 * TREE_PAD)), 2)))
+    t = (int(y), name, int(x), v, round(float((size if size is not None else rt.uniform(lo, hi_)) / 4 * k * (1 + 2 * TREE_PAD)), 2))
+    items.append(t)
+    if grp is not None: GRP[id(t)] = grp
 imp_b = impass > 0.5; mtn_b = passable > 0.5
 fz = (m['forest'] | m['conifer']) & land & ~imp_b & ~lm_block & (noise(5, 1, r=rt) > -0.25)
 fd = nd.distance_transform_edt(fz)
@@ -239,12 +263,15 @@ for y, x in sparse(fz & (fd > 1.5) & (fd <= 7), rs(), 8, 1.0):
 # J2: одиночные деревья и кусты — только группами по 3–7 (центр + разброс 2–5 px карты): опушки, берега малых рек (полоса ~4 px),
 #     холмы, окрестности поселений; в открытом поле — редкие группы (≈ одна на 60×60 px); одиночек в чистом поле нет
 okg = land & ~imp_b & ~lm_block & ~nd.binary_dilation(np.load(SP + 'umap/rivers.npy') > 46, iterations=2)   # не на русле (нарисованная река шире маски)
-def group(y, x, name, lo, hi_):
-    n = int(rt.integers(3, 8)); rr = rt.uniform(2, 5)
-    for i in range(n):
-        if i == 0: yy, xx = y, x
-        else: a_ = rt.uniform(0, 2 * np.pi); d_ = rr * np.sqrt(rt.random()); yy, xx = int(round(y + d_ * np.sin(a_) * 0.8)), int(round(x + d_ * np.cos(a_)))
-        if 0 <= yy < H and 0 <= xx < W and okg[yy, xx]: tadd(yy, xx, name, lo, hi_)
+MIX = {'tree_s_oak': 'tree_s_bush', 'tree_s_pine': 'tree_s_oak', 'tree_s_olv': 'tree_s_maq'}   # примесь ~20 %: дубы с кустами, ели с дубами, оливы и кипарисы с маквисом
+NGRP = [0]
+def group(y, x, name, lo, hi_):   # K7: рощица 2–12 деревьев (геометрическое, среднее ≈ 4,5), гуще к центру (σ 2–4 px), крупные — ближе к центру
+    n = int(np.clip(1 + rt.geometric(0.29), 2, 12)); sg_ = rt.uniform(2, 4); NGRP[0] += 1
+    pts_ = [(0.0, 0.0)] + [(rt.normal(0, sg_) * 0.8, rt.normal(0, sg_)) for _ in range(n - 1)]
+    pts_.sort(key=lambda p: p[0] * p[0] + p[1] * p[1]); sizes = sorted(rt.uniform(lo, hi_, n), reverse=True)
+    for (dy_, dx_), sz_ in zip(pts_, sizes):
+        yy, xx = int(round(y + dy_)), int(round(x + dx_))
+        if 0 <= yy < H and 0 <= xx < W and okg[yy, xx]: tadd(yy, xx, MIX.get(name, name) if rt.random() < 0.2 else name, lo, hi_, size=sz_, grp=NGRP[0])
 sp_ = lambda y, x: 'tree_s_pine' if nearmt[y, x] else ('tree_s_olv' if south[y, 0] else 'tree_s_oak')
 ng = {}
 edge = nd.binary_dilation(fz, iterations=3) & ~(fd > 1.5) & okg
@@ -300,9 +327,14 @@ for st_ in ST:
     r_ = CLR.get(st_['type'], 6); x_, y_ = int(st_['x']), int(st_['y']); ys_, xs_ = slice(max(0, y_ - r_), y_ + r_ + 1), slice(max(0, x_ - r_), x_ + r_ + 1)
     clr[ys_, xs_] |= (yy_[ys_] - y_) ** 2 + (xx_[:, xs_] - x_) ** 2 <= r_ * r_
 rv5 = np.random.default_rng(55); flat_ = ~hills_m & (passable < 0.5) & (impass < 0.5)
+GKEEP = {}
 def keep_(t):
     y, name, x = t[0], t[1], t[2]
     if name.startswith(('tree_', 'lego_hill', 'lego_rock')) and clr[y, x]: return False
+    if id(t) in GRP:   # рощица — целиком: остаётся или убирается вся
+        g_ = GRP[id(t)]
+        if g_ not in GKEEP: GKEEP[g_] = rv5.random() < 0.75
+        return GKEEP[g_]
     if name.startswith('tree_'):
         pk = 0.72 if not flat_[y, x] else (0.62 if name.startswith(('tree_can', 'tree_k')) else 0.72)   # рощи на равнинах — ещё реже
         return rv5.random() < pk
@@ -333,7 +365,9 @@ for (by, bx), ts0 in area.items():
             c_ = [t for t in trees_ if t[1].startswith(pref)]
             if c_: break
         rv5.shuffle(c_)
-        for t in c_[:max(1, int(len(trees_) * 0.2))]: drop.add(id(t))
+        for t in c_[:max(1, int(len(trees_) * 0.2))]:
+            drop.add(id(t))
+            if id(t) in GRP: g_ = GRP[id(t)]; drop.update(id(u) for u in ts0 if GRP.get(id(u)) == g_)   # рощица — целиком
 items = [t for t in items if id(t) not in drop]
 print('K5: квадратов выше трети (горы и холмы)', len(OVER), 'из', len(area), '; поселений', len(ST), 'убрано спрайтов', n0 - len(items), '(из них по правилу трети', len(drop), ')')
 items.sort(key=lambda t: t[0])

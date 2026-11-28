@@ -476,7 +476,7 @@ function landmarkAt(cx, cy) {
 }
 function provTip(cx, cy) {
   const t = $('ptip'), lm = landmarkAt(cx, cy), bz = bridgeAt(cx, cy), pz = passAt(cx, cy);
-  if (pz) { const [q, ps] = pz, nm = i => esc(MAPINFO.provs[q[i]][4].replace(/,\s*земля\s*\d+$/, '')); t.innerHTML = `<b>Перевал</b> · ${nm(0)} — ${nm(1)}<br><span class="muted">Владелец: ${ps.owner && FACTIONS[ps.owner] ? esc(fshort(ps.owner)) : '—'} · укрепление: ${ps.fort ? ps.fort : 'нет'}${ps.winterClosed ? ' · зимой закрыт' : ''}</span>`; t.style.left = (cx + 14) + 'px'; t.style.top = (cy + 16) + 'px'; t.classList.remove('hidden'); return; }
+  if (pz) { const [q, ps] = pz, nm = i => esc(MAPINFO.provs[q[i]][4].replace(/,\s*земля\s*\d+$/, '')), mt = RIVS.pm[ps.id] || {}; t.innerHTML = `<b>${mt.name ? esc(mt.name) : 'Перевал'}</b>${mt.name2 ? ` <span class="muted">(${esc(mt.name2)})</span>` : ''}${mt.type ? ` · ${esc(mt.type)}` : ''} · ${nm(0)} — ${nm(1)}${mt.info ? `<br><span class="muted">${esc(mt.info)}</span>` : ''}<br><span class="muted">Владелец: ${ps.owner && FACTIONS[ps.owner] ? esc(fshort(ps.owner)) : '—'} · укрепление: ${ps.fort ? ps.fort : 'нет'}${ps.winterClosed ? ' · зимой закрыт' : ''}</span>`; t.style.left = (cx + 14) + 'px'; t.style.top = (cy + 16) + 'px'; t.classList.remove('hidden'); return; }
   if (bz) { t.innerHTML = `<b>${esc(bz[3] || 'Мост')}</b><br><span class="muted">Каменный мост через большую реку${bz[4] === 'город' ? ' у города' : bz[4] === 'дорога' ? ' на дороге' : ''}: переправа без задержки. Без моста большую реку не перейти.</span>`; t.style.left = (cx + 14) + 'px'; t.style.top = (cy + 16) + 'px'; t.classList.remove('hidden'); return; }
   if (lm) { t.innerHTML = `<b>${esc(lm.name)}</b><br><span class="muted">${esc(lm.info)}</span>`; t.style.left = (cx + 14) + 'px'; t.style.top = (cy + 16) + 'px'; t.classList.remove('hidden'); return; }
   const k = provAt(cx, cy);
@@ -1099,10 +1099,11 @@ function prlFrac() {   // доля готовности тяжёлой част�
   const f = t * 0.6 + p * 0.3 + o * 0.1; return f > 0.999 ? 1 : f;   // 0,6 + 0,3 + 0,1 в плавающей точке — не ровно 1
 }
 // K2: реки — граф (rivers.json, mkrivgraph.py) и мосты (bridges.json)
-const RIVS = { st: 0, lines: [], br: [], st5: [] };
+const RIVS = { st: 0, lines: [], br: [], st5: [], pm: [] };
 function rivLoad() {
   if (RIVS.st || HEADLESS || typeof fetch === 'undefined' || location.protocol === 'file:') return; RIVS.st = 1;
-  Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] }))]).then(([j, b, se]) => {
+  Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] })), fetch('passes.json').then(r => r.json()).catch(() => ({ passes: [] }))]).then(([j, b, se, pm]) => {
+    RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
     for (const e of j.edges) { const a = Float32Array.from(e.p); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < a.length; i += 2) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); } RIVS.lines.push({ a, w: e.w, b: e.b, o: e.o, bb: [x0, y0, x1, y1] }); }
     RIVS.br = b.bridges || []; RIVS.st = 2; VEC.key = ''; RIVS.bh = null; scheduleVector();

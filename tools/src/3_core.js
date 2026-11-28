@@ -40,6 +40,7 @@ function passSync() {
   for (let i = 0; i < Q.length; i++) {
     const q = Q[i], ps = G.passes[i], a = G.prov[q[0]], b = G.prov[q[1]];
     ps.owner = a === b ? a : (ps.owner && (ps.owner === a || ps.owner === b) ? ps.owner : a);
+    const mt = typeof RIVS !== 'undefined' && RIVS.pm && RIVS.pm[i]; if (ps.winterClosed == null && mt && mt.winter) ps.winterClosed = /закрыт/i.test(mt.winter);   // режим зимой — из списка автора (passes.json), иначе по высоте
     if (ps.winterClosed == null && GRID.ok && GRID.hgt) { const c = Math.floor((q[3] + q[5]) / 2 / GRID.C) * GRID.GW + Math.floor((q[2] + q[4]) / 2 / GRID.C); ps.winterClosed = (GRID.hgt[c] || 0) >= PASS_WINTER_H; }
   }
 }
