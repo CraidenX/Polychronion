@@ -1222,7 +1222,7 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
 // за кадр, остальные — в очереди по удалённости от центра экрана; заранее готовятся соседние ступени (ближе и дальше) и кольцо у краёв экрана.
 // Пока куска нужной ступени нет — растянутые куски соседних ступеней (сколько есть), а если нет ничего — живая отрисовка: пустых квадратов нет.
 // Без Worker/OffscreenCanvas — построение в основном потоке в паузах между кадрами. Отсев мелочи: купы — от 3×, одиночные деревья и кусты — от 5×.
-const TCH = { m: new Map(), use: 0, MAX: 360, P: 256, LV: [3, 6, 12], pend: new Set(), q: [], w: null, wst: 0, pre: 0, preN: 0 };
+const TCH = { m: new Map(), use: 0, MAX: 640, P: 256, LV: [3, 6, 12], pend: new Set(), q: [], w: null, wst: 0, pre: 0, preN: 0 };
 function tchShow(m, f) { return m.kd === 2 ? f >= 2 : m.kd === 1 ? f >= 1 : true; }
 function spriteDraw(c0, m, k, vx0, vy0, vx1, vy1) {   // один спрайт в координатах карты на холсте c0 (k — px холста на px карты: для подрезки подножия у берега)
   const sea = WV.mask;
@@ -1350,7 +1350,7 @@ function tchPump() {   // очередь заказов: не больше 4 н�
 function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   const u = geoU(z); if (u <= 0 || ICO.st !== 2 || TSP.st !== 2) return;
   tchSea();
-  const k = dpr * z, P = TCH.P, f = z >= 5 ? 2 : z >= 3 ? 1 : 0, LV = TCH.LV, L = k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12, W2 = TCH.wst === 2;
+  const k = dpr * z, P = TCH.P, f = 2, LV = TCH.LV,   /* отсев мелочи по масштабу отключён: деревья и кусты не появляются и не исчезают при приближении */ L = k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12, W2 = TCH.wst === 2;
   ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.globalAlpha = Math.min(1, u * 8);
   modelsDraw(ctx, vx0, vy0, vx1, vy1);   // модели (Афон) — земля под спрайтами, живьём (монастыри меняются по ходу игры)
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
@@ -1378,7 +1378,7 @@ function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     let any = false;   // подмена: куски соседних ступеней (ближайшая первой), сколько есть
     for (const L2 of [...LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { if (L2 === L) continue;
       const C2 = P / L2, ya = Math.floor(cy * CS / C2), yb = Math.floor(((cy + 1) * CS - 1e-6) / C2), xa = Math.floor(cx * CS / C2), xb = Math.floor(((cx + 1) * CS - 1e-6) / C2);
-      for (const f2 of [f, 2, 1, 0]) { let got = 0; for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (put(L2, f2, x, y, clip)) got++; if (got) { any = true; break; } }
+      for (const f2 of [f]) { let got = 0; for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (put(L2, f2, x, y, clip)) got++; if (got) { any = true; break; } }
       if (any) break; }
     if (!any) {   // нет ничего — участок дальней плитки (там рельеф и деревья уже впечатаны): одна копия вместо живой отрисовки
       const X0 = cx * CS, Y0 = cy * CS; if (true) {   // живьём — так же, как будет выглядеть готовый кусок (дальняя плитка давала «мигание» другой земли)
@@ -1390,7 +1390,7 @@ function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   }
   if (W2) {   // заранее: кольцо у краёв экрана и соседние ступени (на шаг ближе и дальше) для того же вида
     for (let cy = cy0 - 1; cy <= cy1 + 1; cy++) for (let cx = cx0 - 1; cx <= cx1 + 1; cx++) if (cy < cy0 || cy > cy1 || cx < cx0 || cx > cx1) want(L, f, cx, cy, 1e5 + Math.hypot((cx + 0.5) * CS - mx, (cy + 0.5) * CS - my));
-    for (const L2 of LV) { if (L2 === L || Math.abs(Math.log2(L2 / L)) > 1.01) continue; const C2 = P / L2, f2 = L2 > L ? (z * 2 >= 5 ? 2 : z * 2 >= 3 ? 1 : 0) : (z / 2 >= 5 ? 2 : z / 2 >= 3 ? 1 : 0);
+    for (const L2 of LV) { if (L2 === L || Math.abs(Math.log2(L2 / L)) > 1.01) continue; const C2 = P / L2, f2 = 2;
       for (let cy = Math.floor(vy0 / C2); cy <= Math.floor(vy1 / C2); cy++) for (let cx = Math.floor(vx0 / C2); cx <= Math.floor(vx1 / C2); cx++) want(L2, f2, cx, cy, 2e5 + Math.hypot((cx + 0.5) * C2 - mx, (cy + 0.5) * C2 - my)); }
     tchPump(); if (TCH.q.length || TCH.pend.size) pending = true;
   }

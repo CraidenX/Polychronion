@@ -43,12 +43,13 @@ R0 = 15
 out, meta, log = [], [], []
 for k, p in enumerate(HP):
     x0, y0 = (p['x'], p['y']) if 'x' in p else ((p['lon'] - L0) * SXF, (P0 - p['lat']) * SYF)
-    cand = []
+    kind = p.get('kind', 'pass'); cand = []
+    # ущелье и теснина — не седловина хребта: только к дороге (ниже)
     for yy in range(int(y0) - R0, int(y0) + R0 + 1, 1):
         for xx in range(int(x0) - R0, int(x0) + R0 + 1, 1):
             if (xx - x0) ** 2 + (yy - y0) ** 2 > R0 * R0 or not (0 <= yy < H and 0 <= xx < W) or not land[yy, xx]: continue
             sc, d, hi, lo = saddle(xx, yy)
-            if hi > 8 and lo < 0: cand.append((sc + (25 if road[yy, xx] else 0) - 0.4 * np.hypot(xx - x0, yy - y0), xx, yy, d))
+            if kind == 'pass' and hi > 8 and lo < 0: cand.append((sc + (25 if road[yy, xx] else 0) - 0.4 * np.hypot(xx - x0, yy - y0), xx, yy, d))
     if cand: _, x, y, d = max(cand); how = 'седловина' + (' на дороге' if road[y, x] else '')
     else:
         ry, rx = np.nonzero(road[max(0, int(y0) - R0):int(y0) + R0 + 1, max(0, int(x0) - R0):int(x0) + R0 + 1])
@@ -59,9 +60,13 @@ for k, p in enumerate(HP):
     for s in range(6, 40, 2):   # стороны: провинции вдоль «низкой» оси
         a = a or int(at(pid, x - dx * s, y - dy * s)); b = b or int(at(pid, x + dx * s, y + dy * s))
         if a and b and a != b: break
+    if not a: a = b
+    if not b: b = a   # с одной стороны — край карты или море: перевал внутри одной провинции
     e1 = (int(round(x - dx * 4)), int(round(y - dy * 4))); e2 = (int(round(x + dx * 4)), int(round(y + dy * 4)))
     out.append([max(0, a - 1), max(0, b - 1), x, y, *e1, *e2])
-    meta.append({'name': p.get('name', ''), 'name2': p.get('name2', ''), 'type': p.get('type', ''), 'winter': p.get('winter', ''), 'info': p.get('info', ''), 'snap': how})
+    KIND = {'pass': 'горный перевал', 'gorge': 'речное ущелье', 'defile': 'теснина'}; WIN = {'closed': 'закрыт зимой', 'hard': 'зимой труднопроходим', 'open': 'открыт зимой'}
+    meta.append({'name': p.get('name', ''), 'name2': p.get('name2', p.get('alt', '')), 'type': KIND.get(kind, kind), 'winter': WIN.get(p.get('winter', ''), p.get('winter', '')),
+                 'winterCode': p.get('winter', ''), 'region': p.get('region', ''), 'info': p.get('info', p.get('note', '')), 'snap': how})
     log.append(f"{p.get('name', k)}: {how}, сдвиг {np.hypot(x - x0, y - y0):.1f} px, стороны {a - 1}/{b - 1}" + ('  (одна провинция — проверить)' if a == b else ''))
 old = json.load(open(SP + 'umap/passes_orig.json' if os.path.exists(SP + 'umap/passes_orig.json') else SP + 'umap/passes.json'))
 if not DRY and not os.path.exists(SP + 'umap/passes_orig.json'): json.dump(old, open(SP + 'umap/passes_orig.json', 'w'))
@@ -74,7 +79,10 @@ if not DRY:
     json.dump({'_': 'Перевалы для подсказок (mkpasses.py, порядок как в MAPINFO.passes)', 'passes': meta}, open(OUT + '/passes.json', 'w'), ensure_ascii=False, separators=(',', ':'))
     MI['passes'] = [[q[0], q[1], q[4], q[5], q[6], q[7]] for q in out]
     pairs = {(min(q[0], q[1]), max(q[0], q[1])) for q in out if q[0] != q[1]}
-    for e in MI['padj']:
-        if (min(e[0], e[1]), max(e[0], e[1])) in pairs and e[2] == 'land': e[2] = 'pass'
+    oldp = {(min(q[0], q[1]), max(q[0], q[1])) for q in old}
+    for e in MI['padj']:   # новый список заменяет старый: связи старых перевалов без пары — снова обычные
+        k_ = (min(e[0], e[1]), max(e[0], e[1]))
+        if k_ in pairs and e[2] == 'land': e[2] = 'pass'
+        elif k_ in oldp and k_ not in pairs and e[2] == 'pass': e[2] = 'land'
     json.dump(MI, open(SP + 'mapinfo3.json', 'w'), ensure_ascii=False)
 print('перевалов', len(out), '\n' + '\n'.join(log), '\nстарых без пары:', len(un), '→ tools/passes_unmatched.txt')
