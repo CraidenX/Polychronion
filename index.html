@@ -167,7 +167,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 112, "date": "28.11.2026 23:47"};
+const GAME_VERSION = {"v": 113, "date": "04.12.2026 06:56"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -3729,7 +3729,7 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     if (t.width < tw || t.height < th) { t.width = Math.max(t.width, tw); t.height = Math.max(t.height, th); }
     const c = t.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, tw, th); c.imageSmoothingQuality = 'high';
     c.drawImage(tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, tw, th);
-    if (WV.mask) {   // подножие — по берегу (мягкий край), с 50 % высоты вниз
+    if (false) {   // L3: обрезка по берегу — уже в атласе (place() в mkterrain_sprites.py)
       const m2 = TL.m2 || (TL.m2 = document.createElement('canvas')); if (m2.width < tw || m2.height < th) { m2.width = Math.max(m2.width, tw); m2.height = Math.max(m2.height, th); }
       const mc = m2.getContext('2d'); mc.globalCompositeOperation = 'source-over'; mc.clearRect(0, 0, tw, th); mc.drawImage(seaBlur(), x0 / 2, y0 / 2, w / 2, h / 2, 0, 0, tw, th);
       const gr = mc.createLinearGradient(0, th * 0.4, 0, th * 0.55); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)');
@@ -5285,11 +5285,19 @@ function showIntro() {
   });
 }
 async function startNew() { newGame(); enterGame(); await showIntro(); await runPrologue(); save(); renderAll(); }
+// кнопки титула недоступны, пока карта не готова (иначе — чёрный экран): та же готовность, что у полоски «Карта готова»
+function titleReady() { if (HEADLESS || location.protocol === 'file:') return true; const tl = document.getElementById('tload'); return !!(tl && tl.classList.contains('done')); }
+function titleLock() {
+  const r = titleReady();
+  for (const id of ['tNew', 'tCont']) { const b = document.getElementById(id); if (!b) continue; b.disabled = !r; b.title = r ? '' : 'Карта ещё загружается…'; b.style.opacity = r ? '' : '0.45'; b.style.cursor = r ? '' : 'wait'; }
+  if (!r) setTimeout(titleLock, 200);
+}
 function boot() {
   if (typeof GAME_VERSION !== 'undefined' && $('tver')) $('tver').textContent = versionText(GAME_VERSION);
   $('titlebtns').innerHTML = `<button class="main" id="tNew">Новая игра</button>${hasSave() ? '<button id="tCont">Продолжить</button>' : ''}`;
-  $('tNew').onclick = startNew;
-  if ($('tCont')) $('tCont').onclick = () => { if (load()) enterGame(); };
+  $('tNew').onclick = () => { if (!titleReady()) return; startNew(); };
+  if ($('tCont')) $('tCont').onclick = () => { if (!titleReady()) return; if (load()) enterGame(); };
+  titleLock();
   document.addEventListener('keydown', e => {
     if (!G || !$('modal').classList.contains('hidden') || !$('battle').classList.contains('hidden') || $('app').classList.contains('hidden')) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
