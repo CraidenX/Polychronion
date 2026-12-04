@@ -1585,7 +1585,7 @@ function paintVector() {
       ctx.lineCap = 'round';
       for (const q of M.passes) {
         if (Math.max(q[2], q[4]) < vx0 - 20 || Math.min(q[2], q[4]) > vx1 + 20 || Math.max(q[3], q[5]) < vy0 - 20 || Math.min(q[3], q[5]) > vy1 + 20) continue;
-        const dx = q[4] - q[2], dy = q[5] - q[3], L = Math.hypot(dx, dy) || 1, ext = Math.max(7, (26 - L) / 2), ex = dx / L * ext, ey = dy / L * ext;   // тропа выходит за края хребта (не короче 26 px)
+        const dx = q[4] - q[2], dy = q[5] - q[3], L = Math.hypot(dx, dy) || 1, ext = 0, ex = dx / L * ext, ey = dy / L * ext;   // тропа выходит за края хребта (не короче 26 px)
         ctx.beginPath(); ctx.moveTo(q[2] - ex, q[3] - ey); ctx.lineTo(q[4] + ex, q[5] + ey);
         ctx.setLineDash([]); ctx.strokeStyle = pc[1]; ctx.lineWidth = Math.max(5.5 / z, 2.2); ctx.stroke();
         ctx.setLineDash([Math.max(5 / z, 2.2), Math.max(3.5 / z, 1.5)]); ctx.strokeStyle = pc[0]; ctx.lineWidth = Math.max(3 / z, 1.2); ctx.stroke();

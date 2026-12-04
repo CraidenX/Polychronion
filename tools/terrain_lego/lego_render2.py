@@ -1,0 +1,145 @@
+# Сборка рельефа из деталей на настоящей земле игры (плитки hi_wc2c)
+import sys, glob, json, numpy as np
+from PIL import Image
+from scipy import ndimage as nd
+R='/home/claude/repo/Polychronion/'
+X0,Y0,X1,Y1=map(int,sys.argv[1:5]); OUT=sys.argv[5]; K=int(sys.argv[6]) if len(sys.argv)>6 else 3          # пикселей экрана на пиксель карты
+rng=np.random.default_rng(4)
+# земля
+T=512; tiles={}
+big=Image.new('RGB',((X1-X0)*2,(Y1-Y0)*2))
+for tx in range(X0//T,(X1-1)//T+1):
+    for ty in range(Y0//T,(Y1-1)//T+1):
+        try: im=Image.open(f'{R}hi_wc2c/{tx}_{ty}.jpg')
+        except FileNotFoundError: continue
+        big.paste(im,((tx*T-X0)*2,(ty*T-Y0)*2))
+G=big.resize(((X1-X0)*K,(Y1-Y0)*K),Image.LANCZOS).convert('RGBA')
+Ga=np.asarray(G.convert('RGB')).astype(np.float32)
+M=np.load(R+'tools/umap/masks.npz'); land=M['land']
+h=np.asarray(Image.open(R+'tools/terrain/height.png')).astype(np.float32); h=nd.gaussian_filter(h,3)
+hn=np.clip((h-np.percentile(h[land],5))/(np.percentile(h[land],99.5)-np.percentile(h[land],5)),0,1)
+ridge=nd.binary_dilation(M['ridge'],iterations=1)|M['mtn']
+hi=nd.gaussian_filter(hn,12)>0.42
+imp=(ridge&hi)[Y0:Y1,X0:X1]
+mtn=(((hn>0.33)|ridge)&~(ridge&hi))[Y0:Y1,X0:X1]
+hill=((hn>0.14)&(hn<=0.33)&~ridge)[Y0:Y1,X0:X1]
+forest=(M['forest']|M['conifer'])[Y0:Y1,X0:X1]&~imp
+land=land[Y0:Y1,X0:X1]; imp&=land; mtn&=land; hill&=land; forest&=land
+def load(n): return [Image.open(f) for f in sorted(glob.glob(f'art/{n}/peak_*.png'), key=lambda s:int(s.split('_')[-1][:-4]))]
+SUM=load('parts_summits'); RG=load('parts_ridges_a'); RD=open('art/parts_ridges_a/dirs.txt').read().split()
+RGD={d:[r for r,dd in zip(RG,RD) if dd==d] for d in ('h','d1','d2')}; ROCK=load('parts_rocks'); HILL=load('parts_hilltops')+load('parts_hilltops_rocky')
+TR=[load(f'parts_trees_{c}') for c in 'abcd']
+SG=load('parts_trees_single'); CAN=load('parts_forest_canopy')
+S_OAK,S_PINE,S_OLV,S_BUSH,S_MAQ=SG[0:5],SG[5:10],SG[10:15],SG[15:20],SG[20:25]
+OAK=[t for s in TR for t in s[0:4]]; FIR=TR[2][4:8]+TR[3][4:8]; OLIVE=[t for s in TR for t in s[8:12]]; CYP=[t for s in TR for t in s[12:16]]
+def ground_at(x,y,r=12):
+    y0,y1,x0,x1=max(0,y-r),y+r,max(0,x-r*2),x+r*2
+    p=Ga[y0:y1,x0:x1].reshape(-1,3); return p.mean(0) if len(p) else Ga.reshape(-1,3).mean(0)
+def tint(sp,gc,base=0.55,top=0.12,snow=True):
+    a=np.asarray(sp).astype(np.float32); rgb=a[...,:3]; h=a.shape[0]
+    t=np.linspace(top,base,h)[:,None]
+    lum=rgb@np.array([0.3,0.59,0.11]); tgt=gc*(lum/(gc@np.array([0.3,0.59,0.11])+1e-6))[...,None]
+    if snow: t=t*(1-np.clip((lum-200)/40,0,1))
+    out=rgb*(1-t[...,None])+tgt*t[...,None]
+    return Image.fromarray(np.dstack([np.clip(out,0,255),a[...,3]]).astype(np.uint8),'RGBA')
+def fade_bottom(sp,frac=0.3):
+    a=np.asarray(sp).astype(np.float32); h=a.shape[0]
+    f=np.clip((1-np.linspace(0,1,h))/frac,0,1)[:,None]
+    n=nd.gaussian_filter(rng.standard_normal(a.shape[:2]),2.5); n=(n-n.min())/(n.max()-n.min())
+    a[...,3]*=np.clip(f*(0.6+0.8*n),0,1); return Image.fromarray(a.astype(np.uint8),'RGBA')
+def sparse(mask,mind,jit=0.6):
+    ys,xs=np.nonzero(mask); o=rng.permutation(len(ys)); taken=[]
+    grid={}
+    for i in o:
+        y,x=ys[i],xs[i]; cy,cx=y//mind,x//mind; ok=True
+        for dy in(-1,0,1):
+            for dx in(-1,0,1):
+                for (ty,tx) in grid.get((cy+dy,cx+dx),[]):
+                    if (y-ty)**2+(x-tx)**2<mind**2: ok=False;break
+                if not ok:break
+            if not ok:break
+        if ok: taken.append((y,x)); grid.setdefault((cy,cx),[]).append((y,x))
+    return taken
+items=[]
+def put(lst,y,x,w,kind):
+    items.append((y*K,x*K,lst[rng.integers(len(lst))],w,kind))
+# ---------- непроходимые: составные массивы по оси хребта ----------
+from skimage.morphology import skeletonize
+from massif import compose
+SC=float(sys.argv[7]) if len(sys.argv)>7 else 0.75          # общий масштаб всех объектов
+sk=skeletonize(nd.binary_closing(imp,iterations=2)&imp)
+sky,skx=np.nonzero(sk); skp=np.stack([sky,skx],1)
+dsk=nd.distance_transform_edt(~sk)
+def seg_info(y,x,r=11):
+    d2=((skp-[y,x])**2).sum(1); P=skp[d2<r*r]
+    if len(P)<4: return 0.0,4.0
+    c=np.cov(P[:,1],P[:,0]); ev,evec=np.linalg.eigh(c); v=evec[:,1]
+    return np.arctan2(v[1],v[0]), max(4.0,2*np.sqrt(ev[1])*1.9)
+for y,x in sparse(sk,14):
+    ang,ext=seg_info(y,x)
+    if abs(ang)>np.pi/2: ang-=np.sign(ang)*np.pi
+    ang=float(np.clip(ang,-0.55,0.55))                         # круче 30° — сплющиваем (вид под 45°)
+    bw=145*SC; L=ext*K/bw*1.0
+    im,(ax,ay)=compose(SUM,rng,n=int(np.clip(L*2.2,3,9)),length=L,angle=ang,base_w=bw)
+    items.append((y*K,x*K,(im,ax,ay),0,'massif'))
+spur=imp&(dsk>6)
+for y,x in sparse(spur,12):                                    # отроги: малые массивы в стороне от оси
+    im,(ax,ay)=compose(SUM,rng,n=int(rng.integers(2,4)),length=0.6,angle=rng.uniform(-0.4,0.4),base_w=110*SC)
+    items.append((y*K,x*K,(im,ax,ay),0,'massif'))
+for y,x in sparse(imp&(rng.random(imp.shape)<0.3),9): put(ROCK,y,x,rng.uniform(30,45)*SC,'rock')
+# ---------- проходимые: группа «бугор + 2–4 скалы», реже ----------
+for y,x in sparse(mtn,30):
+    put(HILL,y,x,rng.uniform(95,130)*SC,'hill')
+    for j in range(rng.integers(2,5)):
+        put(ROCK,int(y+rng.normal(0,3)),int(x+rng.normal(0,7)),rng.uniform(40,65)*SC*(1 if j==0 else 0.75),'rock')
+for y,x in sparse(mtn&(nd.gaussian_filter(rng.standard_normal(mtn.shape),3)>0.4),18): put(FIR,y,x,rng.uniform(34,46)*SC,'tree')
+for y,x in sparse(hill,34):
+    for j in range(rng.integers(2,4)):
+        dy,dx=rng.normal(0,4),rng.normal(0,8)
+        put(HILL,int(y+dy),int(x+dx),rng.uniform(70,110)*SC*(1 if j==0 else 0.75),'hill')
+fz=forest&~imp&(nd.gaussian_filter(rng.standard_normal(forest.shape),5)>-0.25)
+fd=nd.distance_transform_edt(fz)
+south=np.mgrid[Y0:Y1,X0:X1][0]>870
+nearmt=nd.binary_dilation(mtn|imp,iterations=6)
+for y,x in sparse(fz&(fd>6)&~mtn,14):                      # сердцевина — плотный полог
+    i=rng.integers(len(CAN)); kind=CAN[2:4] if nearmt[y,x] else (CAN[0:2] if not south[y,x] else CAN[4:6])
+    put(kind,y,x,rng.uniform(95,130)*SC,'tree')
+for y,x in sparse(fz&(fd>1.5)&(fd<=7),8):              # пояс — купы
+    lst=FIR if nearmt[y,x] else (OLIVE+CYP if south[y,x] and rng.random()<0.6 else OAK)
+    put(lst,y,x,rng.uniform(40,56)*SC,'tree')
+def grove(y,x,lst,mx=12):
+    n=min(mx,1+int(rng.geometric(0.22)))                     # 2..12, чаще 3–5
+    sig=1.2+0.5*np.sqrt(n)
+    pts=sorted([(rng.normal(0,sig*0.6),rng.normal(0,sig)) for _ in range(n)],key=lambda p:p[0]*p[0]+p[1]*p[1])
+    main=lst[rng.integers(len(lst))]
+    for i,(dy,dx) in enumerate(pts):
+        sp=main if rng.random()<0.8 else lst[rng.integers(len(lst))]
+        w=rng.uniform(18,28)*SC*(1.15-0.35*i/max(n-1,1))
+        items.append(((y+dy)*K,(x+dx)*K,sp,w,'tree'))
+edge=nd.binary_dilation(fz,iterations=3)&~(fd>1.5)&land&~imp
+for y,x in sparse(edge&(rng.random(edge.shape)<0.15),13):
+    grove(y,x,S_PINE if nearmt[y,x] else (S_OLV+S_MAQ if south[y,x] else S_OAK+S_BUSH),8)
+hb=hill&~fz
+for y,x in sparse(hb&(rng.random(hb.shape)<0.12),30):
+    grove(y,x,S_MAQ+S_OLV if south[y,x] else S_BUSH+S_OAK)
+pl=land&~fz&~hill&~mtn&~imp
+for y,x in sparse(pl&(rng.random(pl.shape)<0.02),45):
+    grove(y,x,S_OAK+S_BUSH if not south[y,x] else S_OLV+CYP[:0]+S_MAQ)
+import os
+if os.environ.get('LM'):
+    lx,ly,lr=map(float,os.environ['LM'].split(','))
+    items=[it for it in items if ((it[1]/K+X0-lx)**2+((it[0]/K+Y0-ly)*1.4)**2)>lr*lr]
+items.sort(key=lambda t:t[0])
+for y,x,sp,w,kind in items:
+    if kind=='massif':
+        im,ax,ay=sp; gc=ground_at(int(x),int(y)); im=tint(im,gc,0.30,0.04)
+        G.alpha_composite(im,(int(x-ax),int(y-ay))); continue
+    sp=sp.resize((int(w),max(1,int(sp.height*w/sp.width))),Image.LANCZOS)
+    gc=ground_at(int(x),int(y))
+    if kind=='sum': sp=fade_bottom(tint(sp,gc,0.35,0.05),0.28); anc=0.85
+    elif kind=='rock': sp=fade_bottom(tint(sp,gc,0.45,0.1),0.25); anc=0.85
+    elif kind=='hill': sp=tint(sp,gc,0.55,0.25,False); anc=0.6
+    else: sp=tint(sp,gc,0.25,0.05,False); anc=0.92
+    G.alpha_composite(sp,(int(x-sp.width/2),int(y-sp.height*anc)))
+G.convert('RGB').save(OUT,quality=88)
+from collections import Counter; print(Counter(k for *_,k in items))
