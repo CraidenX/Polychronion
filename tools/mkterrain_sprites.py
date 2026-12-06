@@ -240,7 +240,8 @@ for y, x in sparse(skm & ~valley, rng.random((H, W)).astype(np.float32), 15, 1.0
 #     над осью 25 % (×1,2–1,4, поверх), отрог 35 % (сбоку 0,3–0,6 ширины, ×0,6–0,8), затухающий конец 25 % (2–3 вершины ×0,75), предгорье 15 % (у снежных: 1–2 бесснежные ×0,5–0,6)
 NSING = {'над осью': 0, 'отрог': 0, 'конец': 0, 'предгорье': 0}
 def singles(y, x, ang, L, bw, base, low, snowy):
-    if rng.random() > 0.8: return
+    if rng.random() > 0.5: return   # N3: вероятность 0,5, размеры ×0,85
+    bw = bw * 0.85
     r = rng.random(); ca, sa = np.cos(ang), np.sin(ang); half = L * bw * 0.45
     def put(name, yy, xx, w, dy=0.0):
         yy, xx = int(round(yy)), int(round(xx))
@@ -288,6 +289,7 @@ from skimage.morphology import skeletonize as _skel
 TILTS = (-30, -15, 0, 15, 30); MV = 3   # наклоны библиотеки (°; + — ось опускается вправо) и вариантов на ячейку
 imm = nd.binary_closing(impm, iterations=2) & land; skel_ = _skel(imm)
 sky, skx = np.nonzero(skel_); skD = nd.distance_transform_edt(~skel_)
+COVK = {}
 MAS = []; SNG = []   # (y, x, n, наклон, ширина вершины в px карты, отрог?)
 def axis_at(y, x, r=11):
     sel = (np.abs(skx - x) <= r) & (np.abs(sky - y) <= r); px_, py_ = skx[sel] - x, sky[sel] - y; d_ = px_ * px_ + py_ * py_ <= r * r; px_, py_ = px_[d_], py_[d_]
@@ -425,36 +427,8 @@ def keep_(t):
         pk = 0.72 if not flat_[y, x] else (0.62 if name.startswith(('tree_can', 'tree_k')) else 0.72)   # рощи на равнинах — ещё реже
         return rv5.random() < pk
     return True
-n0 = len(items); items = [t for t in items if keep_(t)]
-# не больше трети суши под рельефом и лесом в квадрате 200×200 px: площадь — объединение «пятен» спрайтов (эллипс 0,8 × 0,5 ширины над точкой);
-# если больше — прореживаем деревья квадрата (сначала одиночные, потом купы и полог) по 20 % за проход
-from PIL import ImageDraw as _ID
-B = 200; area = {}; drop = set(); OVER = []
-for t in items: area.setdefault((t[0] // B, t[2] // B), []).append(t)
-def cover(ts, by, bx):
-    im_ = Image.new('L', (B, B), 0); d_ = _ID.Draw(im_)
-    for t in ts:
-        if id(t) in drop: continue
-        cx_, cy_, w_ = t[2] - bx * B, t[0] - by * B - 0.2 * t[4], t[4]
-        d_.ellipse((cx_ - 0.4 * w_, cy_ - 0.25 * w_, cx_ + 0.4 * w_, cy_ + 0.25 * w_), fill=255)
-    lm_ = land[by * B:(by + 1) * B, bx * B:(bx + 1) * B]; a_ = np.asarray(im_)[:lm_.shape[0], :lm_.shape[1]] > 0
-    return float((a_ & lm_).sum()) / max(1.0, float(lm_.sum()))
-for (by, bx), ts0 in area.items():
-    ts = ts0 + [t for (yy2, xx2) in ((by - 1, bx), (by, bx - 1), (by + 1, bx), (by, bx + 1), (by - 1, bx - 1), (by + 1, bx + 1), (by - 1, bx + 1), (by + 1, bx - 1)) for t in area.get((yy2, xx2), []) if abs(t[0] - (by * B + B / 2)) < B / 2 + 30 and abs(t[2] - (bx * B + B / 2)) < B / 2 + 30]
-    nt0 = sum(1 for t in ts0 if t[1].startswith('tree_'))
-    for it_ in range(12):
-        cv_ = cover(ts, by, bx)
-        if cv_ <= 1 / 3: break
-        trees_ = [t for t in ts0 if t[1].startswith('tree_') and id(t) not in drop]
-        if len(trees_) <= nt0 * 0.5: OVER.append(cv_); break   # не больше половины деревьев квадрата: дальше — горы и холмы сами по себе выше трети
-        for pref in ('tree_s_', 'tree_k_', 'tree_can_'):
-            c_ = [t for t in trees_ if t[1].startswith(pref)]
-            if c_: break
-        rv5.shuffle(c_)
-        for t in c_[:max(1, int(len(trees_) * 0.2))]:
-            drop.add(id(t))
-            if id(t) in GRP: g_ = GRP[id(t)]; drop.update(id(u) for u in ts0 if GRP.get(id(u)) == g_)   # рощица — целиком
-items = [t for t in items if id(t) not in drop]
+n0 = len(items); items = [t for t in items if not (t[1].startswith(('tree_', 'lego_hill', 'lego_rock', 'massif_l', 'massif_d', 'sum_')) and clr[t[0], t[2]])]   # N5: в кругах поселений — ничего
+OVER = []; area = {}; drop = set()   # правило трети (K5) заменено бюджетом N2 — после атласа
 print('K5: квадратов выше трети (горы и холмы)', len(OVER), 'из', len(area), '; поселений', len(ST), 'убрано спрайтов', n0 - len(items), '(из них по правилу трети', len(drop), ')')
 items.sort(key=lambda t: t[0])
 # ---------- классы местности для движения (те же, что на картинке) ----------
@@ -582,6 +556,64 @@ atlas = Image.new('RGBA', (AW, y + rowh), (0, 0, 0, 0))
 for n, k, im in spr: r = rects[n][k]; atlas.paste(im, (r[0], r[1]))
 atlas.save(OUT + '/terrain_atlas.webp', quality=86, method=6)
 items = [(t[0], t[1], t[2], t[3], round(t[4] * MASR[(t[1], t[3])], 2), *t[5:]) if t[1].startswith('massif_') else t for t in items]   # ширина массива = ширина вершины × (ширина картинки / ширина вершины)
+# ---------- N1/N2: замер покрытия и бюджет (lego_render7.py) ----------
+# Покрытие — маска непрозрачности (α > 80) каждого спрайта в px карты. Порядок постановки — по приоритету; перед постановкой (кроме снежных
+# массивов, одиночных вершин и перевалов) доля занятой суши в квадрате ±14 px сравнивается с порогом категории; круги поселений — уже заняты (N5).
+FZ_ = fz
+def cat_of(t):
+    n = t[1]
+    if n.startswith('pass_'): return 'pass'
+    if n.startswith('massif_l') or n.startswith('massif_d'): return 'massif_l'
+    if n.startswith('massif_'): return 'massif_s'
+    if n in ('lego_summit', 'sum_low', 'sum_dry'): return 'sum1'
+    if n.startswith('tree_can'): return 'tree_c'
+    if n == 'tree_k_fir' and not FZ_[t[0], t[2]]: return 'tree_mt'
+    if n.startswith('tree_k'): return 'tree_b'
+    if n.startswith('tree_s'): return 'tree_g'
+    if n.startswith('lego_hill'): return 'hill'
+    if n == 'lego_rock': return 'rock'
+    return 'other'
+PRI = {'pass': -1, 'massif_s': 0, 'sum1': 1, 'massif_l': 2, 'tree_c': 3, 'tree_b': 4, 'hill': 5, 'tree_mt': 6, 'rock': 7, 'tree_g': 8, 'other': 9}
+CAPK = {'massif_l': 0.45, 'tree_c': 0.38, 'tree_b': 0.33, 'hill': 0.33, 'tree_mt': 0.33, 'rock': 0.33, 'tree_g': 0.28, 'other': 0.33}
+ATA = np.asarray(atlas.getchannel('A')); _mk = {}
+def amask(t):
+    n, v, w = t[1], t[3], t[4]; r = rects[n][v]; key = (n, v, int(round(w * 2)))
+    if key not in _mk:
+        ww = max(1, int(round(w))); hh = max(1, int(round(w * r[3] / r[2])))
+        a = Image.fromarray(ATA[r[1]:r[1] + r[3], r[0]:r[0] + r[2]]).resize((ww, hh), Image.BOX)
+        _mk[key] = np.asarray(a) > 80
+    return _mk[key]
+cov = clr.copy() & land; landf_ = land.astype(np.float32); II = landf_.cumsum(0).cumsum(1)
+def bsum(A, y0, y1, x0, x1):   # сумма по прямоугольнику через интегральное изображение
+    return A[y1 - 1, x1 - 1] - (A[y0 - 1, x1 - 1] if y0 else 0) - (A[y1 - 1, x0 - 1] if x0 else 0) + (A[y0 - 1, x0 - 1] if y0 and x0 else 0)
+kept, nskip = [], {}
+R14 = 14
+for t in sorted(items, key=lambda t: PRI[cat_of(t)]):
+    c = cat_of(t); y, x = int(t[0]), int(t[2])
+    if c in CAPK:
+        y0, y1, x0, x1 = max(0, y - R14), min(H, y + R14), max(0, x - R14), min(W, x + R14)
+        lw = bsum(II, y0, y1, x0, x1)
+    a = amask(t); h_, w_ = a.shape; an = ANCHOR.get(t[1], 0.8)
+    py, px = int(round(t[0] - h_ * an)), int(round(t[2] - w_ / 2))
+    ys, xs = slice(max(0, py), min(H, py + h_)), slice(max(0, px), min(W, px + w_))
+    if c in CAPK and lw > 0:   # доля занятой суши в квадрате ±14 px — с учётом самого объекта (иначе крупный массив «перепрыгивает» порог)
+        nc = cov[y0:y1, x0:x1].copy()
+        oy0, oy1, ox0, ox1 = max(ys.start, y0), min(ys.stop, y1), max(xs.start, x0), min(xs.stop, x1)
+        if oy1 > oy0 and ox1 > ox0 and c != 'tree_c': nc[oy0 - y0:oy1 - y0, ox0 - x0:ox1 - x0] |= a[oy0 - py:oy1 - py, ox0 - px:ox1 - px]   # крупный бурый массив — с учётом себя; лес, холмы, скалы — по занятому до них
+        if nc[land[y0:y1, x0:x1]].sum() / lw > CAPK[c]: nskip[c] = nskip.get(c, 0) + 1; continue
+    if ys.stop > ys.start and xs.stop > xs.start: cov[ys, xs] |= a[ys.start - py:ys.stop - py, xs.start - px:xs.stop - px]; COVK.setdefault(c, np.zeros((H, W), bool))[ys, xs] |= a[ys.start - py:ys.stop - py, xs.start - px:xs.stop - px]
+    kept.append(t)
+kept.sort(key=lambda t: t[0]); n_all = len(items); items = kept
+LANDZ = land & zone; tot = np.zeros((H, W), bool)
+for c, A in COVK.items(): tot |= A
+print('N1: покрытие суши (зона):', ' '.join(f"{c}={(A & LANDZ).sum() / LANDZ.sum():.0%}" for c, A in sorted(COVK.items(), key=lambda kv: PRI[kv[0]])), f"| всего={(tot & LANDZ).sum() / LANDZ.sum():.0%} | объектов {len(items)} из {n_all}, отброшено бюджетом {nskip}")
+for nm_, (bx0, by0, bx1, by1) in {'Гем': (1700, 700, 2150, 820), 'Родопы': (1650, 880, 1950, 1020), 'Армения': (4250, 1050, 4650, 1300)}.items():
+    lz = land[by0:by1, bx0:bx1]; print(f'   {nm_}: всего {(tot[by0:by1, bx0:bx1] & lz).sum() / max(1, lz.sum()):.0%}')
+# тепловая карта плотности (окно 30 px): ../coverage.png в половинном разрешении — зелёный < 30 %, жёлтый, красный > 50 %; море прозрачно
+loc = nd.uniform_filter(tot.astype(np.float32), 30) / np.maximum(nd.uniform_filter(land.astype(np.float32), 30), 1e-3)
+hm = np.zeros((H, W, 4), np.uint8); t_ = np.clip((loc - 0.3) / 0.2, 0, 1)
+hm[..., 0] = (60 + 190 * np.clip(t_ * 2, 0, 1)).astype(np.uint8); hm[..., 1] = (190 - 160 * np.clip(t_ * 2 - 1, 0, 1)).astype(np.uint8); hm[..., 2] = 40; hm[..., 3] = np.where(land, 200, 0)
+Image.fromarray(hm, 'RGBA').resize((W // 2, H // 2), Image.BOX).save(OUT + '/coverage.png', optimize=True)
 TINTS = {'lego_hill': [0.25, 0.55], 'lego_hill_r': [0.25, 0.55], 'lego_rock': [0.1, 0.45]}   # подкраска под землю — как в образце
 sets = {n: {'tint': [0.05, 0.25]} if n.startswith('tree_') else {'tint': TINTS[n]} if n in TINTS else {} for n in rects}
 sets = {n: {**sets[n], 'anchor': ANCHOR.get(n, next((l['anchor'] for l in lms if l['set'] == n), 0.78)) if not n.startswith('athos_') else 0.78, 'r': [rects[n][k] for k in range(NV[n])]} for n in rects}
