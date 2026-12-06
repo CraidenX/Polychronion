@@ -167,7 +167,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 119, "date": "06.12.2026 23:49"};
+const GAME_VERSION = {"v": 120, "date": "07.12.2026 02:13"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -3790,7 +3790,7 @@ function tchBuild(L, f, cx, cy) {   // построение куска в осн
 }
 // фоновый поток: исходник — функция ниже (самодостаточная), запускается из Blob
 function tchWorkerMain() {
-  let A = null, AD = null, S = null, TONES = null, G = null, CELL = 64, CW = 0, SEA = null, SEAK = 0.5; const T = new Map();
+  let LSOFT = null, A = null, AD = null, S = null, TONES = null, G = null, CELL = 64, CW = 0, SEA = null, SEAK = 0.5; const T = new Map();
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   function tint(set, v, tone) {
     const key = set + ':' + v + ':' + tone; let c = T.get(key); if (c) return c;
@@ -3832,6 +3832,7 @@ function tchWorkerMain() {
     const cv = new OffscreenCanvas(P + 2, P + 2), c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
     c.setTransform(L, 0, 0, L, 1 - X0 * L, 1 - Y0 * L); const e0 = 1 / L;
     for (const m of q) sprite(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
+    if (LSOFT) { c.globalCompositeOperation = 'destination-in'; c.drawImage(LSOFT, X0 - e0, Y0 - e0, CS + 2 * e0, CS + 2 * e0, X0 - e0, Y0 - e0, CS + 2 * e0, CS + 2 * e0); c.globalCompositeOperation = 'source-over'; }   // P3: всё — в пределах видимой суши
     return cv.transferToImageBitmap();
   }
   onmessage = e => {
@@ -3844,6 +3845,7 @@ function tchWorkerMain() {
       let i = 0; const step = () => { const t0 = performance.now(); while (i < keys.length && performance.now() - t0 < 30) { const o = keys[i++]; tint(o.set, o.v, o.tone); } postMessage({ t: 'pre', i, n: keys.length }); if (i < keys.length) setTimeout(step, 0); };
       step();
     } else if (d.t === 'sea') { SEA = d.sea; SEAK = d.k; }
+    else if (d.t === 'lsoft') { LSOFT = d.bm; }
     else if (d.t === 'build') { try { const bm = build(d.L, d.f, d.cx, d.cy, d.P); postMessage({ t: 'done', key: d.key, bm }, [bm]); } catch (err) { postMessage({ t: 'fail', key: d.key, err: String(err) }); } }
   };
 }
@@ -3864,7 +3866,8 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
     }).catch(() => { TCH.wst = -1; });
   } catch (e) { TCH.wst = -1; }
 }
-function tchSea() {   // маска моря (размытая) — в фоновый поток, как только готова
+function tchSea() {   // маска моря (размытая) — в фоновый поток, как только готова; P3: мягкая маска суши (landsoft.png) — тоже
+  if (TCH.wst === 2 && !TCH.lsSent) { TCH.lsSent = true; fetch('landsoft.png').then(r => r.blob()).then(b => createImageBitmap(b)).then(bm => { TCH.w.postMessage({ t: 'lsoft', bm }, [bm]); for (const k of [...TCH.m.keys()]) TCH.m.delete(k); scheduleVector(); }).catch(() => {}); }
   if (TCH.wst !== 2 || TCH.seaSent || !WV.mask) return; TCH.seaSent = true;
   createImageBitmap(seaBlur()).then(bm => TCH.w.postMessage({ t: 'sea', sea: bm, k: seaBlur().width / MAPINFO.W }, [bm])).catch(() => {});
 }
@@ -4099,7 +4102,7 @@ function paintVector() {
     };
     const C = VEC.cls, pa = polA();
     stroke(C.c, 'rgba(150,170,190,.28)', 3.2);
-    stroke(C.c, 'rgba(14,22,38,1)', 1.9);
+    stroke(C.c, 'rgba(30,40,45,0.65)', 2.0);   // P4: береговая линия поверх объектов (#1e282d, 65 %, 2 px)
     if (!far) stroke(C.p, pa > 0.5 ? 'rgba(255,250,240,.28)' : 'rgba(255,255,255,.42)', pa > 0.5 ? 0.6 : 0.8);
     stroke(C.r, pa > 0.5 ? 'rgba(40,28,40,.38)' : 'rgba(40,28,40,.75)', pa > 0.5 ? 1.0 : 1.4);
     stroke(C.e, 'rgba(18,12,18,.95)', 2.2);

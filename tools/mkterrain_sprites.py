@@ -92,6 +92,40 @@ for l in lms:
     if not l.get('model') and l['set'] in REAL_KM:
         lat_ = P0 - l['y'] / SYF; kmpx = 111.32 * np.cos(np.radians(lat_)) / SXF
         l['w'] = round(max(18.0, REAL_KM[l['set']] * 1.3 / kmpx), 1)
+# ---------- P1: видимый контур (mklandvis.py): vis, safe — 2× карты ----------
+_LV = np.load(SP + 'umap/landvis.npz'); VIS2, SAFE2 = _LV['vis'], _LV['safe']; H2, W2 = VIS2.shape
+def out_frac(alpha, x0, y0, s2=2):   # доля непрозрачных пикселей силуэта (маска в 2×, левый верх в px карты) вне безопасной зоны
+    h_, w_ = alpha.shape; px, py = int(round(x0 * s2)), int(round(y0 * s2))
+    ys, xs = slice(max(0, py), min(H2, py + h_)), slice(max(0, px), min(W2, px + w_)); tot = alpha.sum()
+    if tot == 0: return 0.0
+    if ys.stop <= ys.start or xs.stop <= xs.start: return 1.0
+    sub = alpha[ys.start - py:ys.stop - py, xs.start - px:xs.stop - px]
+    return float((tot - sub.sum() + (sub & ~SAFE2[ys, xs]).sum()) / tot)
+# P5: уникальная гора — силуэт целиком на суше; островные (Стромболи, Вулкано) — по ширине острова; у берега: ×0,8, иначе сдвиг вглубь до 15 px
+DLAND = nd.distance_transform_edt(land); gyL, gxL = np.gradient(nd.gaussian_filter(DLAND, 2))
+for l in lms:
+    if l.get('model'): continue
+    src_ = Image.open(f"{ART}/{l['set']}/peak_0.png").convert('RGBA'); an_ = l.get('anchor', 0.72)
+    def lm_frac(w_, x_, y_):
+        ww = max(4, int(round(w_ * 2))); hh = max(4, int(round(w_ * 2 * src_.height / src_.width)))
+        a_ = np.asarray(src_.getchannel('A').resize((ww, hh), Image.BOX)) > 80
+        return out_frac(a_, x_ - w_ / 2, y_ - w_ * src_.height / src_.width * an_)
+    if l['set'] in ('lm_stromboli', 'lm_vulcano'):
+        lb_, _ = nd.label(land); k_ = lb_[int(l['y']), int(l['x'])]
+        if k_:
+            yy_, xx_ = np.nonzero(lb_ == k_); l['w'] = round(float(xx_.max() - xx_.min() + 1), 1); l['x'] = round(float(xx_.min() + xx_.max() + 1) / 2, 1); l['y'] = round(float(yy_.max()) - 0.5, 1)
+        l['fit'] = 'остров'; continue
+    f0 = lm_frac(l['w'], l['x'], l['y'])
+    if f0 <= 0.004: l['fit'] = 'целиком'; continue
+    if lm_frac(l['w'] * 0.8, l['x'], l['y']) <= 0.004: l['w'] = round(l['w'] * 0.8, 1); l['fit'] = '×0,8'; continue
+    best = (f0, l['x'], l['y'])
+    for d_ in range(1, 16):
+        iy, ix = int(np.clip(best[2], 0, H - 1)), int(np.clip(best[1], 0, W - 1)); g_ = np.hypot(gyL[iy, ix], gxL[iy, ix]) + 1e-6
+        x_, y_ = l['x'] + gxL[iy, ix] / g_ * d_, l['y'] + gyL[iy, ix] / g_ * d_; f_ = lm_frac(l['w'], x_, y_)
+        if f_ < best[0]: best = (f_, x_, y_)
+        if f_ <= 0.004: break
+    l['x'], l['y'] = round(best[1], 1), round(best[2], 1); l['fit'] = f'сдвиг {np.hypot(best[1] - l["x"], best[2] - l["y"]):.0f}' if best[0] <= 0.004 else 'сдвиг (обрезка)'
+print('P5: уникальные горы', [(l['name'], l.get('fit')) for l in lms if not l.get('model')])
 # ---------- модели, заменяющие кусок карты: Афон (lm_athos_base) — вписывается по рамке суши полуострова Акти ----------
 models = []
 lm_block = np.zeros((H, W), bool)
@@ -120,6 +154,50 @@ for l in lms:
     ys, xs = slice(max(0, y - r0), min(H, y + r0)), slice(max(0, x - r0), min(W, x + r0))
     gy, gx = np.mgrid[ys, xs]
     lm_block[ys, xs] |= (gx - x) ** 2 + ((gy - y) * 1.6) ** 2 < (l['w'] * 0.5) ** 2
+# ---------- O4: ручные хребты (tools/ranges.json — полилинии lon/lat, тип, полуширина), разрывы — перевалы ----------
+from PIL import ImageDraw as _D2
+RL_ = json.load(open(SP + 'ranges.json'))['ranges'] if os.path.exists(SP + 'ranges.json') else []
+gapm = np.zeros((H, W), bool); yyg, xxg = np.ogrid[0:H, 0:W]
+for q in PASSES:
+    ys_, xs_ = slice(max(0, q[3] - 6), q[3] + 7), slice(max(0, q[2] - 6), q[2] + 7); gapm[ys_, xs_] |= (yyg[ys_] - q[3]) ** 2 + (xxg[:, xs_] - q[2]) ** 2 <= 25
+for r_ in RL_:
+    im_ = Image.new('L', (W, H), 0); _D2.Draw(im_).line([topx(lo, la) for lo, la in r_['points']], fill=255, width=int(r_['width'] * 2), joint='curve')
+    mk = (np.asarray(im_) > 0) & land & ~gapm
+    if r_['kind'] == 'impass': impass[mk] = 1.0; passable[mk] = 0.0
+    else: passable[mk & (impass < 0.5)] = np.maximum(passable[mk & (impass < 0.5)], 1.0)
+print('O4: ручных хребтов', len(RL_))
+# ---------- O2: поселение в эллипсе подножия уникальной горы — на край подножия к ближайшей равнине (в пределах провинции) ----------
+ST = json.load(open(SP + 'settlements.json'))['settlements']
+_I8 = np.asarray(Image.open(OUT + '/ids.png').convert('RGB')).astype(np.int32); PID = (_I8[..., 0] << 8) | _I8[..., 1]
+nmove = []
+for st_ in ST:
+    for l in lms:
+        if l.get('model'): continue
+        rx, ry = l['w'] * 0.5, l['w'] * 0.31
+        src2 = Image.open(f"{ART}/{l['set']}/peak_0.png"); hgt_ = l['w'] * src2.height / src2.width; an2 = l.get('anchor', 0.72)
+        bx0, bx1, by0, by1 = l['x'] - l['w'] * 0.42, l['x'] + l['w'] * 0.42, l['y'] - hgt_ * an2 * 0.87, l['y'] + hgt_ * (1 - an2) * 0.52 + 1   # силуэт горы (как в settle_check.py) с запасом
+        inbox = lambda x_, y_: bx0 <= x_ <= bx1 and by0 <= y_ <= by1
+        if not inbox(st_['x'], st_['y']): continue
+        best = None
+        for k_ in (1.08, 1.2, 1.35, 1.6, 1.9):
+            for a_ in np.linspace(0, 2 * np.pi, 48, endpoint=False):
+                x_, y_ = l['x'] + rx * k_ * np.cos(a_), l['y'] + ry * k_ * np.sin(a_); ix, iy = int(x_), int(y_)
+                if not (0 <= iy < H and 0 <= ix < W) or not land[iy, ix] or PID[iy, ix] != st_['prov'] + 1 or inbox(x_, y_): continue
+                sc_ = impass[iy, ix] * 10 + passable[iy, ix] * 3 + np.hypot(x_ - st_['x'], y_ - st_['y']) * 0.05
+                if best is None or sc_ < best[0]: best = (sc_, x_, y_)
+            if best: break
+        if best: nmove.append(st_['name']); st_['x'], st_['y'] = round(best[1], 1), round(best[2], 1)
+if nmove:
+    json.dump({**json.load(open(SP + 'settlements.json')), 'settlements': ST}, open(SP + 'settlements.json', 'w'), ensure_ascii=False, indent=1)
+    json.dump({'_': 'Поселения (копия tools/settlements.json)', 'clear': {'город': 12, 'крепость': 9, 'монастырь': 6, 'деревня': 6}, 'settlements': ST}, open(OUT + '/settlements.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+print('O2: перенесено с подножий уникальных гор', nmove)
+# ---------- O1/P6: круги поселений (clear ×1,15, эллипс 1 : 1,3) вычитаются из масок гор, холмов и леса до расстановки ----------
+CLR0 = {'город': 12, 'крепость': 9, 'монастырь': 6, 'деревня': 6}; clr1 = np.zeros((H, W), bool)
+for st_ in ST:
+    r_ = CLR0.get(st_['type'], 6) * 1.15; x_, y_ = st_['x'], st_['y']; ys_, xs_ = slice(max(0, int(y_ - r_)), int(y_ + r_) + 2), slice(max(0, int(x_ - r_)), int(x_ + r_) + 2)
+    clr1[ys_, xs_] |= (xxg[:, xs_] - x_) ** 2 + ((yyg[ys_] - y_) * 1.3) ** 2 <= r_ * r_
+impass[clr1] = 0; passable[clr1] = 0; hills_m &= ~clr1
+m = dict(m); m['forest'] = m['forest'] & ~clr1; m['conifer'] = m['conifer'] & ~clr1; m['mtn'] = m['mtn'] & ~clr1
 # ---------- направление хребта: тензор структуры ----------
 mm = nd.gaussian_filter(passable + impass, 3)
 gyy, gxx = np.gradient(mm)
@@ -201,7 +279,7 @@ def domes(pts, lo, hi_, sig):   # сумма гауссовых куполов �
     return nd.gaussian_filter(imp_, sig)
 LOW_SETS = os.path.isdir(SP + 'terrain_lego/parts_summits_low2')   # бесснежные вершины (пока — make_low_summits.py; потом лист автора)
 DRY_SET = os.path.isdir(SP + 'terrain_lego/parts_summits_dry')
-hill_c = sparse(hill_lego & ~near_riv, rng.random((H, W)).astype(np.float32), 34, 1.0)
+hill_c = sparse(hill_lego & ~near_riv, rng.random((H, W)).astype(np.float32), 38, 1.0)   # O5: холмы −20 %
 MTN_STEP = 24   # шаг куполов проходимых гор (поле высот K4); спрайты — цепями по гребням (M1)
 mtn_c = sparse(mtn_lego & ~near_riv, rng.random((H, W)).astype(np.float32), MTN_STEP, 1.0)
 DOME = domes(hill_c, 30, 60, 6.0) + domes(mtn_c, 90, 150, 7.0)
@@ -264,7 +342,8 @@ for y, x, nm, bw, a_, L_ in MLOW:
     sset = 'sum_dry' if nm.startswith('massif_d') else 'sum_low'; singles(y, x, a_, L_, bw, sset, sset, False)
 mtz = nd.gaussian_filter(mtn_lego.astype(np.float32), 3)
 footm = (mtz > 0.15) & (mtz < 0.55) & land & ~valley & nd.binary_dilation(skm, iterations=10) & ~lm_block
-for y, x in sparse(footm, rng.random((H, W)).astype(np.float32), 22, 1.0): ladd(y, x, 'lego_hill', 90, 120)   # предгорья — только у гребней
+for y, x in sparse(footm, rng.random((H, W)).astype(np.float32), 25, 1.0):   # O5
+    ladd(y, x, 'lego_hill', 90, 120)   # предгорья — только у гребней
 FIRZ = mtn_lego & ~valley & nd.binary_dilation(skm, iterations=8) & ~lm_block
 print('M1: гребней px', int(rid.sum()), 'массивов проходимых гор', len(MLOW))
 for y, x in hill_c:
@@ -514,7 +593,7 @@ def compose(n, tilt, r, spur, src=None, L_=None):
     return can, ay / h, can.width / SUMB
 # L3: place() — обрезка уникальной горы по берегу (её место на карте известно): альфа × суша под пикселем; выше ~35 % над линией
 #     подножия — альфа × «стоит ли столбец на суше» (суша в точке подножия этого столбца). Подножие рвётся шумом (ragged_foot)
-LANDS = nd.gaussian_filter(land.astype(np.float32), 1.2)
+LANDS = np.asarray(Image.open(OUT + '/landsoft.png')).astype(np.float32) / 255   # P3: мягкая маска видимой суши (mklandvis.py)
 def place(im, n):   # place() из landmark_place.py: ниже ~35 % над подножием — суша под пикселем, выше — суша под основанием столбца; подножие рвётся шумом
     base = 'lm_etna' if n.startswith('lm_etna') else n; l = next((q for q in lms if q['set'] == base and not q.get('model')), None)
     if l is None: return im
@@ -525,7 +604,7 @@ def place(im, n):   # place() из landmark_place.py: ниже ~35 % над по
     myb = ((py0 + base_row[None, :]) / K_).astype(int)
     clip = lambda yv, xv: LANDS[np.clip(yv, 0, H - 1), np.clip(xv, 0, W - 1)]
     upper = np.clip((base_row[None, :] - yy) / (h * 0.35), 0, 1)
-    keep = np.clip(np.maximum(clip(myp, mxp), upper * clip(myb, mxp)), 0, 1)
+    keep = np.clip(clip(myp, mxp), 0, 1)   # P5: силуэт целиком в пределах суши (без «нависания» над морем)
     r_ = np.random.default_rng(sum(map(ord, base))); nz = nd.gaussian_filter(r_.standard_normal((h, w)), 4); nz = (nz - nz.min()) / (nz.max() - nz.min())
     rag = np.clip((base_row[None, :] - yy) / (h * 0.18) + nz * 0.6 - 0.2, 0, 1)
     a[..., 3] *= keep * rag
@@ -588,7 +667,38 @@ def bsum(A, y0, y1, x0, x1):   # сумма по прямоугольнику ч
     return A[y1 - 1, x1 - 1] - (A[y0 - 1, x1 - 1] if y0 else 0) - (A[y1 - 1, x0 - 1] if x0 else 0) + (A[y0 - 1, x0 - 1] if y0 and x0 else 0)
 kept, nskip = [], {}
 R14 = 14
+_mk2 = {}
+def amask2(n, v, w):   # силуэт в 2× карты (для проверки контура P2)
+    r = rects[n][v]; key = (n, v, int(round(w * 4)))
+    if key not in _mk2:
+        ww = max(1, int(round(w * 2))); hh = max(1, int(round(w * 2 * r[3] / r[2])))
+        _mk2[key] = np.asarray(Image.fromarray(ATA[r[1]:r[1] + r[3], r[0]:r[0] + r[2]]).resize((ww, hh), Image.BOX)) > 80
+    return _mk2[key]
+NFIT = {'целиком': 0, '×0,8': 0, '×0,65': 0, '×0,5': 0, 'не встал': 0}
+def fit_coast(t):   # P2: силуэт вне безопасной зоны не больше 0,4 %: уменьшать ×0,8 / ×0,65 / ×0,5 с сохранением точки подошвы, иначе не ставить
+    if t[1].startswith('pass_'): return t
+    n, v, w = t[1], t[3], t[4]; r = rects[n][v]; an = ANCHOR.get(n, 0.8)
+    for sc, nm_ in ((1.0, 'целиком'), (0.8, '×0,8'), (0.65, '×0,65'), (0.5, '×0,5')):
+        w_ = w * sc; a = amask2(n, v, w_)
+        if out_frac(a, t[2] - w_ / 2, t[0] - w_ * r[3] / r[2] * an) <= 0.004: NFIT[nm_] += 1; return t if sc == 1 else (t[0], n, t[2], v, round(w_, 2), *t[5:])
+    NFIT['не встал'] += 1; return None
+SXY = np.array([(st_['x'], st_['y']) for st_ in ST], np.float64); NSET = {'уменьшено': 0, 'убрано': 0}
+def on_settle(t, w):   # прямоугольник силуэта (как в settle_check.py) накрывает поселение?
+    r = rects[t[1]][t[3]]; h = w * r[3] / r[2]; a = ANCHOR.get(t[1], 0.8)
+    m_ = (SXY[:, 0] >= t[2] - w * 0.38) & (SXY[:, 0] <= t[2] + w * 0.38) & (SXY[:, 1] >= t[0] - h * a * 0.85) & (SXY[:, 1] <= t[0] + h * (1 - a) * 0.5)
+    return bool(m_.any())
+def fit_settle(t):
+    if cat_of(t) not in ('massif_s', 'sum1', 'massif_l', 'hill'): return t
+    for sc in (1.0, 0.8, 0.65, 0.5):
+        if not on_settle(t, t[4] * sc):
+            if sc < 1: NSET['уменьшено'] += 1
+            return t if sc == 1 else (t[0], t[1], t[2], t[3], round(t[4] * sc, 2), *t[5:])
+    NSET['убрано'] += 1; return None
 for t in sorted(items, key=lambda t: PRI[cat_of(t)]):
+    t = fit_coast(t)
+    if t is None: continue
+    t = fit_settle(t)
+    if t is None: continue
     c = cat_of(t); y, x = int(t[0]), int(t[2])
     if c in CAPK:
         y0, y1, x0, x1 = max(0, y - R14), min(H, y + R14), max(0, x - R14), min(W, x + R14)
@@ -606,6 +716,7 @@ for t in sorted(items, key=lambda t: PRI[cat_of(t)]):
 kept.sort(key=lambda t: t[0]); n_all = len(items); items = kept
 LANDZ = land & zone; tot = np.zeros((H, W), bool)
 for c, A in COVK.items(): tot |= A
+print('P2: проверка контура', NFIT, '| O1: силуэты над поселениями', NSET)
 print('N1: покрытие суши (зона):', ' '.join(f"{c}={(A & LANDZ).sum() / LANDZ.sum():.0%}" for c, A in sorted(COVK.items(), key=lambda kv: PRI[kv[0]])), f"| всего={(tot & LANDZ).sum() / LANDZ.sum():.0%} | объектов {len(items)} из {n_all}, отброшено бюджетом {nskip}")
 for nm_, (bx0, by0, bx1, by1) in {'Гем': (1700, 700, 2150, 820), 'Родопы': (1650, 880, 1950, 1020), 'Армения': (4250, 1050, 4650, 1300)}.items():
     lz = land[by0:by1, bx0:bx1]; print(f'   {nm_}: всего {(tot[by0:by1, bx0:bx1] & lz).sum() / max(1, lz.sum()):.0%}')

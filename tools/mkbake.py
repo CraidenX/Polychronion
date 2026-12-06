@@ -19,6 +19,8 @@ TREES = Image.open(OUT + '/trees.png').convert('RGBA'); NT = TREES.width // 10
 idx = json.load(open(OUT + f'/hi_wc{VAR}c/index.json')); T = idx['T']
 # суша, размытая на ~2,5 px — для обрезки подножий у берега (как в игре)
 LANDS = nd.gaussian_filter(land.astype(np.float32), 1.2)
+SOFT = Image.open(OUT + '/landsoft.png')   # P3: мягкая маска видимой суши (mklandvis.py)
+VIS2 = np.load(SP + 'umap/landvis.npz')['vis']; EDGE2 = VIS2 & ~nd.binary_erosion(VIS2, iterations=2)   # P4: береговая линия видимого контура (2× карты)
 RIV = np.zeros(np.load(SP + 'umap/rivers_big.npy').shape, bool)   # J5: чёткий растровый слой рек не нужен — вблизи игра рисует реки линиями (большие — лентой, малые — тонкой линией)
 RVG = json.load(open(OUT + '/rivers.json'))['edges']   # K2: реки — граф (mkrivgraph.py); ширина w — px экрана при 4×
 RVB = [(min(e['p'][0::2]), min(e['p'][1::2]), max(e['p'][0::2]), max(e['p'][1::2])) for e in RVG]
@@ -128,7 +130,12 @@ for tx_, ty_ in idx['tiles']:
         px0, py0 = int(round((mx0 - X0) * K)), int(round((my0 - Y0) * K))
         out = out.copy(); out.paste(Image.alpha_composite(out.crop((px0, py0, px0 + im.width, py0 + im.height)), im), (px0, py0))
         mtn.paste(165, (px0, py0), im.getchannel('A').point(lambda q: 255 if q > 128 else 0))
+    sm = np.asarray(SOFT.crop((X0, Y0, X0 + tw // K, Y0 + th // K)).resize((tw, th), Image.BILINEAR)).astype(np.float32) / 255   # P3: всё по контуру суши
+    la_ = np.asarray(lay).copy(); la_[..., 3] = (la_[..., 3] * sm).astype(np.uint8); lay = Image.fromarray(la_, 'RGBA')
     out = Image.alpha_composite(out, lay).convert('RGB')
+    if K == 2:   # P4: береговая линия поверх объектов — тёмная (#1e282d), 65 %
+        e_ = EDGE2[Y0 * 2:Y0 * 2 + th, X0 * 2:X0 * 2 + tw]; o_ = np.asarray(out).astype(np.float32); hh_, ww_ = e_.shape
+        o_[:hh_, :ww_][e_] = o_[:hh_, :ww_][e_] * 0.35 + np.array([30, 40, 45], np.float32) * 0.65; out = Image.fromarray(o_.astype(np.uint8))
     out.save(f'{outd}/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
     # дальний вид 1× и маска рельефа
     w1, h1 = tw // K, th // K
