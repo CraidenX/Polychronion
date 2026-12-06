@@ -1,2 +1,3 @@
 tools/sounds_src/
 tools/terrain_art/*/peak_*.png
+__pycache__/
