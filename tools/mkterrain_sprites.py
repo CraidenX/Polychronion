@@ -147,6 +147,7 @@ _pk = lambda d: sorted(glob.glob(f'{LEGO}/{d}/peak_*.png'), key=lambda f: int(f.
 _rd = open(f'{LEGO}/parts_ridges_a/dirs.txt').read().split()
 LEGO_FILES = {f'lego_ridge_{d}': [f for f, dd in zip(_pk('parts_ridges_a'), _rd) if dd == d] for d in ('h', 'd1', 'd2')}
 LEGO_FILES['lego_summit'] = _pk('parts_summits')
+LEGO_FILES['sum_low'] = _pk('parts_summits_low2'); LEGO_FILES['sum_dry'] = _pk('parts_summits_dry')   # M5: бесснежные и сухие вершины
 LEGO_FILES.update({'lego_hill': _pk('parts_hilltops') + _pk('parts_hilltops_rocky'), 'lego_hill_r': _pk('parts_hilltops_rocky'), 'lego_rock': _pk('parts_rocks')})
 # деревья: полог parts_forest_canopy (0–1 дубовый, 2–3 еловый, 4–5 смешанный), купы parts_trees_a…d (0–3 дубы, 4–7 ели в c/d, 8–11 оливы, 12–15 кипарисы),
 # одиночные parts_trees_single (0–4 дубы, 5–9 сосны и ели, 10–14 оливы и кипарисы, 15–19 кусты, 20–24 маквис); лишние обрывки нарезки (16-й в trees_d) не берутся
@@ -159,7 +160,7 @@ for n, fs in LEGO_FILES.items():
     NV[n] = len(fs)
     if n.startswith('tree_'): SIZE[n] = (0, 0); ANCHOR[n] = TREE_AN / (1 + TREE_PB)
     elif n.startswith('lego_hill'): SIZE[n] = (70, 115); ANCHOR[n] = 0.6
-    else: SIZE[n] = (150, 200) if 'ridge' in n else (95, 130); ANCHOR[n] = 0.85
+    else: SIZE[n] = (150, 200) if 'ridge' in n else (95, 130); ANCHOR[n] = 0.82 if n in ('sum_low', 'sum_dry', 'lego_summit') else 0.85
 spath = lambda n, k: LEGO_FILES[n][k] if n in LEGO_FILES else f'{ART}/{n}/peak_{k}.png'
 items = []
 TERRAIN_SCALE = 0.75   # L1c: деревья и холмы; горы — MOUNTAIN_SCALE
@@ -198,7 +199,7 @@ def domes(pts, lo, hi_, sig):   # сумма гауссовых куполов �
     imp_ = np.zeros((H, W), np.float32)
     for y, x in pts: imp_[y, x] += rng.uniform(lo, hi_) * 2 * np.pi * sig * sig
     return nd.gaussian_filter(imp_, sig)
-LOW_SETS = os.path.isdir(SP + 'terrain_lego/parts_summits_low')   # бесснежные вершины (пока — make_low_summits.py; потом лист автора)
+LOW_SETS = os.path.isdir(SP + 'terrain_lego/parts_summits_low2')   # бесснежные вершины (пока — make_low_summits.py; потом лист автора)
 DRY_SET = os.path.isdir(SP + 'terrain_lego/parts_summits_dry')
 hill_c = sparse(hill_lego & ~near_riv, rng.random((H, W)).astype(np.float32), 34, 1.0)
 MTN_STEP = 24   # шаг куполов проходимых гор (поле высот K4); спрайты — цепями по гребням (M1)
@@ -217,13 +218,16 @@ def top(y, x, r=5):   # вершина купола рядом с центром
 #     долины рек (4 px от реки) — без гор и ёлок. Прежней россыпи «бугор + скалы» по зоне нет.
 from skimage.morphology import skeletonize as _sk2
 hh_ = np.asarray(Image.open(SP + 'terrain/height.png')).astype(np.float32)
+tc_ = np.asarray(Image.open(SP + 'terrain/type.png')); tc_ = np.where(land, np.where(tc_ == 4, 64, np.where(np.isin(tc_, (3, 19)), 32, 0)), 255).astype(np.uint8)   # степь 64, пустыня 32 (как tclass)
 rid = nd.binary_dilation(mtn_lego, iterations=2) & ((nd.gaussian_filter(hh_, 2) - nd.gaussian_filter(hh_, 14)) > 1.2) & land & ~lm_block
 rid = nd.binary_opening(rid, iterations=2)
 lab_r, n_r = nd.label(rid); sz_r = nd.sum(rid, lab_r, range(1, n_r + 1)); rid = np.isin(lab_r, 1 + np.nonzero(sz_r >= 60)[0])
 skm = _sk2(rid); smy, smx = np.nonzero(skm)
 RIVG = np.load(SP + 'umap/rivgraph.npy') > 0 if os.path.exists(SP + 'umap/rivgraph.npy') else (np.load(SP + 'umap/rivers.npy') > 46)
 valley = nd.binary_dilation(RIVG, iterations=4)
-DRY = lambda y, x: DRY_SET and y > 1150 and x > 2300   # юг — сухой набор, когда появится
+# M5: сухой набор — где земля подложки степь или пустыня (класс местности в окрестности 12 px, большинство)
+DRYF = nd.uniform_filter((((tc_ & 96) > 0) & (tc_ != 255)).astype(np.float32), 25)
+DRY = lambda y, x: DRY_SET and DRYF[y, x] > 0.5
 MLOW = []
 for y, x in sparse(skm & ~valley, rng.random((H, W)).astype(np.float32), 15, 1.0):
     sel = (smx - x) ** 2 + (smy - y) ** 2 < 100; P_ = np.stack([smy[sel], smx[sel]], 1); a_ = 0.0; ext = 3.0
@@ -231,8 +235,32 @@ for y, x in sparse(skm & ~valley, rng.random((H, W)).astype(np.float32), 15, 1.0
     if abs(a_) > np.pi / 2: a_ -= np.sign(a_) * np.pi
     bw = 150 / 4 * MOUNTAIN_SCALE; L_ = min(ext / bw, 4.0); n = int(np.clip(round(L_ * 2.4), 3, 9))
     tb = min((-30, -15, 0, 15, 30), key=lambda q: abs(q - np.degrees(np.clip(a_, -0.5, 0.5))))
-    MLOW.append((y, x, f'massif_{"d" if DRY(y, x) else "l"}{n}_{tb}', bw))
-for y, x, nm, bw in MLOW: items.append((int(y), nm, int(x), int(rng.integers(3)), round(float(bw), 2)))
+    MLOW.append((y, x, f'massif_{"d" if DRY(y, x) else "l"}{n}_{tb}', bw, a_, L_))
+# M4: одиночные вершины — наслоение на массив (singles() из lego_render6.py), с вероятностью 0,8 на массив:
+#     над осью 25 % (×1,2–1,4, поверх), отрог 35 % (сбоку 0,3–0,6 ширины, ×0,6–0,8), затухающий конец 25 % (2–3 вершины ×0,75), предгорье 15 % (у снежных: 1–2 бесснежные ×0,5–0,6)
+NSING = {'над осью': 0, 'отрог': 0, 'конец': 0, 'предгорье': 0}
+def singles(y, x, ang, L, bw, base, low, snowy):
+    if rng.random() > 0.8: return
+    r = rng.random(); ca, sa = np.cos(ang), np.sin(ang); half = L * bw * 0.45
+    def put(name, yy, xx, w, dy=0.0):
+        yy, xx = int(round(yy)), int(round(xx))
+        if dy: yy = max(yy, int(y))   # над осью — не раньше массива в порядке отрисовки (порядок по y устойчив: вершина после массива)
+        if 0 <= yy < H and 0 <= xx < W and land[yy, xx]: items.append((yy, name, xx, int(rng.integers(NV[name])), round(float(w), 2)))
+    if r < 0.25:
+        t = rng.uniform(-0.3, 0.3) * half; put(base, y + t * sa, x + t * ca, bw * rng.uniform(1.2, 1.4), 0.5); NSING['над осью'] += 1   # +0,5 — рисуется после массива
+    elif r < 0.6:
+        t = rng.uniform(-0.5, 0.5) * half; off = rng.choice([-1, 1]) * bw * rng.uniform(0.3, 0.6)
+        put(base, y + t * sa + off * ca * 0.6, x + t * ca - off * sa, bw * rng.uniform(0.6, 0.8)); NSING['отрог'] += 1   # выше — позади, ниже — впереди (порядок по y)
+    elif r < 0.85 or not snowy:
+        sgn = rng.choice([-1, 1]); w = bw * 0.75; d = half
+        for j in range(int(rng.integers(2, 4))): d += w * 0.35; put(base, y + sgn * d * sa, x + sgn * d * ca, w); w *= 0.75
+        NSING['конец'] += 1
+    else:
+        for j in range(int(rng.integers(1, 3))): t = rng.uniform(-0.5, 0.5) * half; put(low, y + t * sa + bw * 0.35, x + t * ca, bw * rng.uniform(0.5, 0.6))
+        NSING['предгорье'] += 1
+for y, x, nm, bw, a_, L_ in MLOW:
+    items.append((int(y), nm, int(x), int(rng.integers(3)), round(float(bw), 2)))
+    sset = 'sum_dry' if nm.startswith('massif_d') else 'sum_low'; singles(y, x, a_, L_, bw, sset, sset, False)
 mtz = nd.gaussian_filter(mtn_lego.astype(np.float32), 3)
 footm = (mtz > 0.15) & (mtz < 0.55) & land & ~valley & nd.binary_dilation(skm, iterations=10) & ~lm_block
 for y, x in sparse(footm, rng.random((H, W)).astype(np.float32), 22, 1.0): ladd(y, x, 'lego_hill', 90, 120)   # предгорья — только у гребней
@@ -260,7 +288,7 @@ from skimage.morphology import skeletonize as _skel
 TILTS = (-30, -15, 0, 15, 30); MV = 3   # наклоны библиотеки (°; + — ось опускается вправо) и вариантов на ячейку
 imm = nd.binary_closing(impm, iterations=2) & land; skel_ = _skel(imm)
 sky, skx = np.nonzero(skel_); skD = nd.distance_transform_edt(~skel_)
-MAS = []   # (y, x, n, наклон, ширина вершины в px карты, отрог?)
+MAS = []; SNG = []   # (y, x, n, наклон, ширина вершины в px карты, отрог?)
 def axis_at(y, x, r=11):
     sel = (np.abs(skx - x) <= r) & (np.abs(sky - y) <= r); px_, py_ = skx[sel] - x, sky[sel] - y; d_ = px_ * px_ + py_ * py_ <= r * r; px_, py_ = px_[d_], py_[d_]
     if len(px_) < 3: return 0.0, 0.0
@@ -280,13 +308,15 @@ for y, x in sparse(skel_ & ~lm_block, rng.random((H, W)).astype(np.float32), 14,
     a_, ext = seg_info(y, x)
     if abs(a_) > np.pi / 2: a_ -= np.sign(a_) * np.pi
     a_ = float(np.clip(a_, -0.55, 0.55)); bw = bw_at(y, x); L_ = ext / bw
-    MAS.append((y, x, int(np.clip(L_ * 2.2, 3, 9)), float(np.degrees(a_)), bw, 0))
+    MAS.append((y, x, int(np.clip(L_ * 2.2, 3, 9)), float(np.degrees(a_)), bw, 0)); SNG.append((y, x, a_, L_, bw))
 spur = imm & (skD > 6) & ~lm_block
 for y, x in sparse(spur, rng.random((H, W)).astype(np.float32), 12, 1.0):
     MAS.append((y, x, int(rng.integers(2, 4)), float(np.degrees(rng.uniform(-0.4, 0.4))), 0.76 * bw_at(nsy[y, x], nsx[y, x]), 1))   # отрог — ~¾ ширины вершины ближайшего хребта
 for y, x, n, t, bw, sp in MAS:
     tb = min(TILTS, key=lambda q: abs(q - t)); nm = f'massif_{"s" if sp else ""}{n}_{tb}'
     items.append((int(y), nm, int(x), int(rng.integers(MV)), round(float(bw), 2)))   # ширина вершины; в атласе пересчёт на ширину массива
+for y, x, a_, L_, bw in SNG: singles(y, x, a_, L_, bw, 'lego_summit', 'sum_dry' if DRY(y, x) else 'sum_low', True)   # M4 у снежных массивов
+print('M4: одиночные вершины', NSING)
 for y, x in sparse(impm & (rng.random((H, W)) < 0.3), rng.random((H, W)).astype(np.float32), 9, 1.0):   # скалы среди массивов (lego_render2.py)
     ladd(y, x, 'lego_rock', 30, 45, MOUNTAIN_SCALE)
 print('L1: массивов', sum(1 for m_ in MAS if not m_[5]), 'отрогов', sum(1 for m_ in MAS if m_[5]), 'точек скелета', int(skel_.sum()))
@@ -493,10 +523,16 @@ _sp = _ilu.spec_from_file_location('massif', SP + 'terrain_lego/massif.py'); MAS
 def _despill(im):
     a = np.asarray(im.convert('RGBA')).astype(np.float32); ex = np.clip(np.minimum(a[..., 0], a[..., 2]) - a[..., 1], 0, None); a[..., 0] -= ex * 0.85; a[..., 2] -= ex * 0.85
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGBA')
+def despill6(im, sat=1.0):   # despill() из lego_render6.py: убрать пурпурный отсвет, насыщенность ×sat
+    a = np.asarray(im.convert('RGBA')).astype(np.float32); r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    b2 = b - 0.7 * np.clip(b - g, 0, None); r2 = r - 0.25 * np.clip(np.minimum(r, b) - g, 0, None)
+    rgb = np.stack([r2, g, b2], -1); l = rgb @ np.array([0.3, 0.59, 0.11]); rgb = l[..., None] + (rgb - l[..., None]) * sat
+    a[..., :3] = np.clip(rgb, 0, 255); return Image.fromarray(a.astype(np.uint8), 'RGBA')
+SAT = {'lego_summit': 1.0, 'sum_low': 0.9, 'sum_dry': 0.7}
 SUMS = [_despill(Image.open(f)) for f in LEGO_FILES['lego_summit']]
 MASR = {}
-LOWS = [_despill(Image.open(f)) for f in _pk('parts_summits_low')] if LOW_SETS else []
-DRYS = [_despill(Image.open(f)) for f in _pk('parts_summits_dry')] if DRY_SET else LOWS
+LOWS = [despill6(Image.open(f), 0.9) for f in _pk('parts_summits_low2')] if LOW_SETS else []
+DRYS = [despill6(Image.open(f), 0.7) for f in _pk('parts_summits_dry')] if DRY_SET else LOWS
 def compose(n, tilt, r, spur, src=None, L_=None):
     L_ = L_ if L_ is not None else (0.6 if spur else n / 2.2)
     im, (ax, ay) = MASSIF.compose(src or SUMS, r, n=n, length=L_, angle=float(np.radians(tilt)), base_w=SUMB)
@@ -530,10 +566,11 @@ for n in sorted(used):
         ANCHOR[n] = float(np.mean(ans)); continue
     for k in range(NV[n]):
         im = grade(Image.open(spath(n, k)).convert('RGBA'), n)
+        if n in SAT: im = despill6(im, SAT[n])
         mw = 900 if n.startswith(('lm_', 'pass_')) else (256 if n == 'lego_rock' else 400) if n.startswith('lego_') else (256 if '_can_' in n else 128 if '_k_' in n else 64) if n.startswith('tree_') else 270
         if im.width > mw: im = im.resize((mw, max(1, round(im.height * mw / im.width))), Image.LANCZOS)
         if n.startswith('lm_'): im = place(im, n)
-        if n.startswith('lego_') and not n.startswith('lego_hill'): im = fade_bottom(im, n, k, 0.25 if n == 'lego_rock' else 0.28)
+        if (n.startswith('lego_') and not n.startswith('lego_hill')) or n in ('sum_low', 'sum_dry'): im = fade_bottom(im, n, k, 0.25 if n == 'lego_rock' else 0.30 if n in SAT else 0.28)
         if n.startswith('tree_'): im = tree_shadow(im)
         spr.append((n, k, im))
 AW = 4096; x = y = rowh = 0; rects = {}
@@ -550,12 +587,14 @@ sets = {n: {'tint': [0.05, 0.25]} if n.startswith('tree_') else {'tint': TINTS[n
 sets = {n: {**sets[n], 'anchor': ANCHOR.get(n, next((l['anchor'] for l in lms if l['set'] == n), 0.78)) if not n.startswith('athos_') else 0.78, 'r': [rects[n][k] for k in range(NV[n])]} for n in rects}
 for n in ('lm_etna_active', 'lm_etna_erupt'): sets[n]['anchor'] = sets['lm_etna']['anchor']
 for n in sets:
-    if n.startswith('massif_l') or n.startswith('massif_d'): sets[n]['tint'] = [0.1, 0.4]   # бесснежные массивы — под землю, как скалы
+    if n.startswith('massif_l') or n.startswith('massif_d') or n in ('sum_low', 'sum_dry'): sets[n]['tint'] = [0.1, 0.4]
+    if n == 'lego_summit': sets[n]['tint'] = [0.05, 0.35]   # бесснежные массивы — под землю, как скалы
 # M2: у каждого набора — класс объекта и силуэт подножия (эллипс: полуоси в долях ширины спрайта, угол в градусах; центр — точка привязки)
 def foot_of(n):
     tilt = float(n.split('_')[-1]) if n.startswith('massif_') else 0.0
     if n.startswith('massif_l') or n.startswith('massif_d'): return 'mountain', [0.48, 0.12, tilt]
-    if n.startswith('massif_'): return 'impass', [0.48, 0.14, tilt]
+    if n.startswith('massif_') or n == 'lego_summit': return 'impass', [0.48, 0.14, tilt]
+    if n in ('sum_low', 'sum_dry'): return 'mountain', [0.4, 0.13, 0]
     if n.startswith('tree_can'): return 'forest', [0.42, 0.2, 0]
     if n.startswith('tree_'): return 'tree', [0.3, 0.12, 0]
     if n.startswith('lego_hill'): return 'hill', [0.45, 0.17, 0]
@@ -564,7 +603,7 @@ def foot_of(n):
     if n.startswith('lm_'): return 'landmark', [0.5, 0.31, 0]
     return 'other', [0.4, 0.15, 0]
 for n in sets: k_, f_ = foot_of(n); sets[n]['kind'] = k_; sets[n]['foot'] = f_
-json.dump({'sets': sets, 'items': [[t[1], t[3], t[2], t[0], t[4], t[5]] for t in items], 'landmarks': lms, 'models': models,
+json.dump({'sets': sets, 'items': [[t[1], t[3], t[2], t[0] + (0.01 if t[1] in ('lego_summit', 'sum_low', 'sum_dry') else 0), t[4], t[5]] for t in items], 'landmarks': lms, 'models': models,
            'ischia': [round(v, 1) for v in topx(13.90, 40.73)]},
           open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 # ---------- деревья для ближнего уровня: без тех, что под уникальными горами и на непроходимых хребтах ----------
