@@ -1606,7 +1606,23 @@ function paintVector() {
   landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // уникальные горы вблизи — поверх границ (границы под ними)
   if (G && G.prov && PIX.ids && !POLF.pre) { POLF.pre = 1; setTimeout(() => { try { polTex(); } catch (e) {} }, 300); }   // слой держав — заранее, до первого переключения
   if (polA() > 0) { polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); polBorders(ctx, z, vx0, vy0, vx1, vy1, 1); }   // I4: заливка, полоса и линия — поверх всего
+  if (MCD.on && MCD.cv) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; ctx.imageSmoothingEnabled = z < 2; const c = MCD.cv, k = c.width / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (G) paintSelection(ctx, z);
+}
+// M3: отладка — растр проходимости (movecost.bin, mkmovecost.py) поверх карты, клавиша J; для движения пока не используется
+const MCD = { on: false, st: 0, cv: null };
+function mcLoad() {
+  if (MCD.st || typeof DecompressionStream === 'undefined') return; MCD.st = 1;
+  fetch('movecost.bin').then(r => r.arrayBuffer()).then(async buf => {
+    const h = new DataView(buf), W = h.getUint32(4, true), H = h.getUint32(8, true);
+    const st = new Blob([buf.slice(12)]).stream().pipeThrough(new DecompressionStream('deflate')), a = new Uint8Array(await new Response(st).arrayBuffer());
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), im = x.createImageData(W, H), d = im.data;
+    for (let i = 0; i < W * H; i++) { const v = a[i], o = i * 4; if (!v) continue;
+      if (v === 255) { d[o] = 210; d[o + 1] = 30; d[o + 2] = 30; d[o + 3] = 230; continue; }
+      const t = Math.min(1, Math.max(0, (v - 16) / 40));   // 16 (дорога) → 56 (горы)
+      d[o] = 40 + 160 * t; d[o + 1] = 190 - 120 * t; d[o + 2] = 60 - 30 * t; d[o + 3] = 200; }
+    x.putImageData(im, 0, 0); MCD.cv = c; MCD.st = 2; scheduleVector();
+  }).catch(() => { MCD.st = 3; });
 }
 // выделение региона и провинции, морские пути, маршруты войск — тоже на камере
 const SELP = { key: '', reg: null, prov: null };
@@ -2776,6 +2792,7 @@ function boot() {
     if (!G || !$('modal').classList.contains('hidden') || !$('battle').classList.contains('hidden') || $('app').classList.contains('hidden')) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') setMapMode(UI.mapMode === 'geo' ? 'pol' : 'geo');
+    if (e.key === 'j' || e.key === 'J' || e.key === 'о' || e.key === 'О') { MCD.on = !MCD.on; toast(MCD.on ? 'Растр проходимости (movecost.bin): зелёный — быстро, бурый — медленно, красный — непроходимо' : 'Растр проходимости скрыт'); if (MCD.on) mcLoad(); scheduleVector(); }
     if ((e.key === 'g' || e.key === 'G' || e.key === 'п' || e.key === 'П') && GRID.ok) { UI.gridDbg = !UI.gridDbg; UI._lastToast = null; toast(UI.gridDbg ? 'Сетка перемещений: зелёный — быстро, охра — медленно (горы, лес, болото), красный — непроходимые хребты, серый — вне игры; точки — броды, синие — большие реки (G — скрыть).' : 'Сетка скрыта.'); scheduleVector(); }
     if (e.key === ' ') { e.preventDefault(); setSpeed(UI.speed ? 0 : (UI.lastSpeed || 1)); }
     if (['1', '2', '3', '4', '5'].includes(e.key)) setSpeed(+e.key);

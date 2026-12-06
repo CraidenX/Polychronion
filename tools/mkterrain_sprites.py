@@ -198,9 +198,10 @@ def domes(pts, lo, hi_, sig):   # сумма гауссовых куполов �
     imp_ = np.zeros((H, W), np.float32)
     for y, x in pts: imp_[y, x] += rng.uniform(lo, hi_) * 2 * np.pi * sig * sig
     return nd.gaussian_filter(imp_, sig)
-LOW_SETS = os.path.isdir(SP + 'terrain_lego/parts_summits_low') and os.path.isdir(SP + 'terrain_lego/parts_summits_dry')
+LOW_SETS = os.path.isdir(SP + 'terrain_lego/parts_summits_low')   # бесснежные вершины (пока — make_low_summits.py; потом лист автора)
+DRY_SET = os.path.isdir(SP + 'terrain_lego/parts_summits_dry')
 hill_c = sparse(hill_lego & ~near_riv, rng.random((H, W)).astype(np.float32), 34, 1.0)
-MTN_STEP = 20 if LOW_SETS else 24   # L1b: пока нет наборов parts_summits_low/dry — шаг ~24 px, масштаб MOUNTAIN_SCALE
+MTN_STEP = 24   # шаг куполов проходимых гор (поле высот K4); спрайты — цепями по гребням (M1)
 mtn_c = sparse(mtn_lego & ~near_riv, rng.random((H, W)).astype(np.float32), MTN_STEP, 1.0)
 DOME = domes(hill_c, 30, 60, 6.0) + domes(mtn_c, 90, 150, 7.0)
 imp_c = sparse((impass > 0.6) & (saddle < 0.35), rng.random((H, W)).astype(np.float32), 13, 1.0)
@@ -210,22 +211,33 @@ np.save(SP + 'umap/relief.npy', REL.astype(np.float16))
 def top(y, x, r=5):   # вершина купола рядом с центром
     ys_, xs_ = slice(max(0, y - r), y + r + 1), slice(max(0, x - r), x + r + 1); sub_ = DOME[ys_, xs_]; i = int(np.argmax(sub_))
     return ys_.start + i // sub_.shape[1], xs_.start + i % sub_.shape[1]
-MLOW = []   # L1b: массивы проходимых гор (когда появятся наборы), иначе — бугор + скалы
-if LOW_SETS:
-    from skimage.morphology import skeletonize as _sk2
-    skm = _sk2(nd.binary_closing(mtn_lego, iterations=2) & mtn_lego); smy, smx = np.nonzero(skm)
-    DRY = lambda y, x: y > 1150 and x > 2300   # юг: Тавр, Левант, внутренняя Анатолия
-    for y, x in sparse(skm & ~near_riv, rng.random((H, W)).astype(np.float32), 20, 1.0):
-        sel = (smx - x) ** 2 + (smy - y) ** 2 < 121; P_ = np.stack([smy[sel], smx[sel]], 1); a_ = 0.0; ext = 4.0
-        if len(P_) >= 4: c_ = np.cov(P_[:, 1], P_[:, 0]); ev, evec = np.linalg.eigh(c_); v = evec[:, 1]; a_ = float(np.arctan2(v[1], v[0])); ext = max(4.0, 2 * np.sqrt(ev[1]) * 1.9)
-        if abs(a_) > np.pi / 2: a_ -= np.sign(a_) * np.pi
-        bw = 110 / 4 * MOUNTAIN_SCALE; L_ = min(3.0, ext / bw); n = int(np.clip(round(L_ * 2), 2, 6)); tb = min((-30, -15, 0, 15, 30), key=lambda q: abs(q - np.degrees(np.clip(a_, -0.55, 0.55))))
-        MLOW.append((y, x, f'massif_{"d" if DRY(y, x) else "l"}{n}_{tb}', bw))
-        for j in range(int(rng.integers(1, 3))): ladd(y + rng.normal(0, 2), x + rng.normal(0, 5), 'lego_hill', 70, 110)
-    for y, x, nm, bw in MLOW: items.append((int(y), nm, int(x), int(rng.integers(3)), round(float(bw), 2)))
-for y, x in ([] if LOW_SETS else mtn_c):
-    y, x = top(y, x); ladd(y, x, 'lego_hill_r', 95, 130)
-    for j in range(int(rng.integers(2, 5))): ladd(y + rng.normal(0, 3), x + rng.normal(0, 7), 'lego_rock', 40 * (1 if j == 0 else 0.75), 65 * (1 if j == 0 else 0.75))   # 2–4 скалы
+# M1: проходимые горы — цепями по гребням (lego_render5.py, блок «проходимые»): гребни = местные возвышенности (gauss(h,2) − gauss(h,14) > 1,2)
+#     в зоне гор с запасом 2 px, открытие, компоненты ≥ 60 px, скелет; массивы compose() из бесснежных вершин по скелету, шаг 15,
+#     ширина вершины 150 px при 4× × MOUNTAIN_SCALE, длина до 4 ширин, 3–9 вершин; бугры-предгорья и ели — только в полосе ~10 px у гребней;
+#     долины рек (4 px от реки) — без гор и ёлок. Прежней россыпи «бугор + скалы» по зоне нет.
+from skimage.morphology import skeletonize as _sk2
+hh_ = np.asarray(Image.open(SP + 'terrain/height.png')).astype(np.float32)
+rid = nd.binary_dilation(mtn_lego, iterations=2) & ((nd.gaussian_filter(hh_, 2) - nd.gaussian_filter(hh_, 14)) > 1.2) & land & ~lm_block
+rid = nd.binary_opening(rid, iterations=2)
+lab_r, n_r = nd.label(rid); sz_r = nd.sum(rid, lab_r, range(1, n_r + 1)); rid = np.isin(lab_r, 1 + np.nonzero(sz_r >= 60)[0])
+skm = _sk2(rid); smy, smx = np.nonzero(skm)
+RIVG = np.load(SP + 'umap/rivgraph.npy') > 0 if os.path.exists(SP + 'umap/rivgraph.npy') else (np.load(SP + 'umap/rivers.npy') > 46)
+valley = nd.binary_dilation(RIVG, iterations=4)
+DRY = lambda y, x: DRY_SET and y > 1150 and x > 2300   # юг — сухой набор, когда появится
+MLOW = []
+for y, x in sparse(skm & ~valley, rng.random((H, W)).astype(np.float32), 15, 1.0):
+    sel = (smx - x) ** 2 + (smy - y) ** 2 < 100; P_ = np.stack([smy[sel], smx[sel]], 1); a_ = 0.0; ext = 3.0
+    if len(P_) >= 4: ev, evec = np.linalg.eigh(np.cov(P_[:, 1], P_[:, 0])); v = evec[:, 1]; a_ = float(np.arctan2(v[1], v[0])); ext = max(3.0, 2 * np.sqrt(ev[1]) * 1.9)
+    if abs(a_) > np.pi / 2: a_ -= np.sign(a_) * np.pi
+    bw = 150 / 4 * MOUNTAIN_SCALE; L_ = min(ext / bw, 4.0); n = int(np.clip(round(L_ * 2.4), 3, 9))
+    tb = min((-30, -15, 0, 15, 30), key=lambda q: abs(q - np.degrees(np.clip(a_, -0.5, 0.5))))
+    MLOW.append((y, x, f'massif_{"d" if DRY(y, x) else "l"}{n}_{tb}', bw))
+for y, x, nm, bw in MLOW: items.append((int(y), nm, int(x), int(rng.integers(3)), round(float(bw), 2)))
+mtz = nd.gaussian_filter(mtn_lego.astype(np.float32), 3)
+footm = (mtz > 0.15) & (mtz < 0.55) & land & ~valley & nd.binary_dilation(skm, iterations=10) & ~lm_block
+for y, x in sparse(footm, rng.random((H, W)).astype(np.float32), 22, 1.0): ladd(y, x, 'lego_hill', 90, 120)   # предгорья — только у гребней
+FIRZ = mtn_lego & ~valley & nd.binary_dilation(skm, iterations=8) & ~lm_block
+print('M1: гребней px', int(rid.sum()), 'массивов проходимых гор', len(MLOW))
 for y, x in hill_c:
     y, x = top(y, x)
     for j in range(int(rng.integers(2, 4))): ladd(y + (rng.normal(0, 4) if j else 0), x + (rng.normal(0, 8) if j else 0), 'lego_hill', 70 * (1 if j == 0 else 0.75), 110 * (1 if j == 0 else 0.75))
@@ -334,7 +346,7 @@ for pv in MI['provs']:   # окрестности поселений: 1–2 гр
 pl = okg & ~fz & ~hills_m & ~mtn_b & ~bank & (nd.distance_transform_edt(~edge) > 6)
 for y, x in sparse(pl & (rs() < 0.02), rs(), 45, 1.0): group(y, x, 'tree_s_olv' if south[y, 0] and rt.random() < 0.5 else 'tree_s_oak', 16, 24); ng['поле'] = ng.get('поле', 0) + 1
 print('групп одиночных деревьев', ng)
-for y, x in sparse(mtn_lego & (noise(3, 1, r=rt) > 0.4), rs(), 18, 1.0): tadd(y, x, 'tree_k_fir', 34 * MOUNTAIN_SCALE / TERRAIN_SCALE, 46 * MOUNTAIN_SCALE / TERRAIN_SCALE)   # ели (в масштабе гор) на проходимых горах (34–46 px пробы 3×)
+for y, x in sparse(FIRZ & (noise(3, 1, r=rt) > 0.2), rs(), 12, 1.0): tadd(y, x, 'tree_k_fir', 34 * MOUNTAIN_SCALE / TERRAIN_SCALE, 46 * MOUNTAIN_SCALE / TERRAIN_SCALE)   # ели (в масштабе гор) на проходимых горах (34–46 px пробы 3×)
 print('деревьев (до отбора по зоне)', len(items) - tcount)
 del fd, edge, hb, pl, bank, riv_s, bigz
 # 3) перевалы: дорога поперёк хребта
@@ -484,7 +496,7 @@ def _despill(im):
 SUMS = [_despill(Image.open(f)) for f in LEGO_FILES['lego_summit']]
 MASR = {}
 LOWS = [_despill(Image.open(f)) for f in _pk('parts_summits_low')] if LOW_SETS else []
-DRYS = [_despill(Image.open(f)) for f in _pk('parts_summits_dry')] if LOW_SETS else []
+DRYS = [_despill(Image.open(f)) for f in _pk('parts_summits_dry')] if DRY_SET else LOWS
 def compose(n, tilt, r, spur, src=None, L_=None):
     L_ = L_ if L_ is not None else (0.6 if spur else n / 2.2)
     im, (ax, ay) = MASSIF.compose(src or SUMS, r, n=n, length=L_, angle=float(np.radians(tilt)), base_w=SUMB)
@@ -514,7 +526,7 @@ for n in sorted(used):
         s1 = n.split('_')[1]; kd = s1[0] if s1[0] in 'sld' else ''; spur_ = kd == 's'; nn, tb = int(s1.lstrip('sld')), int(n.split('_')[2]); NV[n] = MV; ans = []
         src_ = SUMS if kd in ('', 's') else (LOWS if kd == 'l' else DRYS)
         for k in range(MV):
-            im, an, ratio = compose(nn, tb, np.random.default_rng(nn * 1000 + (tb + 90) * 10 + k + {'': 0, 's': 500000, 'l': 600000, 'd': 700000}[kd]), spur_ or kd in 'ld', src_, None if kd not in 'ld' else min(3.0, nn / 2)); MASR[(n, k)] = ratio; ans.append(an); spr.append((n, k, im))
+            im, an, ratio = compose(nn, tb, np.random.default_rng(nn * 1000 + (tb + 90) * 10 + k + {'': 0, 's': 500000, 'l': 600000, 'd': 700000}[kd]), spur_, src_, None if kd not in 'ld' else min(4.0, nn / 2.4)); MASR[(n, k)] = ratio; ans.append(an); spr.append((n, k, im))
         ANCHOR[n] = float(np.mean(ans)); continue
     for k in range(NV[n]):
         im = grade(Image.open(spath(n, k)).convert('RGBA'), n)
@@ -537,6 +549,21 @@ TINTS = {'lego_hill': [0.25, 0.55], 'lego_hill_r': [0.25, 0.55], 'lego_rock': [0
 sets = {n: {'tint': [0.05, 0.25]} if n.startswith('tree_') else {'tint': TINTS[n]} if n in TINTS else {} for n in rects}
 sets = {n: {**sets[n], 'anchor': ANCHOR.get(n, next((l['anchor'] for l in lms if l['set'] == n), 0.78)) if not n.startswith('athos_') else 0.78, 'r': [rects[n][k] for k in range(NV[n])]} for n in rects}
 for n in ('lm_etna_active', 'lm_etna_erupt'): sets[n]['anchor'] = sets['lm_etna']['anchor']
+for n in sets:
+    if n.startswith('massif_l') or n.startswith('massif_d'): sets[n]['tint'] = [0.1, 0.4]   # бесснежные массивы — под землю, как скалы
+# M2: у каждого набора — класс объекта и силуэт подножия (эллипс: полуоси в долях ширины спрайта, угол в градусах; центр — точка привязки)
+def foot_of(n):
+    tilt = float(n.split('_')[-1]) if n.startswith('massif_') else 0.0
+    if n.startswith('massif_l') or n.startswith('massif_d'): return 'mountain', [0.48, 0.12, tilt]
+    if n.startswith('massif_'): return 'impass', [0.48, 0.14, tilt]
+    if n.startswith('tree_can'): return 'forest', [0.42, 0.2, 0]
+    if n.startswith('tree_'): return 'tree', [0.3, 0.12, 0]
+    if n.startswith('lego_hill'): return 'hill', [0.45, 0.17, 0]
+    if n == 'lego_rock': return 'rock', [0.38, 0.14, 0]
+    if n.startswith('pass_'): return 'pass', [0.35, 0.12, 0]
+    if n.startswith('lm_'): return 'landmark', [0.5, 0.31, 0]
+    return 'other', [0.4, 0.15, 0]
+for n in sets: k_, f_ = foot_of(n); sets[n]['kind'] = k_; sets[n]['foot'] = f_
 json.dump({'sets': sets, 'items': [[t[1], t[3], t[2], t[0], t[4], t[5]] for t in items], 'landmarks': lms, 'models': models,
            'ischia': [round(v, 1) for v in topx(13.90, 40.73)]},
           open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
