@@ -50,9 +50,13 @@ for r in RANGES:
 del yy, xx
 listed = nd.gaussian_filter(listed, 6)                     # мягкий край рамки
 impass = imp0 * hi * listed
+impass_ns = impass.copy()   # U5: без выемок у перевалов — для снежных цепей (разрыв у перевала уже, см. ниже)
 low_ridge = imp0 * (1 - hi) + imp0 * hi * (1 - listed)
 passable = np.clip(np.clip((hn - 0.35) / 0.25, 0, 1) + low_ridge * 1.5, 0, 1) * (1 - impass) * land
 # перевалы: радиус ~15 px без обычных гор
+def RVK():   # U9: растр рек — только оставленные (mkrivgraph.py), малые короткие притоки убраны
+    r = np.load(SP + 'umap/rivers.npy') > 46
+    return r & nd.binary_dilation(np.load(SP + 'umap/rivgraph.npy') > 0, iterations=3) if os.path.exists(SP + 'umap/rivgraph.npy') else r
 PASSES = json.load(open(SP + 'umap/passes.json'))
 saddle = np.zeros((H, W), np.float32)
 for p in PASSES:
@@ -198,7 +202,7 @@ for st_ in ST:
     clr1[ys_, xs_] |= (xxg[:, xs_] - x_) ** 2 + ((yyg[ys_] - y_) * 1.3) ** 2 <= r_ * r_
 SZ = np.load(SP + 'umap/settlezones.npy') if os.path.exists(SP + 'umap/settlezones.npy') else np.zeros((H, W), bool)   # T1: зоны застройки (mksettlezones.py)
 clr1 |= nd.binary_dilation(SZ, iterations=1)
-impass[clr1] = 0; passable[clr1] = 0; hills_m &= ~clr1
+impass[clr1] = 0; impass_ns[clr1] = 0; passable[clr1] = 0; hills_m &= ~clr1
 m = dict(m); m['forest'] = m['forest'] & ~clr1; m['conifer'] = m['conifer'] & ~clr1; m['mtn'] = m['mtn'] & ~clr1
 # ---------- направление хребта: тензор структуры ----------
 mm = nd.gaussian_filter(passable + impass, 3)
@@ -244,7 +248,8 @@ for n, fs in LEGO_FILES.items():
 spath = lambda n, k: LEGO_FILES[n][k] if n in LEGO_FILES else f'{ART}/{n}/peak_{k}.png'
 items = []
 TERRAIN_SCALE = 0.5   # T4: масштаб от поселения — деревья и холмы; горы — MOUNTAIN_SCALE
-MOUNTAIN_SCALE = 0.6   # L1c: массивы, скалы, проходимые горы
+MOUNTAIN_SCALE = 0.6   # L1c: бурые (проходимые) массивы, скалы
+SNOW_SCALE = 0.75      # U5: снежные (непроходимые) массивы
 # L2 (мельче по просьбе автора: пропорции между объектами — как в lego_render2.py, все размеры — px экрана при 3×): общий множитель размера всех объектов рельефа и деревьев (кроме уникальных гор и перевалов)
 def add(y, x, name, scale=1.0, px=3):   # px — пикселей экрана на пиксель карты, в которых задан размер набора (проба 3×, конструктор 4×)
     lo, hi_ = SIZE[name]
@@ -269,7 +274,7 @@ def sparse(mask, score, mind, kx=0.8):
 def ladd(y, x, name, lo, hi_, sc=None):
     y, x = int(round(y)), int(round(x))
     if 0 <= y < H and 0 <= x < W and land[y, x]: items.append((y, name, x, int(rng.integers(NV[name])), round(float(rng.uniform(lo, hi_) / 3 * (sc if sc is not None else (MOUNTAIN_SCALE if name in ('lego_rock', 'lego_hill_r') else TERRAIN_SCALE))), 1)))
-near_riv = nd.binary_dilation(np.load(SP + 'umap/rivers.npy') > 46, iterations=5)   # бугры не наезжают на русла
+near_riv = nd.binary_dilation(RVK(), iterations=5)   # бугры не наезжают на русла
 mtn_lego = (passable > 0.55) & (impass < 0.3) & (saddle < 0.35) & ~lm_block
 hill_lego = hills_m & (saddle < 0.35) & ~lm_block & ~mtn_lego
 # K4: поле высот рельефа (условные метры; 1 ед. height.png = 4 у. м): исходная карта высот + купола по классам местности —
@@ -303,7 +308,7 @@ rid = nd.binary_dilation(mtn_lego, iterations=2) & ((nd.gaussian_filter(hh_, 2) 
 rid = nd.binary_opening(rid, iterations=2)
 lab_r, n_r = nd.label(rid); sz_r = nd.sum(rid, lab_r, range(1, n_r + 1)); rid = np.isin(lab_r, 1 + np.nonzero(sz_r >= 60)[0])
 skm = _sk2(rid); smy, smx = np.nonzero(skm)
-RIVG = np.load(SP + 'umap/rivgraph.npy') > 0 if os.path.exists(SP + 'umap/rivgraph.npy') else (np.load(SP + 'umap/rivers.npy') > 46)
+RIVG = np.load(SP + 'umap/rivgraph.npy') > 0 if os.path.exists(SP + 'umap/rivgraph.npy') else (RVK())
 valley = nd.binary_dilation(RIVG, iterations=4)
 # M5: сухой набор — где земля подложки степь или пустыня (класс местности в окрестности 12 px, большинство)
 DRYF = nd.uniform_filter((((tc_ & 96) > 0) & (tc_ != 255)).astype(np.float32), 25)
@@ -380,18 +385,58 @@ def axis_at(y, x, r=11):
     t = float(np.degrees(np.arctan2(ay_, ax_))); pr = px_ * ax_ + py_ * ay_
     return t, float(pr.max() - pr.min())
 HW = nd.distance_transform_edt(imm)   # L1a: полуширина хребта (px карты) в точке скелета
-bw_at = lambda y, x: float(np.clip(70 + 22 * HW[y, x], 120, 300)) * MOUNTAIN_SCALE / 4   # ширина вершины массива, px карты (формула — px экрана при 4×)
+bw_at = lambda y, x: float(np.clip(70 + 22 * HW[y, x], 120, 300)) * SNOW_SCALE / 4   # ширина вершины массива, px карты (формула — px экрана при 4×)
 _, (nsy, nsx) = nd.distance_transform_edt(~skel_, return_indices=True)
 def seg_info(y, x, r=11):   # как в lego_render2.py: направление (главная компонента точек скелета) и протяжённость
     sel = (skx - x) ** 2 + (sky - y) ** 2 < r * r; P_ = np.stack([sky[sel], skx[sel]], 1)
     if len(P_) < 4: return 0.0, 4.0
     c_ = np.cov(P_[:, 1], P_[:, 0]); ev, evec = np.linalg.eigh(c_); v = evec[:, 1]
     return float(np.arctan2(v[1], v[0])), max(4.0, 2 * np.sqrt(ev[1]) * 1.9)
-for y, x in sparse(skel_ & ~lm_block, rng.random((H, W)).astype(np.float32), 14, 1.0):
-    a_, ext = seg_info(y, x)
-    if abs(a_) > np.pi / 2: a_ -= np.sign(a_) * np.pi
-    a_ = float(np.clip(a_, -0.55, 0.55)); bw = bw_at(y, x); L_ = ext / bw
-    MAS.append((y, x, int(np.clip(L_ * 2.2, 3, 9)), float(np.degrees(a_)), bw, 0)); SNG.append((y, x, a_, L_, bw))
+# U5: снежные цепи — массивы друг за другом вдоль оси (скелета) с перекрытием соседних 15–25 %. Разрывы — только исторические:
+#     у перевалов (umap/passes.json, круг ~7 px) и где большая или средняя (порядок ≥ 3) река пересекает ось. Прочие щели маски уплотнены (closing 5).
+GAPM = np.zeros((H, W), bool)
+for p in PASSES:
+    x_, y_ = int(p[2]), int(p[3]); ys_, xs_ = slice(max(0, y_ - 8), y_ + 9), slice(max(0, x_ - 8), x_ + 9); gy_, gx_ = np.mgrid[ys_, xs_]
+    GAPM[ys_, xs_] |= (gx_ - x_) ** 2 + (gy_ - y_) ** 2 <= 49
+_rim = Image.new('L', (W, H), 0); _rd = _D2.Draw(_rim)
+for e in json.load(open(OUT + '/rivers.json'))['edges']:
+    if e['b'] or e['o'] >= 3: p = e['p']; _rd.line([(p[i], p[i + 1]) for i in range(0, len(p), 2)], fill=255, width=7)
+GAPM |= np.asarray(_rim) > 0
+chm = nd.binary_closing((impass_ns > 0.6) & ~lm_block, iterations=5) & land & ~GAPM
+chm = nd.binary_opening(chm, iterations=1)
+csk = _skel(chm); HW = np.maximum(HW, nd.distance_transform_edt(chm))
+def trace(sk):   # скелет → упорядоченные пути (от концов; оставшиеся петли — с любой точки)
+    P = set(zip(*np.nonzero(sk))); nb = lambda q: [(q[0] + dy, q[1] + dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (dy or dx) and (q[0] + dy, q[1] + dx) in P]
+    ends = sorted(q for q in P if len(nb(q)) == 1); seen = set(); out = []
+    for start in ends + sorted(P):
+        if start in seen: continue
+        path = [start]; seen.add(start); cur = start
+        while True:
+            nx = [q for q in nb(cur) if q not in seen]
+            if not nx: break
+            nx.sort(key=lambda q: abs(q[0] - cur[0]) + abs(q[1] - cur[1])); cur = nx[0]; seen.add(cur); path.append(cur)
+        if len(path) >= 4: out.append(np.array(path, np.float64))
+    return out
+NCH = 0
+for path in trace(csk):
+    d_ = np.r_[0, np.cumsum(np.hypot(*np.diff(path, axis=0).T))]; PL = d_[-1]
+    def at(s_):
+        i = int(np.clip(np.searchsorted(d_, s_), 0, len(path) - 1)); y_, x_ = path[i]
+        j0, j1 = np.searchsorted(d_, s_ - 6), min(len(path) - 1, np.searchsorted(d_, s_ + 6)); dy_, dx_ = path[j1] - path[min(j0, j1 - 1 if j1 else 0)]
+        a_ = float(np.arctan2(dy_, dx_)) if (dy_ or dx_) else 0.0
+        if abs(a_) > np.pi / 2: a_ -= np.sign(a_) * np.pi
+        return int(y_), int(x_), a_
+    y0_, x0_, _ = at(PL / 2); bw0 = bw_at(y0_, x0_)
+    if PL < 0.6 * bw0: continue   # обрывок скелета
+    s_ = 0.0; pos = []
+    while True:   # шаг: длина массива × (1 − перекрытие 15–25 %)
+        n = int(rng.integers(3, 6)); y_, x_, a_ = at(min(PL, s_)); bw = bw_at(y_, x_); Lm = (1.81 + 0.39 * (n - 3)) * bw   # ширина массива / ширина вершины (замер: 3 → 1,81, 4 → 2,18, 5 → 2,59)
+        if not pos: s_ = min(PL / 2, Lm / 2); y_, x_, a_ = at(s_)
+        pos.append((y_, x_, n, a_, bw)); s_ += Lm * (1 - rng.uniform(0.15, 0.25))
+        if s_ + Lm * 0.35 > PL: break
+    for y_, x_, n, a_, bw in pos:
+        a_ = float(np.clip(a_, -0.55, 0.55)); MAS.append((y_, x_, n, float(np.degrees(a_)), bw, 0)); SNG.append((y_, x_, a_, n / 2.2, bw)); NCH += 1
+print('U5: снежных массивов по цепям', NCH)
 spur = imm & (skD > 6) & ~lm_block
 for y, x in sparse(spur, rng.random((H, W)).astype(np.float32), 12, 1.0):
     MAS.append((y, x, int(rng.integers(2, 4)), float(np.degrees(rng.uniform(-0.4, 0.4))), 0.76 * bw_at(nsy[y, x], nsx[y, x]), 1))   # отрог — ~¾ ширины вершины ближайшего хребта
@@ -427,7 +472,7 @@ for y, x in sparse(fz & (fd > 1.5) & (fd <= 7), rs(), 8, 1.0):
     tadd(y, x, 'tree_k_fir' if nearmt[y, x] else ('tree_k_olv' if south[y, 0] and rt.random() < 0.6 else 'tree_k_oak'), 40, 56)
 # J2: одиночные деревья и кусты — только группами по 3–7 (центр + разброс 2–5 px карты): опушки, берега малых рек (полоса ~4 px),
 #     холмы, окрестности поселений; в открытом поле — редкие группы (≈ одна на 60×60 px); одиночек в чистом поле нет
-okg = land & ~imp_b & ~lm_block & ~nd.binary_dilation(np.load(SP + 'umap/rivers.npy') > 46, iterations=2)   # не на русле (нарисованная река шире маски)
+okg = land & ~imp_b & ~lm_block & ~nd.binary_dilation(RVK(), iterations=2)   # не на русле (нарисованная река шире маски)
 MIX = {'tree_s_oak': 'tree_s_bush', 'tree_s_pine': 'tree_s_oak', 'tree_s_olv': 'tree_s_maq'}   # примесь ~20 %: дубы с кустами, ели с дубами, оливы и кипарисы с маквисом
 NGRP = [0]
 def group(y, x, name, lo=18, hi_=28, mx=12):   # grove() из lego_render2.py: 2–12 деревьев (геометрическое, чаще 3–5), гуще к центру, крупные в центре, вид в основном один
@@ -446,7 +491,7 @@ from PIL import ImageDraw
 BR = json.load(open(SP + 'big_rivers.json')); lines_ = Image.new('L', (W, H), 0); dl_ = ImageDraw.Draw(lines_)
 for pts in BR['rivers'].values(): dl_.line([topx(lo, la) for lo, la in pts], fill=255, width=2)
 bigz = nd.distance_transform_edt(np.asarray(lines_) == 0) <= BR['corridor']
-riv_s = (np.load(SP + 'umap/rivers.npy') > 46) & ~bigz
+riv_s = (RVK()) & ~bigz
 bank = (nd.distance_transform_edt(~riv_s) <= 5) & ~riv_s & ~fz & okg   # полоса ~4 px за краем русла
 for y, x in sparse(bank, rs(), 24, 1.0): group(y, x, sp_(y, x), 18, 28); ng['берега рек'] = ng.get('берега рек', 0) + 1
 hb = hills_m & ~fz & okg
@@ -637,7 +682,10 @@ for n, k, im in spr:
 atlas = Image.new('RGBA', (AW, y + rowh), (0, 0, 0, 0))
 for n, k, im in spr: r = rects[n][k]; atlas.paste(im, (r[0], r[1]))
 atlas.save(OUT + '/terrain_atlas.webp', quality=86, method=6)
-items = [(t[0], t[1], t[2], t[3], round(t[4] * MASR[(t[1], t[3])], 2), *t[5:]) if t[1].startswith('massif_') else t for t in items]   # ширина массива = ширина вершины × (ширина картинки / ширина вершины)
+items = [(t[0], t[1], t[2], t[3], round(t[4] * MASR[(t[1], t[3])], 2), *t[5:]) if t[1].startswith('massif_') else t for t in items]
+from collections import defaultdict as _dd; _rr = _dd(list)
+for (nm_, k_), r_ in MASR.items(): _rr[nm_.split('_')[1]].append(r_)
+print('U5: ширина массива / ширина вершины по видам:', {k: round(float(np.mean(v)), 2) for k, v in sorted(_rr.items())})   # ширина массива = ширина вершины × (ширина картинки / ширина вершины)
 # ---------- N1/N2: замер покрытия и бюджет (lego_render7.py) ----------
 # Покрытие — маска непрозрачности (α > 80) каждого спрайта в px карты. Порядок постановки — по приоритету; перед постановкой (кроме снежных
 # массивов, одиночных вершин и перевалов) доля занятой суши в квадрате ±14 px сравнивается с порогом категории; круги поселений — уже заняты (N5).

@@ -62,7 +62,8 @@ const MARCH_KM = 20, SAIL_KM = 45;
 // скорость по местности (утверждено автором): множитель скорости марша по классу местности под каждым участком дороги
 // (при наложении классов берётся минимальный — это считает сборка, mkroadcost.py), задержки на переправах и перевалах — в днях
 const MOVE = {
-  mult: { plain: 1.0, hills: 0.75, forest: 0.5, forestRoad: 0.85, mountains: 0.4, swamp: 0.4, desert: 0.7, steppe: 1.0, road: 1.25 },
+  mult: { plain: 1.0, hills: 0.75, forest: 0.5, mountains: 0.4, swamp: 0.4, desert: 0.7, steppe: 1.0 },
+  road: [1.0, 1.0, 1.15, 1.3, 1.5],   // U2: по уровню дороги: 0 бездорожье (по местности), 1 тропа (без бонуса), 2 грунтовая, 3 тракт, 4 мощёная; в упадке — на уровень ниже (учтено в данных)
   ford: 0.5, bigRiver: Infinity, bridge: 0,   // J5: малая река (брод) +0,5 дня; большая река — только по мосту (без моста непроходима); по мосту — 0
   bigRiverDetour: 2,                  // грубая оценка без сетки (rcost): обход до моста ≈ +2 дня
   riverSail: true,                    // с флотом (речными судами) — вдоль большой реки со скоростью плавания
@@ -345,7 +346,7 @@ function gridInit(buf) {
       out.push(a); off += lens[l] * 2;
     }
     const k = MAPINFO.W / 5298, kx = C * 0.63 / k, ky = C * 0.82 / k;
-    Object.assign(GRID, { ok: true, GW, GH, C, N, cls: out[0], prov: out[1], flags: out[2], edge: out[3], hgt: out[4] || null, kx, ky, kd: Math.hypot(kx, ky),
+    Object.assign(GRID, { ok: true, GW, GH, C, N, cls: out[0], prov: out[1], flags: out[2], edge: out[3], hgt: out[4] || null, road: out[5] || null, kx, ky, kd: Math.hypot(kx, ky),
       g: new Float32Array(N), from: new Int32Array(N), stamp: new Int32Array(N), closed: new Int32Array(N), gen: 0, cache: new Map() });
     GRID.mult = new Float32Array(N); for (let i = 0; i < N; i++) GRID.mult[i] = cellMult(i);
   } catch (e) { GRID.ok = false; }
@@ -361,7 +362,8 @@ function cellMult(i) {
   const forest = c & 2, hard = c & (4 | 8 | 16);
   if (forest) t = Math.min(t, m.forest);
   if (c & (4 | 8)) t = Math.min(t, m.mountains); if (c & 16) t = Math.min(t, m.swamp);
-  if (f & 4) t = hard ? t : forest ? Math.max(t, m.forestRoad) : Math.max(t, m.road);   // дорога: по равнине, холмам, степи, пустыне — 1,25; через лес — 0,85; горы и болото — как есть
+  const rl = GRID.road ? GRID.road[i] & 7 : 0;   // U2: дорога смягчает местность: лес, холмы, равнина — максимум из местности и дороги; проходимые горы и болото — среднее
+  if (rl && !(c & 8)) { const r = MOVE.road[rl]; t = (c & (4 | 16)) ? (t + r) / 2 : Math.max(t, r); }
   return t;
 }
 const cellXY = c => [(c % GRID.GW) * GRID.C + GRID.C / 2, Math.floor(c / GRID.GW) * GRID.C + GRID.C / 2];
@@ -418,7 +420,7 @@ function slopeK(a, b, km) {   // K4: множитель времени шага 
 }
 function gridPath(s, t, allow, sail, maxN = 300000) {
   const W = GRID.GW, Hh = GRID.GH, g = GRID.g, from = GRID.from, st = GRID.stamp, cl = GRID.closed, M = GRID.mult, F = GRID.flags, P = GRID.prov;
-  const gen = ++GRID.gen, ED = EDGE_DAYS(), vh = Math.max(sail ? SAIL_KM : 0, MARCH_KM * MOVE.mult.road / MOVE.slope.min);   // эвристика не завышает время (вниз по склону быстрее)
+  const gen = ++GRID.gen, ED = EDGE_DAYS(), vh = Math.max(sail ? SAIL_KM : 0, MARCH_KM * MOVE.road[4] / MOVE.slope.min);   // эвристика не завышает время (вниз по склону быстрее)
   const tx = t % W, ty = Math.floor(t / W), hf = c => Math.hypot((c % W - tx) * GRID.kx, (Math.floor(c / W) - ty) * GRID.ky) / vh;
   const ok = c => (F[c] & 1) ? (M[c] > 0 && allow[P[c] - 1] === 1) : ((F[c] & 64) || (sail && (F[c] & (32 | 128))));   // 128 — судоходная большая река (вода)
   const heap = [], push = (f, c) => { heap.push([f, c]); let i = heap.length - 1; while (i > 0) { const q = (i - 1) >> 1; if (heap[q][0] <= heap[i][0]) break; [heap[q], heap[i]] = [heap[i], heap[q]]; i = q; } };

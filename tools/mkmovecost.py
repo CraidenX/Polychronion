@@ -3,7 +3,7 @@
 #   база — класс местности umap/tclass.npy (минимальный множитель среди битов клетки);
 #   + след каждого объекта из terrain_sprites.json (M2: класс и эллипс подножия набора): лес и деревья, холмы, скалы, горы-массивы, непроходимые массивы, уникальные горы;
 #   + реки (rivers.json): малые — +0,5 дня брода эквивалентно стоимости ×2,5 на русле, большие — непроходимы, кроме мостов (bridges.json);
-#   + дороги (roads.js) — множитель дороги, где нет леса/гор.
+#   + дороги (roadnet: umap/roadlvl.npy, mkroadnet.py) — по уровню; база без дорог — umap/movecost_base.npz.
 # Выход: ../movecost.bin — 'MCST', W, H (u32), затем zlib (deflate) байтов W×H построчно. Отладка в игре: клавиша J — растр поверх карты.
 import os, sys, json, re, zlib, struct
 import numpy as np
@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from scipy import ndimage as nd
 SP = os.path.dirname(os.path.abspath(__file__)) + '/'
 OUT = sys.argv[1] if len(sys.argv) > 1 else SP + '..'
-MULT = {'plain': 1.0, 'hills': 0.75, 'forest': 0.5, 'mountains': 0.4, 'swamp': 0.4, 'desert': 0.7, 'steppe': 1.0, 'road': 1.25}
+MULT = {'plain': 1.0, 'hills': 0.75, 'forest': 0.5, 'mountains': 0.4, 'swamp': 0.4, 'desert': 0.7, 'steppe': 1.0, }
 m = np.load(SP + 'umap/masks.npz'); land = m['land']; H, W = land.shape
 tc = np.load(SP + 'umap/tclass.npy')
 mult = np.full((H, W), MULT['plain'], np.float32)
@@ -38,16 +38,6 @@ for l in TSJ['landmarks']:
 for k, km in KM.items():
     a = np.asarray(layers[k]) > 0; mult[a] = np.minimum(mult[a], km)
 imp |= np.asarray(layers['impass']) > 0; imp |= np.asarray(layers['landmark']) > 0
-# дороги: быстрее, где нет леса, гор и непроходимого
-roads = json.loads(re.search(r'=\s*(\[.*\])\s*;', open(OUT + '/roads.js').read(), re.S).group(1))
-ri = Image.new('L', (W, H), 0); dr = ImageDraw.Draw(ri)
-for r in roads:
-    if not r: continue
-    pts = []; x = y = 0
-    for i in range(0, len(r), 2): x += r[i]; y += r[i + 1]; pts.append((x, y))
-    if len(pts) > 1: dr.line(pts, fill=255, width=2)
-road = np.asarray(ri) > 0
-mult[road & (mult >= MULT['hills'])] = MULT['road']
 cost = np.where(land, 1.0 / mult, 0)
 # реки и мосты
 rv = Image.new('L', (W, H), 0); dv = ImageDraw.Draw(rv)
@@ -61,5 +51,15 @@ for b in json.load(open(OUT + '/bridges.json'))['bridges']: db.ellipse((b[0] - 4
 bridge = np.asarray(br) > 0
 byte = np.clip(np.round(cost * 20), 1, 254).astype(np.uint8)
 byte[imp | (big & ~bridge)] = 255; byte[bridge & land] = 16; byte[~land] = 0
+np.savez_compressed(SP + 'umap/movecost_base.npz', byte=byte, big=big & ~bridge & land & ~imp)   # база без дорог — для mkroadnet.py
+# U2: дороги (umap/roadlvl.npy, mkroadnet.py): действующий уровень (упадок — на уровень ниже уже учтён); тропа ×1,0, грунтовая ×1,15, тракт ×1,3, мощёная ×1,5.
+#     В лесу, на холмах и равнине — максимум из множителя местности и дороги, на проходимых горах — среднее; непроходимое и реки — как есть.
+if os.path.exists(SP + 'umap/roadlvl.npy'):
+    RM = np.array([1.0, 1.0, 1.15, 1.3, 1.5], np.float32); rl = np.load(SP + 'umap/roadlvl.npy') & 7
+    on = (rl > 0) & (byte > 0) & (byte < 255) & ~bridge
+    mtn_ = ((tc & 4) > 0) & (tc != 255); rm = RM[rl]
+    mm = np.where(mtn_, (mult + rm) / 2, np.maximum(mult, rm))
+    c2 = 1.0 / mm; c2[rv == 1] *= 2.5
+    byte[on] = np.clip(np.round(c2[on] * 20), 1, 254).astype(np.uint8)
 open(OUT + '/movecost.bin', 'wb').write(b'MCST' + struct.pack('<II', W, H) + zlib.compress(byte.tobytes(), 9))
 print('movecost: объектов со следом', n_obj, 'непроходимо, % суши', round(100 * float((byte == 255)[land].mean()), 1), 'КБ', os.path.getsize(OUT + '/movecost.bin') // 1024)

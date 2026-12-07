@@ -20,6 +20,7 @@ ecol = np.asarray(Image.open(SP + 'terrain/color.jpg').convert('RGB')).astype(np
 ter = np.asarray(Image.open(SP + 'terrain/type.png'))
 hgt = np.asarray(Image.open(SP + 'terrain/height.png')).astype(np.float32)
 RV = np.load(SP + 'umap/rivers.npy').astype(np.float32) / 255
+if os.path.exists(SP + 'umap/rivgraph.npy'): RV *= nd.binary_dilation(np.load(SP + 'umap/rivgraph.npy') > 0, iterations=3)   # U9: только оставленные реки (mkrivgraph.py)
 RVBIG = nd.binary_dilation(np.load(SP + 'umap/rivers_big.npy'), iterations=3).astype(np.float32) if os.path.exists(SP + 'umap/rivers_big.npy') else 1.0   # большие реки (mkrivvec.py)
 PAPER = np.array([238, 226, 198], np.float32) / 255
 INK = np.array([70, 48, 32], np.float32) / 255

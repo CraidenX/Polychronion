@@ -55,6 +55,7 @@ h2,h3{font-weight:normal;color:var(--gold2);margin:4px 0 8px}
 #markers:not(.near) .pm{display:none} .pm.selp{color:#ffe68a;opacity:1;font-weight:bold}
 .rm.selr .nm{color:#ffd84a}
 .rm.siege .nm::after{content:" ⚔";color:#a01010}
+#markers.plates .ar.incity:not(.sela){display:none}
 .ar{position:absolute;transform:translate(-50%,-100%) scale(var(--s,1));transform-origin:50% 100%;pointer-events:auto;cursor:pointer;font-size:12px;
   padding:1px 5px;border-radius:5px;border:2px solid #1a1010;color:#fff;text-shadow:0 0 2px #000;white-space:nowrap;box-shadow:0 2px 4px rgba(0,0,0,.5)}
 .ar.mine{border-color:#f3dc95}
@@ -169,7 +170,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 125, "date": "07.12.2026 10:59"};
+const GAME_VERSION = {"v": 126, "date": "07.12.2026 11:17"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -491,7 +492,8 @@ const MARCH_KM = 20, SAIL_KM = 45;
 // скорость по местности (утверждено автором): множитель скорости марша по классу местности под каждым участком дороги
 // (при наложении классов берётся минимальный — это считает сборка, mkroadcost.py), задержки на переправах и перевалах — в днях
 const MOVE = {
-  mult: { plain: 1.0, hills: 0.75, forest: 0.5, forestRoad: 0.85, mountains: 0.4, swamp: 0.4, desert: 0.7, steppe: 1.0, road: 1.25 },
+  mult: { plain: 1.0, hills: 0.75, forest: 0.5, mountains: 0.4, swamp: 0.4, desert: 0.7, steppe: 1.0 },
+  road: [1.0, 1.0, 1.15, 1.3, 1.5],   // U2: по уровню дороги: 0 бездорожье (по местности), 1 тропа (без бонуса), 2 грунтовая, 3 тракт, 4 мощёная; в упадке — на уровень ниже (учтено в данных)
   ford: 0.5, bigRiver: Infinity, bridge: 0,   // J5: малая река (брод) +0,5 дня; большая река — только по мосту (без моста непроходима); по мосту — 0
   bigRiverDetour: 2,                  // грубая оценка без сетки (rcost): обход до моста ≈ +2 дня
   riverSail: true,                    // с флотом (речными судами) — вдоль большой реки со скоростью плавания
@@ -774,7 +776,7 @@ function gridInit(buf) {
       out.push(a); off += lens[l] * 2;
     }
     const k = MAPINFO.W / 5298, kx = C * 0.63 / k, ky = C * 0.82 / k;
-    Object.assign(GRID, { ok: true, GW, GH, C, N, cls: out[0], prov: out[1], flags: out[2], edge: out[3], hgt: out[4] || null, kx, ky, kd: Math.hypot(kx, ky),
+    Object.assign(GRID, { ok: true, GW, GH, C, N, cls: out[0], prov: out[1], flags: out[2], edge: out[3], hgt: out[4] || null, road: out[5] || null, kx, ky, kd: Math.hypot(kx, ky),
       g: new Float32Array(N), from: new Int32Array(N), stamp: new Int32Array(N), closed: new Int32Array(N), gen: 0, cache: new Map() });
     GRID.mult = new Float32Array(N); for (let i = 0; i < N; i++) GRID.mult[i] = cellMult(i);
   } catch (e) { GRID.ok = false; }
@@ -790,7 +792,8 @@ function cellMult(i) {
   const forest = c & 2, hard = c & (4 | 8 | 16);
   if (forest) t = Math.min(t, m.forest);
   if (c & (4 | 8)) t = Math.min(t, m.mountains); if (c & 16) t = Math.min(t, m.swamp);
-  if (f & 4) t = hard ? t : forest ? Math.max(t, m.forestRoad) : Math.max(t, m.road);   // дорога: по равнине, холмам, степи, пустыне — 1,25; через лес — 0,85; горы и болото — как есть
+  const rl = GRID.road ? GRID.road[i] & 7 : 0;   // U2: дорога смягчает местность: лес, холмы, равнина — максимум из местности и дороги; проходимые горы и болото — среднее
+  if (rl && !(c & 8)) { const r = MOVE.road[rl]; t = (c & (4 | 16)) ? (t + r) / 2 : Math.max(t, r); }
   return t;
 }
 const cellXY = c => [(c % GRID.GW) * GRID.C + GRID.C / 2, Math.floor(c / GRID.GW) * GRID.C + GRID.C / 2];
@@ -847,7 +850,7 @@ function slopeK(a, b, km) {   // K4: множитель времени шага 
 }
 function gridPath(s, t, allow, sail, maxN = 300000) {
   const W = GRID.GW, Hh = GRID.GH, g = GRID.g, from = GRID.from, st = GRID.stamp, cl = GRID.closed, M = GRID.mult, F = GRID.flags, P = GRID.prov;
-  const gen = ++GRID.gen, ED = EDGE_DAYS(), vh = Math.max(sail ? SAIL_KM : 0, MARCH_KM * MOVE.mult.road / MOVE.slope.min);   // эвристика не завышает время (вниз по склону быстрее)
+  const gen = ++GRID.gen, ED = EDGE_DAYS(), vh = Math.max(sail ? SAIL_KM : 0, MARCH_KM * MOVE.road[4] / MOVE.slope.min);   // эвристика не завышает время (вниз по склону быстрее)
   const tx = t % W, ty = Math.floor(t / W), hf = c => Math.hypot((c % W - tx) * GRID.kx, (Math.floor(c / W) - ty) * GRID.ky) / vh;
   const ok = c => (F[c] & 1) ? (M[c] > 0 && allow[P[c] - 1] === 1) : ((F[c] & 64) || (sail && (F[c] & (32 | 128))));   // 128 — судоходная большая река (вода)
   const heap = [], push = (f, c) => { heap.push([f, c]); let i = heap.length - 1; while (i > 0) { const q = (i - 1) >> 1; if (heap[q][0] <= heap[i][0]) break; [heap[q], heap[i]] = [heap[i], heap[q]]; i = q; } };
@@ -2912,6 +2915,7 @@ function applyView() {
   $('markers').style.setProperty('--s', clamp(1.2 / (z * k), 0.03, 2.2).toFixed(4));   // вблизи значки не растут вместе с картой — войско ≈ ширине реки при сильном приближении
   $('markers').classList.toggle('far', z * k < 0.5 && REGION_DEFS.length > 40);
   $('markers').classList.toggle('near', z * k >= 1.5);
+  $('markers').classList.toggle('plates', z >= 2);   // U6: войска в городе — внутри таблички
   const tp = $('ptip'); if (tp) tp.classList.add('hidden');
   UI.lastMove = performance.now();
   if (typeof scheduleVector === 'function') scheduleVector();
@@ -2996,7 +3000,7 @@ function outerAtClient(clientX, clientY) {
 function passAt(cx, cy) {   // K6: значок перевала под курсором
   const Q = MAPINFO.passes; if (!Q || !G || !G.passes || UI.view.z < 0.8) return null;
   const r = $('mapwrap').getBoundingClientRect(), z = UI.view.z, mx = (cx - r.left - UI.view.x) / z, my = (cy - r.top - UI.view.y) / z, rr = Math.max(6 / z, 2.4);
-  for (let i = 0; i < Q.length; i++) { const q = Q[i], x = (q[2] + q[4]) / 2 + rr * 1.8, y = (q[3] + q[5]) / 2; if (Math.abs(mx - x) < rr * 1.6 && Math.abs(my - y) < rr * 1.8) return [q, G.passes[i]]; }
+  for (let i = 0; i < Q.length; i++) { const [x, y0] = passTower(i), y = y0 - 12 / z; if (Math.abs(mx - x) < Math.max(9 / z, 2) && Math.abs(my - y) < Math.max(15 / z, 3)) return [Q[i], G.passes[i]]; }   // U4: по башне
   return null;
 }
 function bridgeAt(cx, cy) {   // K3: мост под курсором (значок ~ 22 px экрана)
@@ -3024,6 +3028,9 @@ function provTip(cx, cy) {
   t.style.left = (cx + 14) + 'px'; t.style.top = (cy + 16) + 'px'; t.classList.remove('hidden');
 }
 function mapClick(e) {
+  { const r0 = $('mapwrap').getBoundingClientRect(), px = e.clientX - r0.left, py = e.clientY - r0.top;   // U6: табличка поселения: ⚑ — войско в городе, остальное — регион
+    const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
+    if (h && h.rid) { if (h.ax != null && px >= h.ax && h.arm.length) { const mine = h.arm.map(id => G.armies.find(a => a.id === id)).filter(a => a && a.owner === 'byz'); clickArmy((mine[0] || G.armies.find(a => a.id === h.arm[0])).id); return; } UI.selProv = null; UI.clickCell = null; clickRegion(h.rid); return; } }
   const t = e.target.closest('.ar,.rm');
   if (t) { if (t.dataset.army) clickArmy(+t.dataset.army); else if (t.dataset.reg) { UI.selProv = null; UI.clickCell = null; clickRegion(t.dataset.reg); } return; }   // щелчок по городу — цель «осада/вход»
   const r = $('mapwrap').getBoundingClientRect();
@@ -3643,6 +3650,11 @@ function rivLoad() {
   Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] })), fetch('passes.json').then(r => r.json()).catch(() => ({ passes: [] }))]).then(([j, b, se, pm]) => {
     RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
+    fetch('roadnet.json').then(r => r.json()).then(rn => {   // U2/U3: дорожная сеть (mkroadnet.py)
+      const segs = rn.seg.map(([l, d, e]) => { let x = e[0] / 10, y = e[1] / 10; const P = new Path2D(); P.moveTo(x, y); let x0 = x, y0 = y, x1 = x, y1 = y;
+        for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; P.lineTo(x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        return { l, d, P, bb: [x0, y0, x1, y1] }; });
+      RIVS.rn = { segs, passes: rn.passes || [], links: rn.links || [], mult: rn.mult }; scheduleVector(); }).catch(() => {});
     fetch('coast.json').then(r => r.json()).then(cj => {   // береговая линия по видимому берегу (mkcoast.py): куски по ≤ 40 точек — для отсечения по экрану
       const out = []; for (const e of cj.lines) { let x = e[0] / 10, y = e[1] / 10; const all = [x, y]; for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; all.push(x, y); }
         for (let s = 0; s < all.length - 2; s += 78) { const pts = all.slice(s, s + 80); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); } out.push({ pts, x0, y0, x1, y1 }); } }
@@ -3675,6 +3687,50 @@ function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   for (const g of G2) if (g.b) { const w = g.w * zs; ctx.strokeStyle = 'rgba(120,160,190,0.35)'; ctx.lineWidth = Math.max(1, w * 0.35); ctx.stroke(g.P); }                                // стремнина
   ctx.restore();
 }
+// U3: дороги — поверх земли, под спрайтами (сглаживание Чайкина — при сборке). Ширина задана в px экрана при 4× и почти не растёт с приближением.
+//   тропа — пунктир 1 px с 6×; грунтовая — 2 px, утоптанная земля, с 2×; тракт — 2,5 px светлее, тёмная кромка 1 px; мощёная — 3 px, светлая, фактура камня, чёткая кромка.
+//   в упадке — с разрывами и бледнее на ~30 %.
+const ROADST = { 1: { w: 1, z: 6 }, 2: { w: 2, z: 2, c: 'rgba(204,173,122,0.75)' }, 3: { w: 2.5, z: 2, c: 'rgba(227,204,150,0.85)', e: 'rgba(89,61,38,0.5)', ew: 1 }, 4: { w: 3, z: 2, c: 'rgba(235,224,199,0.95)', e: 'rgba(52,40,28,0.85)', ew: 1.1 } };
+function roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (z < 2) return; if (RIVS.st !== 2) { rivLoad(); return; } if (!RIVS.rn) return;
+  const k = dpr * z, zs = Math.pow(z / 4, 0.4) * dpr, by = {};
+  for (const s of RIVS.rn.segs) { const b = s.bb; if (b[2] < vx0 - 3 || b[0] > vx1 + 3 || b[3] < vy0 - 3 || b[1] > vy1 + 3 || z < ROADST[s.l].z) continue; (by[s.l * 2 + s.d] = by[s.l * 2 + s.d] || []).push(s.P); }
+  ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const dash = (on, off) => ctx.setLineDash([on * dpr / k, off * dpr / k]);
+  for (const key of Object.keys(by).map(Number).sort((a, b) => a - b)) {
+    const l = key >> 1, dec = key & 1, st = ROADST[l], L = by[key], w = st.w * zs / k, al = dec ? 0.7 : 1;
+    ctx.globalAlpha = al;
+    if (l === 1) { ctx.strokeStyle = 'rgba(96,74,48,0.75)'; ctx.lineWidth = Math.max(1 * dpr, w) / 1; ctx.lineWidth = 1 * dpr / k; dash(3, 3); for (const P of L) ctx.stroke(P); ctx.setLineDash([]); continue; }
+    if (dec) dash(9, 4); else ctx.setLineDash([]);
+    if (st.e) { ctx.strokeStyle = st.e; ctx.lineWidth = w + 2 * st.ew * zs / k; for (const P of L) ctx.stroke(P); }
+    ctx.strokeStyle = st.c; ctx.lineWidth = w; for (const P of L) ctx.stroke(P);
+    if (l === 4) { ctx.strokeStyle = 'rgba(120,104,82,0.5)'; ctx.lineWidth = w * 0.8; ctx.lineCap = 'butt'; dash(0.9, 1.3); for (const P of L) ctx.stroke(P); ctx.lineCap = 'round'; }   // фактура камня — мелкие швы поперёк
+  }
+  ctx.restore();
+}
+// U4: сторожевая башня перевала — сбоку от дороги (roadnet.passes: место у дороги и её направление), флажок цвета владельца
+function passTower(i) {
+  const pp = RIVS.rn && RIVS.rn.passes[i]; if (!pp) { const q = MAPINFO.passes[i]; return [(q[2] + q[4]) / 2, (q[3] + q[5]) / 2]; }
+  const a = pp[2] + Math.PI / 2; return [pp[0] + Math.cos(a) * 3.2, pp[1] + Math.sin(a) * 3.2];
+}
+function passTowersDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (z < 2 || !MAPINFO.passes || !G || !G.passes) return;
+  const k = dpr * z, s = 1.5 * Math.max(0.8, Math.pow(z / 4, 0.35)) * dpr;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  MAPINFO.passes.forEach((q, i) => {
+    const ps = G.passes[i]; if (!ps) return; const [x, y] = passTower(i); if (x < vx0 - 10 || x > vx1 + 10 || y < vy0 - 10 || y > vy1 + 10) return;
+    const X = dpr * v.x + x * k, Y = dpr * v.y + y * k, w = 6 * s, h = 11 * s;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(X + 1.5 * s, Y, w * 0.75, 2 * s, 0, 0, Math.PI * 2); ctx.fill();   // тень
+    ctx.fillStyle = '#b9a98a'; ctx.strokeStyle = '#3a2c1c'; ctx.lineWidth = 1 * dpr;
+    ctx.beginPath(); ctx.moveTo(X - w / 2, Y); ctx.lineTo(X - w * 0.42, Y - h); ctx.lineTo(X + w * 0.42, Y - h); ctx.lineTo(X + w / 2, Y); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); for (let j = 0; j < 3; j++) ctx.rect(X - w * 0.5 + j * w * 0.38, Y - h - 2.2 * s, w * 0.24, 2.2 * s); ctx.fill(); ctx.stroke();   // зубцы
+    ctx.fillStyle = '#2a2018'; ctx.fillRect(X - 0.8 * s, Y - h * 0.6, 1.6 * s, 2.4 * s);   // бойница
+    ctx.strokeStyle = '#2a2018'; ctx.lineWidth = 1 * dpr; ctx.beginPath(); ctx.moveTo(X, Y - h - 2.2 * s); ctx.lineTo(X, Y - h - 9 * s); ctx.stroke();   // древко
+    ctx.fillStyle = ps.owner && FACTIONS[ps.owner] ? FACTIONS[ps.owner].color : '#a0a0a0'; ctx.beginPath(); ctx.moveTo(X, Y - h - 9 * s); ctx.lineTo(X + 6 * s, Y - h - 7.5 * s); ctx.lineTo(X, Y - h - 6 * s); ctx.closePath(); ctx.fill(); ctx.lineWidth = 0.6 * dpr; ctx.stroke();
+    if (ps.winterClosed) { ctx.fillStyle = '#eef6ff'; ctx.font = `${Math.round(8 * s)}px sans-serif`; ctx.fillText('❄', X + w * 0.6, Y - h * 0.6); }
+  });
+  ctx.restore();
+}
 // K5: временные значки поселений (tools/settlements.json): город — стены с башнями, крепость — башня, монастырь — крест, деревня — домик; вблизи (≥ 2,6×)
 // T1–T6: поселения. < 2× — значки крупных; 2–4× — значки всех; ≥ 4× — зона застройки, стена или мягкая обводка, модель (цитадель/монастырь);
 // > 6× — домики. Табличка: ≥ 2× — название, значок уровня, флаг владельца, гарнизон (у главного поселения региона); < 2× — только название (Коммуна и выше).
@@ -3690,7 +3746,12 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   const big = z >= 4, plates = [];
   RIVS.sz.forEach((q, i) => {
-    if (!q || q.built === false) return; const st = RIVS.st5[i]; if (!st) return; const [cx, cy] = q.c;   // стартовая карта: только построенные (место под остальные — в данных)
+    if (!q) return;
+    if (q.built === false) {   // место под поселение: едва заметный пунктирный контур зоны (с 4×)
+      if (!big || q.c[0] < vx0 - 30 || q.c[0] > vx1 + 30 || q.c[1] < vy0 - 30 || q.c[1] > vy1 + 30) return;
+      ctx.setTransform(k, 0, 0, k, ox, oy); ctx.setLineDash([3 * dpr / k, 3 * dpr / k]); ctx.strokeStyle = 'rgba(70,52,32,0.38)'; ctx.lineWidth = 1 * dpr / k; for (const P of q.P) ctx.stroke(P); ctx.setLineDash([]); ctx.setTransform(1, 0, 0, 1, 0, 0); return;
+    }
+    const st = RIVS.st5[i]; if (!st) return; const [cx, cy] = q.c;
     if (cx < vx0 - 30 || cx > vx1 + 30 || cy < vy0 - 30 || cy > vy1 + 30) return;
     const major = q.kind === 'город' ? q.level >= 1 : q.level >= 2;
     if (big) {
@@ -3711,21 +3772,57 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       ctx.beginPath(); if (q.kind === 'крепость') ctx.rect(X - sz * 0.6, Y - sz, sz * 1.2, sz); else if (q.kind === 'монастырь') { ctx.moveTo(X - sz * 0.6, Y); ctx.lineTo(X, Y - sz * 1.1); ctx.lineTo(X + sz * 0.6, Y); ctx.closePath(); } else { ctx.moveTo(X - sz * 0.6, Y); ctx.lineTo(X - sz * 0.6, Y - sz * 0.55); ctx.lineTo(X, Y - sz); ctx.lineTo(X + sz * 0.6, Y - sz * 0.55); ctx.lineTo(X + sz * 0.6, Y); ctx.closePath(); }
       ctx.fill(); ctx.stroke();
     }
-    if ((z >= 4) || (z >= 2 && major) || (q.kind === 'город' && q.level >= 2)) plates.push([i, q, st]);   // 2–4× — таблички крупных, ≥ 4× — всех
+    if ((z >= 4) || (z >= 2 && (major || seat.has(i)))) plates.push([i, q, st]);   // U6: 2–4× — таблички крупных и главных поселений регионов, ≥ 4× — всех
   });
-  // таблички
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // U6: таблички — одна на поселение: название, уровень, флаг владельца; у главного поселения региона — гарнизон и войска в городе (внутри таблички).
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; RIVS.hits = [];
+  if (z < 2) { ctx.restore(); return; }   // при отдалении — подписи регионов по площади (regionNames)
+  const inCity = settleArmies();
   for (const [i, q, st] of plates) {
     const [cx, cy] = q.c, X = ox + cx * k, Y = oy + (cy - Math.sqrt(q.area) * (big ? 0.95 : 0.2)) * k - (big ? 10 : 12) * dpr;
-    const nm = st.name.replace(/,\s*земля\s*\d+$/, ''), own = G && G.prov ? G.prov[q.prov] : null, col = own && FACTIONS[own] ? FACTIONS[own].color : '#888';
-    if (z < 2) { ctx.font = `${Math.round(10 * dpr)}px Georgia,serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(20,14,10,.85)'; ctx.strokeText(nm, X, Y); ctx.fillStyle = '#f4ead2'; ctx.fillText(nm, X, Y); continue; }
-    const r = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0] >= 0 ? R(ID_BY_IDX[MAPINFO.provs[q.prov][0]]) : null;
-    const gar = seat.has(i) && r ? ' ⚔' + Math.round(r.garrison) : '', txt = `${SICON[q.kind] || ''} ${nm}${gar}`;
-    ctx.font = `${q.level >= 2 || q.kind !== 'город' ? 600 : 400} ${Math.round((big ? 12 : 10.5) * dpr)}px Georgia,serif`;
-    const w = ctx.measureText(txt).width + 18 * dpr, h = (big ? 18 : 15) * dpr;
-    ctx.fillStyle = 'rgba(28,20,24,0.78)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(X - w / 2, Y - h / 2, w, h, 4 * dpr) : ctx.rect(X - w / 2, Y - h / 2, w, h); ctx.fill();
-    ctx.fillStyle = col; ctx.fillRect(X - w / 2 + 4 * dpr, Y - h / 2 + 3 * dpr, 5 * dpr, h - 6 * dpr);   // флаг владельца
-    ctx.fillStyle = '#f4ead2'; ctx.fillText(txt, X + 4 * dpr, Y + 0.5 * dpr);
+    const nm = st.name.replace(/,\s*земля\s*\d+$/, ''), rid = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0] >= 0 ? ID_BY_IDX[MAPINFO.provs[q.prov][0]] : null, r = rid ? R(rid) : null;
+    const isSeat = seat.has(i) && r, own = isSeat ? r.owner : (G && G.prov ? G.prov[q.prov] : null), col = own && FACTIONS[own] ? FACTIONS[own].color : '#888';
+    const arm = isSeat ? inCity[rid] || [] : [], men = arm.reduce((t, a) => t + armyMen(a), 0), fs = (big ? 12 : 10.5) * dpr, fs2 = (big ? 10 : 9) * dpr;
+    const t1 = `${SICON[q.kind] || ''} ${nm}`, t2 = q.lname, t3 = isSeat ? ` ⚔${Math.round(r.garrison)}` : '', t4 = men ? ` ⚑${men.toLocaleString('ru')}` : '';
+    ctx.font = `${q.level >= 2 || q.kind !== 'город' || isSeat ? 600 : 400} ${Math.round(fs)}px Georgia,serif`; const w1 = ctx.measureText(t1).width;
+    ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; const w2 = ctx.measureText(' · ' + t2).width;
+    ctx.font = `${Math.round(fs2)}px Georgia,serif`; const w3 = ctx.measureText(t3).width, w4 = ctx.measureText(t4).width;
+    const pad = 6 * dpr, fw = 5 * dpr, w = pad + fw + 4 * dpr + w1 + w2 + w3 + w4 + pad, h = (big ? 18 : 15) * dpr, x0 = X - w / 2, y0 = Y - h / 2;
+    const sel = isSeat && UI.sel === rid, sieg = isSeat && G.armies.some(a => a.region === rid && atWar(a.owner, r.owner));
+    ctx.fillStyle = 'rgba(28,20,24,0.8)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x0, y0, w, h, 4 * dpr) : ctx.rect(x0, y0, w, h); ctx.fill();
+    if (sel || sieg || rid === 'konst' && isSeat) { ctx.strokeStyle = sieg ? '#e0533a' : sel ? '#ffe68a' : 'rgba(255,230,138,0.55)'; ctx.lineWidth = (sel || sieg ? 1.6 : 1) * dpr; ctx.stroke(); }
+    ctx.fillStyle = col; ctx.fillRect(x0 + pad, y0 + 3 * dpr, fw, h - 6 * dpr);   // флаг владельца
+    let tx = x0 + pad + fw + 4 * dpr;
+    ctx.font = `${q.level >= 2 || q.kind !== 'город' || isSeat ? 600 : 400} ${Math.round(fs)}px Georgia,serif`; ctx.fillStyle = '#f4ead2'; ctx.fillText(t1, tx, Y + 0.5 * dpr); tx += w1;
+    ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; ctx.fillStyle = '#c9b993'; ctx.fillText(' · ' + t2, tx, Y + 0.5 * dpr); tx += w2;
+    ctx.font = `${Math.round(fs2)}px Georgia,serif`; ctx.fillStyle = '#e6d8b4'; if (t3) ctx.fillText(t3, tx, Y + 0.5 * dpr); tx += w3;
+    if (t4) { const ac = FACTIONS[arm[0].owner] ? FACTIONS[arm[0].owner].color : '#ddd', fl = ' ⚑', wf = ctx.measureText(fl).width; ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(244,234,210,0.9)'; ctx.strokeText(fl, tx, Y + 0.5 * dpr); ctx.fillStyle = ac; ctx.fillText(fl, tx, Y + 0.5 * dpr); ctx.fillStyle = arm.some(a => a.owner === 'byz') ? '#ffd76a' : '#f4ead2'; ctx.fillText(t4.slice(2), tx + wf, Y + 0.5 * dpr); }
+    RIVS.hits.push({ x0: x0 / dpr, y0: y0 / dpr, x1: (x0 + w) / dpr, y1: (y0 + h) / dpr, ax: t4 ? tx / dpr : null, i, rid: isSeat ? rid : null, arm: arm.map(a => a.id) });
+  }
+  ctx.restore();
+}
+// U6: войска, стоящие в городе своего региона (не в пути, в клетке города) — показываются внутри таблички, отдельный флажок скрыт
+function settleArmies() {
+  const out = {}; if (!G || !GRID.ok) return out;
+  for (const a of G.armies) { if (a.route || a.leg) continue; if (armyCell(a) === cityCell(a.region)) (out[a.region] = out[a.region] || []).push(a); }
+  return out;
+}
+// U6: при отдалении (< 2×) — название региона мелкими прописными по его площади: вдоль главной оси, кегль — по размеру
+function regionNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (z >= 2 || !MAPINFO.provs) return;
+  if (!PIX.rnm) {
+    const acc = {}; MAPINFO.provs.forEach(p => { if (p[0] < 0) return; const a = acc[p[0]] = acc[p[0]] || { w: 0, x: 0, y: 0, xx: 0, yy: 0, xy: 0 }, m = Math.max(1, p[3] || 1); a.w += m; a.x += m * p[1]; a.y += m * p[2]; a.xx += m * p[1] * p[1]; a.yy += m * p[2] * p[2]; a.xy += m * p[1] * p[2]; });
+    PIX.rnm = Object.entries(acc).map(([ri, a]) => { const cx = a.x / a.w, cy = a.y / a.w, sxx = a.xx / a.w - cx * cx + a.w / 6, syy = a.yy / a.w - cy * cy + a.w / 6, sxy = a.xy / a.w - cx * cy;
+      const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), L = 2 * Math.sqrt(Math.max(1, (sxx + syy) / 2 + Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy))); return { id: ID_BY_IDX[+ri], x: cx, y: cy, a: clamp(ang, -0.6, 0.6), L, area: a.w }; });
+  }
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const r of PIX.rnm) {
+    if (!r.id || r.x < vx0 - 60 || r.x > vx1 + 60 || r.y < vy0 - 60 || r.y > vy1 + 60) continue;
+    const pos = MAPINFO.pos && MAPINFO.pos[r.id], x = pos ? pos[0] : r.x, y = pos ? pos[1] : r.y, X = dpr * (v.x + x * z), Y = dpr * (v.y + y * z);
+    const fs = clamp(Math.sqrt(r.area) * 0.05 * z, 7.5, 15) * dpr, txt = (RNAME[r.id] || '').toUpperCase(); if (!txt) continue;
+    ctx.setTransform(1, 0, 0, 1, X, Y); ctx.rotate(r.a); ctx.font = `600 ${Math.round(fs)}px Georgia,serif`;
+    const span = Math.min(r.L * z * dpr * 0.7, ctx.measureText(txt).width * 1.9); ctx.letterSpacing = Math.max(0, (span - ctx.measureText(txt).width) / Math.max(1, txt.length - 1)) + 'px';
+    ctx.lineWidth = 2.6 * dpr; ctx.strokeStyle = 'rgba(244,234,210,0.55)'; ctx.strokeText(txt, 0, 0); ctx.fillStyle = UI.sel === r.id ? 'rgba(120,70,10,0.95)' : 'rgba(46,32,22,0.82)'; ctx.fillText(txt, 0, 0); ctx.letterSpacing = '0px';
   }
   ctx.restore();
 }
@@ -4148,9 +4245,11 @@ function paintVector() {
   } else if (PIX.tint) { const t = PIX.tint, k = t.width / M.W; ctx.drawImage(t, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dx0, dy0, dx1 - dx0, dy1 - dy0); }
   if (false) drawSharp();   // переход и края: чёткий слой поверх быстрого
   riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
+  roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // U3: дороги — поверх земли, под спрайтами
   terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: мосты через большие реки
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // K5: временные значки поселений
+  regionNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // U6: подписи регионов при отдалении
   // (тонировка G6 заменена заливкой I4 — polFill поверх итоговой картинки)   // политическая карта: тонировка цветом державы (плавно при переключении)   // «Местность»: рельеф и рощи — каждый кадр, с коротким переходом
   if (TSP.st === 2 && z * dpr >= 1.2 && !(geoU(z) > 0)) { ctx.save(); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); modelsDraw(ctx, vx0, vy0, vx1, vy1, false); ctx.restore(); }   // монастыри Афона — и издали, и на политической карте (модель уже запечена в плитки)
   ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y);
@@ -4183,30 +4282,9 @@ function paintVector() {
     stroke(C.e, 'rgba(18,12,18,.95)', 2.2);
     if (pa < 1 && SBORDER[UI.sborder]) { ctx.globalAlpha = 1 - pa; stroke(C.s, SBORDER[UI.sborder], 2.6); ctx.globalAlpha = 1; }
    // политическая: граница — линия в цвете каждой державы (затемнённом), без чёрного контура
-    // перевалы: пунктир поперёк хребта
-    if (M.passes && M.passes.length && !far) {
-      const pc = PASSCOL[UI.passcol] || PASSCOL.black;
-      ctx.lineCap = 'round';
-      for (const q of M.passes) {
-        if (Math.max(q[2], q[4]) < vx0 - 20 || Math.min(q[2], q[4]) > vx1 + 20 || Math.max(q[3], q[5]) < vy0 - 20 || Math.min(q[3], q[5]) > vy1 + 20) continue;
-        const dx = q[4] - q[2], dy = q[5] - q[3], L = Math.hypot(dx, dy) || 1, ext = 0, ex = dx / L * ext, ey = dy / L * ext;   // тропа выходит за края хребта (не короче 26 px)
-        ctx.beginPath(); ctx.moveTo(q[2] - ex, q[3] - ey); ctx.lineTo(q[4] + ex, q[5] + ey);
-        ctx.setLineDash([]); ctx.strokeStyle = pc[1]; ctx.lineWidth = Math.max(5.5 / z, 2.2); ctx.stroke();
-        ctx.setLineDash([Math.max(5 / z, 2.2), Math.max(3.5 / z, 1.5)]); ctx.strokeStyle = pc[0]; ctx.lineWidth = Math.max(3 / z, 1.2); ctx.stroke();
-      }
-      ctx.setLineDash([]);
-      M.passes.forEach((q, i) => {   // K6: значок перевала — щит цвета владельца у середины тропы (снежинка — закрыт зимой)
-        const ps = G && G.passes && G.passes[i]; if (!ps) return; const mx = (q[2] + q[4]) / 2, my = (q[3] + q[5]) / 2;
-        if (mx < vx0 - 20 || mx > vx1 + 20 || my < vy0 - 20 || my > vy1 + 20) return;
-        const r = Math.max(6 / z, 2.4), cx = mx + r * 1.8, cy = my;
-        ctx.beginPath(); ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy - r); ctx.lineTo(cx + r, cy + r * 0.2); ctx.quadraticCurveTo(cx + r, cy + r * 1.1, cx, cy + r * 1.4); ctx.quadraticCurveTo(cx - r, cy + r * 1.1, cx - r, cy + r * 0.2); ctx.closePath();
-        ctx.fillStyle = ps.owner && FACTIONS[ps.owner] ? FACTIONS[ps.owner].color : '#a0a0a0'; ctx.fill(); ctx.strokeStyle = '#1e140a'; ctx.lineWidth = Math.max(1.2 / z, 0.4); ctx.stroke();
-        if (ps.fort) { ctx.fillStyle = '#f2e6c8'; ctx.fillRect(cx - r * 0.45, cy - r * 0.55, r * 0.9, r * 0.9); }
-        if (ps.winterClosed) { ctx.strokeStyle = '#eef6ff'; ctx.lineWidth = Math.max(1 / z, 0.35); ctx.beginPath(); for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3; ctx.moveTo(cx + r * 1.15 + Math.cos(a) * r * 0.45, cy - r * 1.1 + Math.sin(a) * r * 0.45); ctx.lineTo(cx + r * 1.15 - Math.cos(a) * r * 0.45, cy - r * 1.1 - Math.sin(a) * r * 0.45); } ctx.stroke(); }
-      });
-      ctx.setLineDash([]); ctx.lineCap = 'butt';
-    }
+    // U4: перевал — сторожевая башня у дороги (passTowersDraw), пунктир и щит убраны (сведения — в подсказке)
   }
+  passTowersDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // уникальные горы вблизи — поверх границ (границы под ними)
   if (G && G.prov && PIX.ids && !POLF.pre) { POLF.pre = 1; setTimeout(() => { try { polTex(); } catch (e) {} }, 300); }   // слой держав — заранее, до первого переключения
   if (polA() > 0) { polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); polBorders(ctx, z, vx0, vy0, vx1, vy1, 1); }   // I4: заливка, полоса и линия — поверх всего
@@ -4344,13 +4422,13 @@ function labelPos(id) {
 }
 function renderMarkers() {
   const M = MAPINFO; let h = '';
-  for (const d of REGION_DEFS) {
+  for (const d of (UI.oldLabels ? REGION_DEFS : [])) {   // U6: подписи регионов и провинций — на холсте (таблички, regionNames)
     const id = d[0], r = R(id), p = labelPos(id);
     const besieged = G.armies.some(a => a.region === id && atWar(a.owner, r.owner));
     h += `<div class="rm ${id === 'konst' ? 'cap' : ''} ${UI.sel === id ? 'selr' : ''} ${besieged ? 'siege' : ''}" data-reg="${id}" style="left:${p[0]}px;top:${p[1]}px">
       <span class="dot" style="background:${FACTIONS[r.owner].color}"></span> <span class="nm">${esc(RNAME[id])}</span><br><span class="fx">${'▮'.repeat(Math.min(6, r.fort))}${r.owner === 'byz' ? ' ' + Math.round(r.mood) + '☺' : ''}</span></div>`;
   }
-  if (M.provs) M.provs.forEach((p, k) => { if (p[0] < 0 || (p[4].includes(', земля ') && UI.selProv !== k)) return; h += `<div class="pm ${UI.selProv === k ? 'selp' : ''}" style="left:${p[1]}px;top:${p[2]}px">${esc(p[4])}</div>`; });
+  if (M.provs && UI.oldLabels) M.provs.forEach((p, k) => { if (p[0] < 0 || (p[4].includes(', земля ') && UI.selProv !== k)) return; h += `<div class="pm ${UI.selProv === k ? 'selp' : ''}" style="left:${p[1]}px;top:${p[2]}px">${esc(p[4])}</div>`; });
   $('markers').innerHTML = h + '<div id="armymk"></div>';
   renderArmies();
 }
@@ -4376,7 +4454,8 @@ function renderArmies() {
   const box = $('armymk'); if (!box || !G) return;
   box.innerHTML = G.armies.map(a => {
     const g = genOf(a), [x, y] = armyXY(a);
-    return `<div class="ar ${a.owner === 'byz' ? 'mine' : ''} ${UI.selArmy === a.id ? 'sela' : ''} ${a.leg ? 'moving' : ''}" data-army="${a.id}" title="${esc(a.name)}${g ? ' — ' + esc(g.name) : ''}" style="left:${x}px;top:${y}px;background:${FACTIONS[a.owner].color}">${g ? '⚑' : '⚐'} ${armyLabel(a)}${a.siege ? ' ⚔' + a.siege : ''}${a.route && GRID.ok ? ` <span class="dir" style="transform:rotate(${(a.head || 0).toFixed(3)}rad)">➤</span>` : a.path.length ? ' ➜' : ''}</div>`;   // в пути — стрелка-фигурка повёрнута по направлению движения
+    const ic = !a.route && !a.leg && GRID.ok && armyCell(a) === cityCell(a.region);
+    return `<div class="ar ${ic ? 'incity' : ''} ${a.owner === 'byz' ? 'mine' : ''} ${UI.selArmy === a.id ? 'sela' : ''} ${a.leg ? 'moving' : ''}" data-army="${a.id}" title="${esc(a.name)}${g ? ' — ' + esc(g.name) : ''}" style="left:${x}px;top:${y}px;background:${FACTIONS[a.owner].color}">${g ? '⚑' : '⚐'} ${armyLabel(a)}${a.siege ? ' ⚔' + a.siege : ''}${a.route && GRID.ok ? ` <span class="dir" style="transform:rotate(${(a.head || 0).toFixed(3)}rad)">➤</span>` : a.path.length ? ' ➜' : ''}</div>`;   // в пути — стрелка-фигурка повёрнута по направлению движения
   }).join('');
 }
 

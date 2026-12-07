@@ -150,6 +150,36 @@ for u in sorted(range(len(nodes)), key=lambda k: -dist[k]):
     o = 1 if not ins else (max(ins) + 1 if ins.count(max(ins)) >= 2 else max(ins))
     for v, e, L in adj[u]:
         if down[e][0] == u: order[e] = max(order[e], o)
+# U9: малые реки — только длиннее ~40 px карты или впадающие прямо в море (озеро) или в большую реку; остальные убираются (и из сетки — бродов нет).
+# Сеть малых рёбер делится на «реки»: на слиянии продолжается приток с самой длинной главной цепью вверх, остальные там кончаются.
+MINLEN = 40
+isbig0 = {e: np.mean([bigm[y, x] for x, y in p]) > 0.5 for e, (a, b, p) in enumerate(edges)}
+outs = [[] for _ in nodes]
+for e, (u, d) in down.items(): outs[u].append(e)
+ML = {}
+for u in sorted(range(len(nodes)), key=lambda k: -dist[k]):   # от истоков к стоку: длина главной цепи над ребром
+    up_ = max([ML[e] for e in inc[u] if not isbig0[e]] or [0.0])
+    for e in outs[u]: ML[e] = plen(edges[e][2]) + up_
+main_in = {}   # узел → главный малый приток (продолжается вниз)
+for u in range(len(nodes)):
+    sm = [e for e in inc[u] if not isbig0[e]]
+    if sm and any(not isbig0[f] for f in outs[u]): main_in[u] = max(sm, key=lambda e: ML[e])
+sid = {}; streams = []   # река: [рёбра], длина, конец ('sea' | 'big' | номер реки-приёмника по ребру ниже)
+for e in range(len(edges)):
+    if isbig0[e] or main_in.get(down[e][1]) == e: continue   # не конец реки
+    d = down[e][1]; k = len(streams); chain = []; x = e
+    while True:
+        chain.append(x); sid[x] = k; u = down[x][0]
+        if u in main_in and main_in[u] in sid: break
+        if u not in main_in: break
+        x = main_in[u]
+    if d in sinks: term = 'sea'
+    elif any(isbig0[f] for f in outs[d] + inc[d]): term = 'big'
+    else: term = next((f for f in outs[d] if not isbig0[f]), None)
+    streams.append([chain, ML[e], term])
+kept = lambda k: streams[k][2] in ('sea', 'big', None) or streams[k][1] >= MINLEN   # длинный приток не может впадать в короткую реку: у приёмника главная цепь длиннее
+dropE = {e for k, (ch, L, t) in enumerate(streams) if not kept(k) for e in ch}
+print('U9: малых рек', len(streams), 'убрано', sum(1 for k in range(len(streams)) if not kept(k)), 'рёбер', len(dropE))
 def rdp(p, eps):
     if len(p) < 3: return p
     a, b = np.array(p[0], float), np.array(p[-1], float); ab = b - a; L = np.hypot(*ab) or 1
@@ -163,6 +193,7 @@ for e, (a, b, p) in enumerate(edges):
     if isbig[e]: u_ = down[e][0]; dmaxc[comp[u_]] = max(dmaxc.get(comp[u_], 0), dist[u_] if np.isfinite(dist[u_]) else 0)
 out = []; ras = Image.new('L', (W, H), 0); dr2 = ImageDraw.Draw(ras)
 for e, (a, b, p) in enumerate(edges):
+    if e in dropE: continue
     u, d = down[e]; pts = p if a == u else p[::-1]
     big = isbig[e]
     if d in mouth:   # устье — до ближайшей воды

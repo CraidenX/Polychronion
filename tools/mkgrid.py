@@ -52,7 +52,14 @@ for r in roads:
     pts = []; x = y = 0
     for i in range(0, len(r), 2): x += r[i]; y += r[i + 1]; pts.append((x / C, y / C))
     if len(pts) > 1: dr.line(pts, fill=255, width=1)
-flags[(np.asarray(rim) > 0) & (L >= 0.5)] |= 4
+# U2: дорожная сеть (mkroadnet.py → umap/roadlvl.npy): слой road — наибольший действующий уровень в клетке (1 тропа … 4 мощёная), бит 3 — в упадке
+if os.path.exists(SP + 'umap/roadlvl.npy'):
+    RL = np.load(SP + 'umap/roadlvl.npy'); RB = blocks(RL); eff = RB & 7; rmax = eff.max(2)
+    rdec = ((eff == rmax[..., None]) & ((RB & 8) > 0)).any(2) & (rmax > 0)
+    road = (rmax | (rdec.astype(np.uint8) << 3)).astype(np.uint8); road[L < 0.5] = 0
+    flags[(rmax > 0) & (L >= 0.5)] |= 4
+else:
+    road = np.zeros((GH, GW), np.uint8); flags[(np.asarray(rim) > 0) & (L >= 0.5)] |= 4
 # перевалы: радиус 15 px
 gy, gx = np.mgrid[0:GH, 0:GW]
 for p in json.load(open(SP + 'umap/passes.json')):
@@ -172,7 +179,7 @@ def rle(a):
         while ln > 0: q = min(ln, 65535); out += [v, q]; ln -= q
     return np.array(out, np.uint16)
 REL = np.load(SP + 'umap/relief.npy').astype(np.float32); hcell = np.clip(blocks(REL).mean(2), 0, 65535).astype(np.uint16)   # K4: средняя высота клетки, у. м
-layers = [('cls', cls), ('prov', prov), ('flags', flags), ('edge', edge), ('h', hcell)]
+layers = [('cls', cls), ('prov', prov), ('flags', flags), ('edge', edge), ('h', hcell), ('road', road)]
 enc = [rle(a) for _, a in layers]
 hdr = np.array([0x47524944, GW, GH, C, len(layers)] + [len(e) for e in enc], np.uint32)
 with open(OUT + '/grid.bin', 'wb') as f:
@@ -183,7 +190,7 @@ json.dump({'_': 'Сетка перемещений (mkgrid.py). grid.bin: заг
            'cls': 'биты класса местности (как umap/tclass.npy): 1 холмы, 2 лес, 4 проходимые горы, 8 непроходимые, 16 болото, 32 пустыня, 64 степь; 0 равнина; 255 не суша',
            'prov': 'номер провинции + 1 (MAPINFO.provs), 0 — нет',
            'flags': FLAGS, 'edge': 'переправы на рёбрах к соседям E (биты 0–1), S (2–3), SE (4–5), SW (6–7): 0 нет, 1 брод, 2 большая река, 3 мост',
-           'h': 'K4: средняя высота клетки (условные метры, mkterrain_sprites.py → umap/relief.npy), u16', 'km': 'шаг по x ≈ 6·0,63 км, по y ≈ 6·0,82 км'}, open(OUT + '/grid.json', 'w'), ensure_ascii=False, indent=1)
+           'h': 'K4: средняя высота клетки (условные метры, mkterrain_sprites.py → umap/relief.npy), u16', 'road': 'U2: дорога в клетке — действующий уровень 0–4 (1 тропа, 2 грунтовая, 3 тракт, 4 мощёная; биты 0–2), бит 3 — в упадке (уровень уже понижен)', 'km': 'шаг по x ≈ 6·0,63 км, по y ≈ 6·0,82 км'}, open(OUT + '/grid.json', 'w'), ensure_ascii=False, indent=1)
 e = edge
 print('сетка', GW, 'x', GH, 'суша', int((flags & 1 > 0).sum()), 'зона', int((flags & 2 > 0).sum()), 'море', int((flags & 32 > 0).sum()),
       'дороги', int((flags & 4 > 0).sum()), 'проливы', int((flags & 64 > 0).sum()), 'перевалы', int((flags & 8 > 0).sum()), 'непроходимые', int((flags & 16 > 0).sum()),
