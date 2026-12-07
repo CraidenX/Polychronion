@@ -263,11 +263,11 @@ function canEnter(owner, rid) {
 /* --- U10: строительство дорог. Улучшение — по пути тропы к соседнему поселению (roadnet.json: links), шаг уровня — время и деньги,
    дороже в горах и лесу. Содержание: грунтовая — мало, тракт — средне, мощёная — много; без содержания уровень опускается на 1 за 3 года
    (не ниже тропы), война и разорение провинции ускоряют упадок. Постройка обновляет клетки сетки на пути. ИИ строит раз в год. --- */
-const ROADB = { cost: [0, 0, 35, 90, 200], seasons: [0, 0, 1, 2, 4], upkeep: [0, 0, 0.5, 1.5, 4], decaySeasons: 12, KM: 0.72 };   // цена и содержание (в год) — на 40 км пути
-const RN = { links: null, byKey: null, cells: null, cellLinks: null, init: {}, road0: null, applied: null };
+const ROADB = { cost: [0, 0, 35, 90, 200], seasons: [0, 0, 1, 2, 4], upkeep: [0, 0, 0.5, 1.5, 4], decaySeasons: 12, histK: 2, KM: 0.72 };   // histK: исторические дороги ветшают вдвое медленнее, ремонт до исторического уровня — вдвое дороже   // цена и содержание (в год) — на 40 км пути
+const RN = { links: null, byKey: null, cells: null, cellLinks: null, init: {}, road0: null, applied: null, hist: null, histCell: null };
 const roadKey = (a, b) => a < b ? a + '-' + b : b + '-' + a;
 function roadNetSet(links) {   // из 6_ui.js после загрузки roadnet.json
-  RN.links = links; RN.byKey = {}; for (const L of links) RN.byKey[roadKey(L[0], L[1])] = L; RN.cells = {}; RN.cellLinks = null; RN.init = {}; RN.applied = null; roadsApply();
+  RN.links = links; RN.byKey = {}; for (const L of links) RN.byKey[roadKey(L[0], L[1])] = L; RN.cells = {}; RN.cellLinks = null; RN.init = {}; RN.applied = null; RN.hist = null; RN.histCell = null; roadsApply();
 }
 function linkCells(key) {
   if (RN.cells[key]) return RN.cells[key]; const L = RN.byKey[key], p = L[3], set = new Set();
@@ -283,10 +283,14 @@ function linkInfo(key) {   // уровень, км, трудность мест�
   const tk = clamp(cs.reduce((s, c) => s + 1 / Math.max(0.3, terrMult(c) || 0.4), 0) / Math.max(1, cs.length), 1, 2.5);
   return { lv, km: L[2] * ROADB.KM, tk, init: RN.init[key] };
 }
-function roadPrice(key, to) { const I = linkInfo(key), k = I.km / 40 * I.tk; return { gold: Math.round(ROADB.cost[to] * k), seasons: Math.max(1, Math.round(ROADB.seasons[to] * k)) }; }
+function roadPrice(key, to) { const I = linkInfo(key), k = I.km / 40 * I.tk, rep = to <= I.init; return { gold: Math.round(ROADB.cost[to] * k * (rep ? ROADB.histK : 1)), seasons: Math.max(1, Math.round(ROADB.seasons[to] * k)), repair: rep }; }
 function roadsApply() {   // уровни из сохранения → клетки сетки
   if (!RN.links || !GRID.ok || !GRID.road || typeof G === 'undefined' || !G) return;
   if (!RN.road0) RN.road0 = GRID.road.slice();
+  if (!RN.hist) {   // исторические связи (исходный уровень ≥ 2) и их клетки: упадок такой связи понижает исходный уровень клеток
+    RN.hist = []; RN.histCell = new Map();
+    for (const L of RN.links) { const key = roadKey(L[0], L[1]); linkInfo(key); if (RN.init[key] < 2) continue; RN.hist.push(key); for (const c of linkCells(key)) { let a = RN.histCell.get(c); if (!a) RN.histCell.set(c, a = []); a.push(key); } }
+  }
   if (RN.applied === G) return; RN.applied = G; G.roadLv = G.roadLv || {}; G.roadWorks = G.roadWorks || []; G.roadNeg = G.roadNeg || {};
   GRID.road.set(RN.road0); for (const k in G.roadLv) roadCells(k);
   for (let i = 0; i < GRID.N; i++) GRID.mult[i] = cellMult(i); GRID.cache.clear();
@@ -295,9 +299,14 @@ function roadCells(key) {   // клетки пути: наибольший из 
   if (!RN.cellLinks) { RN.cellLinks = new Map(); }
   for (const c of linkCells(key)) {
     let ks = RN.cellLinks.get(c); if (!ks) RN.cellLinks.set(c, ks = new Set()); ks.add(key);
-    let v = RN.road0[c] & 7; for (const k of ks) if (G.roadLv[k] != null) v = Math.max(v, G.roadLv[k]);
-    GRID.road[c] = v; GRID.mult[c] = cellMult(c);
+    GRID.road[c] = cellRoad(c); GRID.mult[c] = cellMult(c);
   }
+}
+function cellRoad(c) {   // уровень клетки: исходный, минус упадок исторических связей через неё (если все они в упадке), но не ниже улучшенных связей
+  const b = RN.road0[c] & 7; let up = 0, drop = b ? 9 : 0; const ks = RN.cellLinks && RN.cellLinks.get(c), hs = RN.histCell && RN.histCell.get(c);
+  if (ks) for (const k of ks) if (G.roadLv[k] != null) up = Math.max(up, G.roadLv[k]);
+  if (hs) for (const k of hs) drop = Math.min(drop, Math.max(0, RN.init[k] - (G.roadLv[k] != null ? G.roadLv[k] : RN.init[k]))); else drop = 0;
+  return b ? Math.max(up, Math.max(1, b - drop)) : up;
 }
 function setRoadLevel(key, lv) { G.roadLv[key] = lv; roadCells(key); GRID.cache.clear(); if (!HEADLESS && typeof scheduleVector === 'function') scheduleVector(); }
 function roadOwner(key) { const L = RN.byKey[key]; return G.prov ? G.prov[L[0]] : null; }
@@ -312,15 +321,15 @@ function roadsSeason() {
   roadsApply(); if (!RN.byKey || !G.roadLv) return;
   for (const w of G.roadWorks) if (--w.left <= 0) { setRoadLevel(w.key, Math.max(w.to, G.roadLv[w.key] || 0)); if (w.who === 'byz') log(`Дорога достроена: ${RN.byKey[w.key] ? MAPINFO.provs[RN.byKey[w.key][0]][4].replace(/,\s*земля\s*\d+$/, '') + ' — ' + MAPINFO.provs[RN.byKey[w.key][1]][4].replace(/,\s*земля\s*\d+$/, '') : ''} (${['', 'тропа', 'грунтовая', 'тракт', 'мощёная'][w.to]}).`); }
   G.roadWorks = G.roadWorks.filter(w => w.left > 0);
-  for (const key in G.roadLv) {   // содержание и упадок
-    const lv = G.roadLv[key]; if (lv < 2) continue; const own = roadOwner(key), I = linkInfo(key), fee = ROADB.upkeep[lv] * I.km / 40 / 4;
+  for (const key of new Set([...Object.keys(G.roadLv), ...RN.hist])) {   // содержание и упадок: улучшенные и исторические дороги
+    const I = linkInfo(key), lv = I.lv; if (lv < 2) continue; const own = roadOwner(key), fee = ROADB.upkeep[lv] * I.km / 40 / 4, hist = lv <= I.init;
     let paid = false;
     if (own === 'byz') { if (G.treasury > fee) { G.treasury -= fee; paid = true; } }
     else if (own && G.factions[own]) { const F = G.factions[own]; if (F.treasury > fee) { F.treasury -= fee; paid = true; } }
     const L = RN.byKey[key], rid_ = provReg(L[0]), rg = rid_ ? R(rid_) : null;
     const harm = rg && (rg.devast > 20 || G.armies.some(a => a.region === rg.id && atWar(a.owner, rg.owner))) ? 2 : 0;
     G.roadNeg[key] = Math.max(0, (G.roadNeg[key] || 0) + (paid ? -1 : 1) + harm);
-    if (G.roadNeg[key] >= ROADB.decaySeasons) { G.roadNeg[key] = 0; setRoadLevel(key, Math.max(1, lv - 1)); if (own === 'byz') log(`Дорога пришла в упадок без содержания.`); }
+    if (G.roadNeg[key] >= ROADB.decaySeasons * (hist ? ROADB.histK : 1)) { G.roadNeg[key] = 0; setRoadLevel(key, Math.max(1, lv - 1)); if (own === 'byz') log(`Дорога пришла в упадок без содержания.`); }
   }
   if (G.season === 0) for (const f of Object.keys(FACTIONS)) if (f !== 'byz' && factionAlive(f)) aiRoads(f);
 }

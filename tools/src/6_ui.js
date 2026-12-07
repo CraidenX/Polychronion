@@ -1123,10 +1123,10 @@ function rivLoad() {
     RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
     fetch('roadnet.json').then(r => r.json()).then(rn => {   // U2/U3: дорожная сеть (mkroadnet.py)
-      const segs = rn.seg.map(([l, d, e]) => { let x = e[0] / 10, y = e[1] / 10; const P = new Path2D(); P.moveTo(x, y); let x0 = x, y0 = y, x1 = x, y1 = y;
+      const segs = rn.seg.map(([l, d, e, kl]) => { let x = e[0] / 10, y = e[1] / 10; const P = new Path2D(); P.moveTo(x, y); let x0 = x, y0 = y, x1 = x, y1 = y;
         for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; P.lineTo(x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-        return { l, d, P, bb: [x0, y0, x1, y1] }; });
-      RIVS.rn = { segs, passes: rn.passes || [], links: rn.links || [], mult: rn.mult }; if (typeof roadNetSet === 'function' && GRID.ok) roadNetSet(rn.links || []); else setTimeout(function w() { if (GRID.ok) roadNetSet(rn.links || []); else setTimeout(w, 500); }, 500); scheduleVector(); }).catch(() => {});
+        return { l, d, P, bb: [x0, y0, x1, y1], k: kl && kl.length ? kl : null }; });
+      RIVS.rn = { segs, passes: rn.passes || [], links: rn.links || [], mult: rn.mult, ferries: rn.ferries || [] }; if (typeof roadNetSet === 'function' && GRID.ok) roadNetSet(rn.links || []); else setTimeout(function w() { if (GRID.ok) roadNetSet(rn.links || []); else setTimeout(w, 500); }, 500); scheduleVector(); }).catch(() => {});
     fetch('coast.json').then(r => r.json()).then(cj => {   // береговая линия по видимому берегу (mkcoast.py): куски по ≤ 40 точек — для отсечения по экрану
       const out = []; for (const e of cj.lines) { let x = e[0] / 10, y = e[1] / 10; const all = [x, y]; for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; all.push(x, y); }
         for (let s = 0; s < all.length - 2; s += 78) { const pts = all.slice(s, s + 80); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); } out.push({ pts, x0, y0, x1, y1 }); } }
@@ -1163,15 +1163,23 @@ function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
 //   тропа — пунктир 1 px с 6×; грунтовая — 2 px, утоптанная земля, с 2×; тракт — 2,5 px светлее, тёмная кромка 1 px; мощёная — 3 px, светлая, фактура камня, чёткая кромка.
 //   в упадке — с разрывами и бледнее на ~30 %.
 const ROADST = { 1: { w: 1, z: 6 }, 2: { w: 2, z: 2, c: 'rgba(204,173,122,0.75)' }, 3: { w: 2.5, z: 2, c: 'rgba(227,204,150,0.85)', e: 'rgba(89,61,38,0.5)', ew: 1 }, 4: { w: 3, z: 2, c: 'rgba(235,224,199,0.95)', e: 'rgba(52,40,28,0.85)', ew: 1.1 } };
+function segDrop(s) {   // насколько исторический отрезок опустился: по связям, идущим по нему (если в упадке все — на наименьшее падение)
+  if (!s.k || !G || !G.roadLv || !RN.links) return 0; let m = 9;
+  for (const li of s.k) { const L = RN.links[li]; if (!L) return 0; const key = roadKey(L[0], L[1]), lv = G.roadLv[key]; if (lv == null || RN.init[key] == null) return 0; m = Math.min(m, Math.max(0, RN.init[key] - lv)); if (!m) return 0; }
+  return m === 9 ? 0 : m;
+}
 function roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (z < 2) return; if (RIVS.st !== 2) { rivLoad(); return; } if (!RIVS.rn) return;
   const k = dpr * z, zs = Math.pow(z / 4, 0.4) * dpr, by = {};
-  for (const s of RIVS.rn.segs) { const b = s.bb; if (b[2] < vx0 - 3 || b[0] > vx1 + 3 || b[3] < vy0 - 3 || b[1] > vy1 + 3 || z < ROADST[s.l].z) continue; (by[s.l * 2 + s.d] = by[s.l * 2 + s.d] || []).push(s.P); }
-  if (G && G.roadLv && RN.byKey) for (const key in G.roadLv) {   // U10: улучшенные и пришедшие в упадок связи — поверх исходной сети
-    const lv = G.roadLv[key], L = RN.byKey[key]; if (!L || lv === RN.init[key] || z < ROADST[lv].z) continue;
+  for (const s of RIVS.rn.segs) {
+    const b = s.bb; if (b[2] < vx0 - 3 || b[0] > vx1 + 3 || b[3] < vy0 - 3 || b[1] > vy1 + 3) continue;
+    const dr = segDrop(s), l = Math.max(1, s.l - dr), d = s.d || dr > 0 ? 1 : 0; if (z < ROADST[l].z) continue; (by[l * 2 + d] = by[l * 2 + d] || []).push(s.P);
+  }
+  if (G && G.roadLv && RN.byKey) for (const key in G.roadLv) {   // U10: улучшенные связи — поверх исходной сети (упадок исторических — в segDrop)
+    const lv = G.roadLv[key], L = RN.byKey[key]; if (!L || !(lv > RN.init[key]) || z < ROADST[lv].z) continue;
     if (!L.P) { const p = L[3]; L.P = new Path2D(); L.P.moveTo(p[0], p[1]); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let j = 0; j < p.length; j += 2) { if (j) L.P.lineTo(p[j], p[j + 1]); x0 = Math.min(x0, p[j]); x1 = Math.max(x1, p[j]); y0 = Math.min(y0, p[j + 1]); y1 = Math.max(y1, p[j + 1]); } L.bb = [x0, y0, x1, y1]; }
     const b = L.bb; if (b[2] < vx0 - 3 || b[0] > vx1 + 3 || b[3] < vy0 - 3 || b[1] > vy1 + 3) continue;
-    const kk = lv * 2 + (lv < RN.init[key] ? 1 : 0); (by[kk] = by[kk] || []).push(L.P);
+    const kk = lv * 2; (by[kk] = by[kk] || []).push(L.P);
   }
   ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const dash = (on, off) => ctx.setLineDash([on * dpr / k, off * dpr / k]);
@@ -1253,9 +1261,11 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     if ((z >= 4) || (z >= 2 && (major || seat.has(i)))) plates.push([i, q, st]);   // U6: 2–4× — таблички крупных и главных поселений регионов, ≥ 4× — всех
   });
   // U6: таблички — одна на поселение: название, уровень, флаг владельца; у главного поселения региона — гарнизон и войска в городе (внутри таблички).
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; RIVS.hits = [];
-  if (z < 2) { ctx.restore(); return; }   // при отдалении — подписи регионов по площади (regionNames)
-  const inCity = settleArmies();
+  ctx.restore(); RIVS.hits = [];
+  if (z < 2) return;   // при отдалении — подписи регионов по площади (regionNames)
+  RIVS.platesFn = () => {   // таблички — последним слоем (после границ, берега и башен), иначе линии перечёркивают текст
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const inCity = settleArmies(), PL = [];
   for (const [i, q, st] of plates) {
     const [cx, cy] = q.c, X = ox + cx * k, Y = oy + (cy - Math.sqrt(q.area) * (big ? 0.95 : 0.2)) * k - (big ? 10 : 12) * dpr;
     const nm = st.name.replace(/,\s*земля\s*\d+$/, ''), rid = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0] >= 0 ? ID_BY_IDX[MAPINFO.provs[q.prov][0]] : null, r = rid ? R(rid) : null;
@@ -1265,8 +1275,26 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     ctx.font = `${q.level >= 2 || q.kind !== 'город' || isSeat ? 600 : 400} ${Math.round(fs)}px Georgia,serif`; const w1 = ctx.measureText(t1).width;
     ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; const w2 = ctx.measureText(' · ' + t2).width;
     ctx.font = `${Math.round(fs2)}px Georgia,serif`; const w3 = ctx.measureText(t3).width, w4 = ctx.measureText(t4).width;
-    const pad = 6 * dpr, fw = 5 * dpr, w = pad + fw + 4 * dpr + w1 + w2 + w3 + w4 + pad, h = (big ? 18 : 15) * dpr, x0 = X - w / 2, y0 = Y - h / 2;
+    const pad = 6 * dpr, fw = 5 * dpr, w = pad + fw + 4 * dpr + w1 + w2 + w3 + w4 + pad, h = (big ? 18 : 15) * dpr;
     const sel = isSeat && UI.sel === rid, sieg = isSeat && G.armies.some(a => a.region === rid && atWar(a.owner, r.owner));
+    const Yb = oy + (cy + Math.sqrt(q.area) * (big ? 0.55 : 0.15)) * k + (big ? 10 : 12) * dpr;   // под поселением
+    PL.push({ i, q, st, X, Y, Yb, nm, rid, r, isSeat, col, arm, men, fs, fs2, t1, t2, t3, t4, w1, w2, w3, w4, pad, fw, w, h, sel, sieg,
+      must: sel || sieg || men > 0, pri: (isSeat ? 1000 : 0) + (men ? 500 : 0) + (sel ? 3000 : 0) + q.level * 10 + (q.kind === 'город' ? 5 : 0) + Math.min(4, q.area / 400) });
+  }
+  // раскладка без наложений: по старшинству; места — над поселением, под ним, сдвиг влево/вправо; не нашлось — табличка скрыта (видна при большем приближении)
+  PL.sort((a, b) => b.pri - a.pri); const put = [], gx = 3 * dpr, gy = 1.5 * dpr;
+  for (const p of PL) {
+    const cand = [[0, p.Y], [0, p.Yb], [-p.w * 0.55, p.Y], [p.w * 0.55, p.Y], [-p.w * 0.55, p.Yb], [p.w * 0.55, p.Yb]];
+    for (const [dx, Yc] of cand) {
+      const x0 = p.X + dx - p.w / 2, y0 = Yc - p.h / 2;
+      if (!put.some(o => x0 < o[2] + gx && x0 + p.w > o[0] - gx && y0 < o[3] + gy && y0 + p.h > o[1] - gy)) { p.x0 = x0; p.y0 = y0; p.Y = Yc; break; }
+    }
+    if (p.x0 == null && p.must) { p.x0 = p.X - p.w / 2; p.y0 = p.Y - p.h / 2; }
+    if (p.x0 != null) put.push([p.x0, p.y0, p.x0 + p.w, p.y0 + p.h]);
+  }
+  for (const p of PL.reverse()) {
+    if (p.x0 == null) continue;
+    const { i, Y, rid, r, isSeat, col, arm, men, fs, fs2, t1, t2, t3, t4, w1, w2, w3, w4, pad, fw, w, h, sel, sieg, x0, y0, q } = p;
     ctx.fillStyle = 'rgba(28,20,24,0.8)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x0, y0, w, h, 4 * dpr) : ctx.rect(x0, y0, w, h); ctx.fill();
     if (sel || sieg || rid === 'konst' && isSeat) { ctx.strokeStyle = sieg ? '#e0533a' : sel ? '#ffe68a' : 'rgba(255,230,138,0.55)'; ctx.lineWidth = (sel || sieg ? 1.6 : 1) * dpr; ctx.stroke(); }
     ctx.fillStyle = col; ctx.fillRect(x0 + pad, y0 + 3 * dpr, fw, h - 6 * dpr);   // флаг владельца
@@ -1277,7 +1305,7 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     if (t4) { const ac = FACTIONS[arm[0].owner] ? FACTIONS[arm[0].owner].color : '#ddd', fl = ' ⚑', wf = ctx.measureText(fl).width; ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(244,234,210,0.9)'; ctx.strokeText(fl, tx, Y + 0.5 * dpr); ctx.fillStyle = ac; ctx.fillText(fl, tx, Y + 0.5 * dpr); ctx.fillStyle = arm.some(a => a.owner === 'byz') ? '#ffd76a' : '#f4ead2'; ctx.fillText(t4.slice(2), tx + wf, Y + 0.5 * dpr); }
     RIVS.hits.push({ x0: x0 / dpr, y0: y0 / dpr, x1: (x0 + w) / dpr, y1: (y0 + h) / dpr, ax: t4 ? tx / dpr : null, i, rid: isSeat ? rid : null, arm: arm.map(a => a.id) });
   }
-  ctx.restore();
+  ctx.restore(); };
 }
 // U6: войска, стоящие в городе своего региона (не в пути, в клетке города) — показываются внутри таблички, отдельный флажок скрыт
 function settleArmies() {
@@ -1336,11 +1364,11 @@ function roadsHtml(prov) {
     if (L[0] !== prov && L[1] !== prov) continue; const key = roadKey(L[0], L[1]), to = L[0] === prov ? L[1] : L[0], I = linkInfo(key), w = G.roadWorks.find(x => x.key === key);
     let act = '';
     if (w) act = `<span class="muted">строится: ${RLN[w.to]}, ещё ${w.left} сез.</span>`;
-    else if (mine && I.lv < 4) { const pr = roadPrice(key, I.lv + 1); act = `<button class="rdup" data-key="${key}" ${G.treasury < pr.gold ? 'disabled' : ''} style="font:11px Georgia;padding:1px 6px">→ ${RLN[I.lv + 1]}: ${pr.gold} · ${pr.seasons} сез.</button>`; }
+    else if (mine && I.lv < 4) { const pr = roadPrice(key, I.lv + 1); act = `<button class="rdup" data-key="${key}" ${G.treasury < pr.gold ? 'disabled' : ''} style="font:11px Georgia;padding:1px 6px">${pr.repair ? 'ремонт' : '→'} ${RLN[I.lv + 1]}: ${pr.gold} · ${pr.seasons} сез.</button>`; }
     rows.push(`<div style="display:flex;justify-content:space-between;gap:6px;margin-top:2px"><span>${esc(MAPINFO.provs[to][4].replace(/,\s*земля\s*\d+$/, ''))} — <i>${RLN[I.lv]}</i> <span class="muted">${Math.round(I.km)} км</span></span>${act}</div>`);
   }
   if (!rows.length) return '';
-  return `<div style="margin-top:6px;border-top:1px solid #5a4630;padding-top:4px"><b>Дороги</b>${rows.join('')}<div class="muted" style="font-size:11px;margin-top:3px">Содержание в год на 40 км: грунтовая ${ROADB.upkeep[2]}, тракт ${ROADB.upkeep[3]}, мощёная ${ROADB.upkeep[4]}. Без содержания — упадок на уровень за 3 года.</div></div>`;
+  return `<div style="margin-top:6px;border-top:1px solid #5a4630;padding-top:4px"><b>Дороги</b>${rows.join('')}<div class="muted" style="font-size:11px;margin-top:3px">Содержание в год на 40 км: грунтовая ${ROADB.upkeep[2]}, тракт ${ROADB.upkeep[3]}, мощёная ${ROADB.upkeep[4]}. Без содержания — упадок на уровень за 3 года (старые римские и имперские дороги — за 6 лет, но их ремонт вдвое дороже).</div></div>`;
 }
 function roadsBind(el, prov, cx, cy) {
   el.querySelectorAll('.rdup').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (roadUpgrade(b.dataset.key, 'byz')) { log('Начато улучшение дороги.'); if (typeof renderAll === 'function') renderAll(); settleCard(prov, cx, cy); } }));
@@ -1789,6 +1817,7 @@ function paintVector() {
   if (COVD.on && COVD.im && COVD.im.complete && COVD.im.naturalWidth) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; const c = COVD.im, k = c.naturalWidth / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (MCD.on && MCD.cv) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; ctx.imageSmoothingEnabled = z < 2; const c = MCD.cv, k = c.width / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (G) paintSelection(ctx, z);
+  if (RIVS.platesFn) { const f = RIVS.platesFn; RIVS.platesFn = null; f(); }   // U6: таблички поселений — поверх всего
 }
 // M3: отладка — растр проходимости (movecost.bin, mkmovecost.py) поверх карты, клавиша J; для движения пока не используется
 const MCD = { on: false, st: 0, cv: null };
@@ -2299,7 +2328,7 @@ function volcFrame(now) {
   let cv = $('volccv');
   if (!cv) { const w = $('mapwrap'); if (!w) return; cv = document.createElement('canvas'); cv.id = 'volccv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1'; w.insertBefore(cv, $('cloudcv')); }
   const v = UI.view, dpr = Math.min(2, window.devicePixelRatio || 1), zd = v.z * dpr;
-  const show = TSP.st === 2 && G && UI.tab === 'map' && v.z > GEO_T0 && !document.hidden && !$('app').classList.contains('hidden');
+  const show = TSP.st === 2 && G && UI.tab === 'map' && v.z >= 2 && !document.hidden && !$('app').classList.contains('hidden');
   if (now - VCV.last > 1000) volcEvents();
   if (!show) { if (cv.width) cv.width = 0; VCV.last = now; return; }
   if (now - VCV.last < 40) return; VCV.t += Math.min(0.2, (now - VCV.last) / 1000); VCV.last = now;
@@ -2341,6 +2370,28 @@ function volcFrame(now) {
       if (Y >= VOLC.ischiaErupt[0]) { x.globalAlpha = 0.55 * vis; x.fillStyle = '#2b2522'; x.beginPath(); x.ellipse(ix + 2.2, iy - 1.4, 2.6, 0.9, -0.6, 0, 2 * Math.PI); x.fill(); x.globalAlpha = 1; }
       if (Y >= VOLC.ischiaErupt[0] && Y < VOLC.ischiaErupt[1] + 0.05) { smoke(ix + 1, iy - 2, 6, 0.8, true, 8); glow(ix + 1.5, iy - 1, 4, 0.4 * (0.8 + 0.2 * Math.sin(T * 2))); }
     }
+  }
+  // П4: паромы на переправах через большие реки без моста (roadnet.ferries: место и направление дороги) — плот по канату туда и обратно, стоянка не рисуется
+  const FR = RIVS.rn && RIVS.rn.ferries;
+  if (FR && v.z >= 2) {
+    const u = 1 / v.z, sc = Math.pow(v.z / 4, 0.35), Lr = 13 * sc * u, Wr = 6.5 * sc * u, A = 1.4, al = Math.min(1, (v.z - 2) * 3), ease = q => q * q * (3 - 2 * q);
+    for (let i = 0; i < FR.length; i++) {
+      const [fx, fy, an] = FR[i]; if (fx < vx0 - 5 || fx > vx1 + 5 || fy < vy0 - 5 || fy > vy1 + 5) continue;
+      const ca = Math.cos(an), sa = Math.sin(an), per = 16 + (i % 5) * 2.5, ph = ((T + i * 3.7) % per) / per;
+      const s_ = ph < 0.15 ? 0 : ph < 0.5 ? ease((ph - 0.15) / 0.35) : ph < 0.65 ? 1 : 1 - ease((ph - 0.65) / 0.35), o = A * (s_ * 2 - 1), px = fx + ca * o, py = fy + sa * o;
+      x.globalAlpha = al;
+      x.strokeStyle = 'rgba(58,42,26,0.55)'; x.lineWidth = 0.7 * u; x.beginPath(); x.moveTo(fx - ca * A * 1.35, fy - sa * A * 1.35); x.lineTo(fx + ca * A * 1.35, fy + sa * A * 1.35); x.stroke();   // канат
+      const mv = ph < 0.5 ? (ph > 0.15 ? 1 : 0) : (ph > 0.65 ? -1 : 0);
+      if (mv) { x.strokeStyle = 'rgba(235,245,250,0.45)'; x.lineWidth = 0.8 * u; x.beginPath(); x.moveTo(px - ca * mv * Wr * 0.6 - sa * Lr * 0.4, py - sa * mv * Wr * 0.6 + ca * Lr * 0.4); x.lineTo(px - ca * mv * Wr * 1.3, py - sa * mv * Wr * 1.3); x.lineTo(px - ca * mv * Wr * 0.6 + sa * Lr * 0.4, py - sa * mv * Wr * 0.6 - ca * Lr * 0.4); x.stroke(); }   // след на воде
+      x.save(); x.translate(px, py); x.rotate(an);   // плот: длинная сторона — вдоль реки (поперёк дороги)
+      x.fillStyle = 'rgba(20,14,8,0.3)'; x.fillRect(-Wr / 2 + 0.6 * u, -Lr / 2 + 0.8 * u, Wr, Lr);
+      x.fillStyle = '#8b6b45'; x.fillRect(-Wr / 2, -Lr / 2, Wr, Lr); x.strokeStyle = '#3b2a18'; x.lineWidth = 0.7 * u; x.strokeRect(-Wr / 2, -Lr / 2, Wr, Lr);
+      x.strokeStyle = 'rgba(59,42,24,0.6)'; x.lineWidth = 0.4 * u; x.beginPath(); for (let j = 1; j < 4; j++) { const yy = -Lr / 2 + Lr * j / 4; x.moveTo(-Wr / 2, yy); x.lineTo(Wr / 2, yy); } x.stroke();
+      x.fillStyle = '#4a3523'; x.beginPath(); x.arc(0, -Lr * 0.15, 1.1 * sc * u, 0, Math.PI * 2); x.fill();   // паромщик
+      x.fillStyle = '#c9b48a'; x.fillRect(-Wr * 0.3, Lr * 0.05, Wr * 0.6, Lr * 0.25);   // груз
+      x.restore();
+    }
+    x.globalAlpha = 1;
   }
 }
 if (!HEADLESS) requestAnimationFrame(volcFrame);

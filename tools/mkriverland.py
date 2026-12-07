@@ -27,9 +27,22 @@ rv0 = np.load(SP + "umap/rivers_orig.npy") > 46
 lab2, n2 = nd.label(water & ~wide, structure=np.ones((3, 3)))   # мелкие лужицы воды, примыкающие к реке, — тоже река (иначе видны пятна под лентой)
 tch = np.unique(lab2[nd.binary_dilation(thin | (rv0 & ~nd.binary_dilation(wide, iterations=3)), iterations=4) & (lab2 > 0)]); sz2 = nd.sum(water, lab2, range(1, n2 + 1))
 thin |= np.isin(lab2, [t for t in tch if t > 0 and sz2[t - 1] < 400])
-for x, y in ((2330, 1005), (2150, 1110), (560, 1350), (3300, 560), (1820, 1230)):   # проливы (Босфор, Дарданеллы, Мессина, Керчь, Еврип) — всегда вода
+for x, y in ((2330, 1005), (2150, 1110), (560, 1350), (3300, 560), (1820, 1230), (2036, 1097), (2381, 989), (561, 1381)):   # проливы (Босфор, Дарданеллы, Мессина, Керчь, Еврип) — всегда вода
     thin[max(0, y - 45):y + 45, max(0, x - 45):x + 45] = False
 M['land'] = land | thin
+# П2: проливы шире — Дарданеллы, Босфор, Мессина: узкая вода в рамке (не переживает «открытия» кругом r=3) расширяется на ~1,5 px с каждой стороны
+#     (≈ +2,5 км: Дарданеллы 2–3 → 5 px, Босфор 1–2 → 4 px, Мессина ≈ 3 → 5–6 px; 1 px ≈ 0,82 км). Провинция под новой водой — нет (море).
+STR = {'Дарданеллы': (1960, 1040, 2110, 1150, 3), 'Босфор': (2340, 950, 2420, 1030, 3), 'Мессина': (520, 1340, 600, 1420, 5)}   # рамка, радиус «узости»
+strait = np.zeros_like(land); wat = ~M['land']; dk = np.hypot(*np.mgrid[-2:3, -2:3]) <= 1.6
+for nm_, (x0, y0, x1, y1, r_) in STR.items():
+    w_ = wat[y0:y1, x0:x1]; nar = w_ & ~nd.binary_opening(w_, structure=np.hypot(*np.mgrid[-r_:r_ + 1, -r_:r_ + 1]) <= r_ + 0.01)
+    lb_, n_ = nd.label(nar, structure=np.ones((3, 3))); sz_ = nd.sum(nar, lb_, range(1, n_ + 1)); nar = np.isin(lb_, [i + 1 for i, v in enumerate(sz_) if v >= 20])   # сам пролив, не лужицы
+    strait[y0:y1, x0:x1] = nd.binary_dilation(nar, structure=dk) & M['land'][y0:y1, x0:x1]
+M['land'] &= ~strait; thin &= ~strait
+for k in ('water', 'cleanwater'):
+    if k in M: M[k] = M[k] | strait
+np.save(SP + 'umap/straits.npy', strait)
+print('проливы: px суши → вода', int(strait.sum()))
 for k in ('water', 'cleanwater'):   # реки на суше — не «вода» подложки (иначе нарисованы морем с чернильной кромкой): их рисует граф рек линиями
     if k in M: M[k] = M[k] & ~M['land']
 np.savez_compressed(SP + 'umap/masks.npz', **M)
@@ -46,6 +59,7 @@ B = I[..., 2]; nz2 = ((I[..., 0].astype(np.int32) << 8) | I[..., 1]); isout = (B
 hole = M['land'] & (nz2 == 0) & ~isout
 dO, (oy, ox) = nd.distance_transform_edt(~isout, return_indices=True); fx = hole & (dO <= 4)
 I[fx, 2] = B[oy[fx], ox[fx]]
+I[strait] = 0   # П2: расширенный пролив — море
 Image.fromarray(I).save(OUT + '/ids.png', optimize=True)
 # высоты и типы местности под бывшей водой — от ближайшей суши: иначе «долина-лесенка» даёт ступенчатую тень и кайму по бывшему руслу
 for f in ('terrain/height.png', 'terrain/type.png'):

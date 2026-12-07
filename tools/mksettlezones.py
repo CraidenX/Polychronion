@@ -45,6 +45,14 @@ for s in sorted(S, key=lambda s: -start_level(s)):
     # стартовая карта: построены только поселения провинций с собственным названием (не «…, земля N»); места остальных — в данных, строятся с нуля
     s['built'] = s['type'] == 'город' or not re.search(r',\s*земля\s*\d+$', P[s['prov']][4])   # исторические города (Адрианополь, Никея…) — всегда, даже в провинции «…, земля N»
     if 'walls' not in s: s['walls'] = (kind(s) == 'крепость') or (kind(s) == 'монастырь' and s['level'] >= 1) or (kind(s) == 'город' and s['level'] >= 2)
+# двойники по названию (провинция «Никомедия» с деревней и город Никомедия в соседней «…, земля N»): построен только город (или старший уровень)
+_byn = {}
+for s in S: _byn.setdefault(s['name'], []).append(s)
+for _n, _l in _byn.items():
+    if len(_l) < 2: continue
+    _k = max(_l, key=lambda s: (s['type'] == 'город', s['level']))
+    for s in _l:
+        if s is not _k: s['built'] = False
 def grow(s, area):
     sl = objs[s['prov']] if s['prov'] < len(objs) else None
     if sl is None: return [], 0

@@ -2659,7 +2659,7 @@
    "name": "Скутари",
    "level": 0,
    "walls": false,
-   "built": true
+   "built": false
   },
   {
    "prov": 266,
@@ -4579,7 +4579,7 @@
    "name": "Кроя",
    "level": 0,
    "walls": false,
-   "built": true
+   "built": false
   },
   {
    "prov": 458,
@@ -5659,7 +5659,7 @@
    "name": "Никомедия",
    "level": 2,
    "walls": true,
-   "built": true
+   "built": false
   },
   {
    "prov": 566,
@@ -7679,7 +7679,7 @@
    "name": "Неопатры",
    "level": 1,
    "walls": true,
-   "built": true
+   "built": false
   },
   {
    "prov": 768,
@@ -11879,7 +11879,7 @@
    "name": "Родос",
    "level": 0,
    "walls": false,
-   "built": true
+   "built": false
   },
   {
    "prov": 1188,
