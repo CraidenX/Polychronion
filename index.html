@@ -167,7 +167,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 121, "date": "07.12.2026 06:48"};
+const GAME_VERSION = {"v": 122, "date": "07.12.2026 07:09"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -2895,8 +2895,17 @@ function fitMap() {
 }
 function minZoom() { const w = $('mapwrap').clientWidth || 800, h = $('mapwrap').clientHeight || 600; return Math.max(w / MAPINFO.W, h / MAPINFO.H); }   // карта всегда закрывает окно — без полос по краям
 function clampView() { const w = $('mapwrap').clientWidth, h = $('mapwrap').clientHeight, v = UI.view; const mw = MAPINFO.W * v.z, mh = MAPINFO.H * v.z; v.x = mw < w ? (w - mw) / 2 : clamp(v.x, w - mw, 0); v.y = mh < h ? (h - mh) / 2 : clamp(v.y, h - mh, 0); }
+// масштаб карты на экране: «×4,0» в левом нижнем углу карты
+function zoomLabel(z) {
+  if (HEADLESS || typeof document === 'undefined') return; let e = document.getElementById('zoomlbl');
+  if (!e) { const w = document.getElementById('mapwrap'); if (!w) return; e = document.createElement('div'); e.id = 'zoomlbl';
+    e.style.cssText = 'position:absolute;left:10px;bottom:10px;z-index:30;padding:3px 9px;border-radius:7px;background:rgba(24,18,30,.78);color:#f1e6c8;font:600 13px/1.3 Georgia,serif;pointer-events:none;letter-spacing:.02em';
+    w.appendChild(e); }
+  e.textContent = '×' + (z >= 10 ? z.toFixed(0) : z.toFixed(1)).replace('.', ',');
+}
 function applyView() {
   const z = UI.view.z, k = MAPINFO.W / 4000; // подписи держат читаемый размер при отдалении
+  zoomLabel(z);
 
   $('markers').style.setProperty('--s', clamp(1.2 / (z * k), 0.03, 2.2).toFixed(4));   // вблизи значки не растут вместе с картой — войско ≈ ширине реки при сильном приближении
   $('markers').classList.toggle('far', z * k < 0.5 && REGION_DEFS.length > 40);
@@ -4137,7 +4146,39 @@ function paintVector() {
   if (polA() > 0) { polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); polBorders(ctx, z, vx0, vy0, vx1, vy1, 1); }   // I4: заливка, полоса и линия — поверх всего
   if (COVD.on && COVD.im && COVD.im.complete && COVD.im.naturalWidth) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; const c = COVD.im, k = c.naturalWidth / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (MCD.on && MCD.cv) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; ctx.imageSmoothingEnabled = z < 2; const c = MCD.cv, k = c.width / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
+  if (CTEST.on) cityTestDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   if (G) paintSelection(ctx, z);
+}
+// ВРЕМЕННО: тест размеров городов — адрес с ?sizetest=1 (citytest.json, mkcitytest.py): зона застройки, домики, цитадель, стена, подпись «N px»
+const CTEST = { on: typeof location !== 'undefined' && /[?&]sizetest=1/.test(location.search), st: 0, c: [] };
+function cityTestDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (CTEST.st === 0) { CTEST.st = 1; fetch('citytest.json').then(r => r.json()).then(j => { CTEST.c = j.cities.map(c => ({ ...c, set: new Set(c.px.map(p => p[0] * 8192 + p[1])) })); CTEST.st = 2; scheduleVector(); }).catch(() => { CTEST.st = 3; }); }
+  if (CTEST.st !== 2 || TSP.st !== 2) return;
+  const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, A = TSP.atlas, Sm = TSP.sets.athos_monasteries, Sk = TSP.sets.athos_karyes;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const c of CTEST.c) {
+    if (c.x < vx0 - 40 || c.x > vx1 + 40 || c.y < vy0 - 40 || c.y > vy1 + 40) continue;
+    ctx.fillStyle = 'rgba(196,170,120,0.55)'; for (const [x, y] of c.px) ctx.fillRect(ox + x * k, oy + y * k, Math.ceil(k), Math.ceil(k));   // земля застройки
+    const spr = (S, i, x, y, w) => { const r = S.r[i % S.r.length], h = w * r[3] / r[2]; ctx.drawImage(A, r[0], r[1], r[2], r[3], ox + (x + 0.5 - w / 2) * k, oy + (y + 0.5 - h * S.anchor) * k, w * k, h * k); };
+    const hs = [...c.houses].sort((a, b) => a[1] - b[1]); let i = 0;
+    for (const [x, y] of hs) { if (y < c.y) spr(Sm, i++, x, y, 2.8); }
+    spr(Sk, 0, c.x, c.y, 5.2);   // цитадель
+    for (const [x, y] of hs) { if (y >= c.y) spr(Sm, i++, x, y, 2.8); }
+    const P = new Path2D();   // стена — по контуру зоны (рёбра пикселей на границе)
+    for (const [x, y] of c.px) {
+      const X = ox + x * k, Y = oy + y * k, has = (a, b) => c.set.has(a * 8192 + b);
+      if (!has(x, y - 1)) { P.moveTo(X, Y); P.lineTo(X + k, Y); } if (!has(x, y + 1)) { P.moveTo(X, Y + k); P.lineTo(X + k, Y + k); }
+      if (!has(x - 1, y)) { P.moveTo(X, Y); P.lineTo(X, Y + k); } if (!has(x + 1, y)) { P.moveTo(X + k, Y); P.lineTo(X + k, Y + k); }
+    }
+    ctx.lineCap = 'square'; ctx.strokeStyle = 'rgba(60,45,30,0.95)'; ctx.lineWidth = Math.max(2, 0.55 * k); ctx.stroke(P);
+    ctx.strokeStyle = 'rgba(214,196,160,0.95)'; ctx.lineWidth = Math.max(1, 0.28 * k); ctx.stroke(P);
+    let ty = 1e9; for (const p of c.px) ty = Math.min(ty, p[1]);   // подпись над городом
+    const lx = ox + (c.x + 0.5) * k, ly = oy + ty * k - 14 * dpr;
+    ctx.font = `700 ${Math.round(20 * dpr)}px Georgia,serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 4 * dpr; ctx.strokeStyle = 'rgba(20,14,10,0.9)'; ctx.strokeText(`${c.size} px`, lx, ly); ctx.fillStyle = '#ffe9b0'; ctx.fillText(`${c.size} px`, lx, ly);
+    ctx.font = `${Math.round(12 * dpr)}px Georgia,serif`; ctx.lineWidth = 3 * dpr; ctx.strokeText(c.name, lx, ly + 15 * dpr); ctx.fillStyle = '#f4ead2'; ctx.fillText(c.name, lx, ly + 15 * dpr);
+  }
+  ctx.restore();
 }
 // M3: отладка — растр проходимости (movecost.bin, mkmovecost.py) поверх карты, клавиша J; для движения пока не используется
 const MCD = { on: false, st: 0, cv: null };
