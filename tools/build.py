@@ -16,6 +16,6 @@ if len(sys.argv)>3: js=js.replace('/*GEN*/null',open(SP+sys.argv[3]).read())
 import os
 roads=open(SP+'../roads.js').read() if os.path.exists(SP+'../roads.js') else ''
 open(SP+'game.js','w').write(roads.replace('const ROADS','var ROADS')+js)   # для безголовых прогонов — с дорогами
-html=open(SP+'src/1_head.html').read()+js+'\n</script>\n</body>\n</html>\n'
+html=open(SP+'src/1_head.html').read()+js+'\n</script>\n<script src="minimap.js"></script>\n</body>\n</html>\n'   # T7: мини-карта (minimap.js, minimap.jpg; картинка — make_minimap.py)
 open(sys.argv[1],'w').write(html)
 print(len(html))

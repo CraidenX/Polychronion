@@ -91,7 +91,7 @@ REAL_KM = {'lm_etna': 40, 'lm_vesuvius': 15, 'lm_stromboli': 5, 'lm_vulcano': 5,
 for l in lms:
     if not l.get('model') and l['set'] in REAL_KM:
         lat_ = P0 - l['y'] / SYF; kmpx = 111.32 * np.cos(np.radians(lat_)) / SXF
-        l['w'] = round(max(18.0, REAL_KM[l['set']] * 1.3 / kmpx), 1)
+        l['w'] = round(max(18.0, REAL_KM[l['set']] * 1.3 / kmpx) * 0.8, 1)   # T4: уникальные горы ×0,8 (≈ Полис)
 # ---------- P1: видимый контур (mklandvis.py): vis, safe — 2× карты ----------
 _LV = np.load(SP + 'umap/landvis.npz'); VIS2, SAFE2 = _LV['vis'], _LV['safe']; H2, W2 = VIS2.shape
 def out_frac(alpha, x0, y0, s2=2):   # доля непрозрачных пикселей силуэта (маска в 2×, левый верх в px карты) вне безопасной зоны
@@ -196,6 +196,8 @@ CLR0 = {'город': 12, 'крепость': 9, 'монастырь': 6, 'де�
 for st_ in ST:
     r_ = CLR0.get(st_['type'], 6) * 1.15; x_, y_ = st_['x'], st_['y']; ys_, xs_ = slice(max(0, int(y_ - r_)), int(y_ + r_) + 2), slice(max(0, int(x_ - r_)), int(x_ + r_) + 2)
     clr1[ys_, xs_] |= (xxg[:, xs_] - x_) ** 2 + ((yyg[ys_] - y_) * 1.3) ** 2 <= r_ * r_
+SZ = np.load(SP + 'umap/settlezones.npy') if os.path.exists(SP + 'umap/settlezones.npy') else np.zeros((H, W), bool)   # T1: зоны застройки (mksettlezones.py)
+clr1 |= nd.binary_dilation(SZ, iterations=1)
 impass[clr1] = 0; passable[clr1] = 0; hills_m &= ~clr1
 m = dict(m); m['forest'] = m['forest'] & ~clr1; m['conifer'] = m['conifer'] & ~clr1; m['mtn'] = m['mtn'] & ~clr1
 # ---------- направление хребта: тензор структуры ----------
@@ -241,8 +243,8 @@ for n, fs in LEGO_FILES.items():
     else: SIZE[n] = (150, 200) if 'ridge' in n else (95, 130); ANCHOR[n] = 0.82 if n in ('sum_low', 'sum_dry', 'lego_summit') else 0.85
 spath = lambda n, k: LEGO_FILES[n][k] if n in LEGO_FILES else f'{ART}/{n}/peak_{k}.png'
 items = []
-TERRAIN_SCALE = 0.75   # L1c: деревья и холмы; горы — MOUNTAIN_SCALE
-MOUNTAIN_SCALE = 0.9   # L1c: массивы, скалы, проходимые горы
+TERRAIN_SCALE = 0.5   # T4: масштаб от поселения — деревья и холмы; горы — MOUNTAIN_SCALE
+MOUNTAIN_SCALE = 0.6   # L1c: массивы, скалы, проходимые горы
 # L2 (мельче по просьбе автора: пропорции между объектами — как в lego_render2.py, все размеры — px экрана при 3×): общий множитель размера всех объектов рельефа и деревьев (кроме уникальных гор и перевалов)
 def add(y, x, name, scale=1.0, px=3):   # px — пикселей экрана на пиксель карты, в которых задан размер набора (проба 3×, конструктор 4×)
     lo, hi_ = SIZE[name]
@@ -493,6 +495,7 @@ clr = np.zeros((H, W), bool); yy_, xx_ = np.ogrid[0:H, 0:W]
 for st_ in ST:
     r_ = CLR.get(st_['type'], 6); x_, y_ = int(st_['x']), int(st_['y']); ys_, xs_ = slice(max(0, y_ - r_), y_ + r_ + 1), slice(max(0, x_ - r_), x_ + r_ + 1)
     clr[ys_, xs_] |= (yy_[ys_] - y_) ** 2 + (xx_[:, xs_] - x_) ** 2 <= r_ * r_
+clr |= nd.binary_dilation(SZ, iterations=2)   # T1: зона застройки и её кромка — свободны
 rv5 = np.random.default_rng(55); flat_ = ~hills_m & (passable < 0.5) & (impass < 0.5)
 GKEEP = {}
 def keep_(t):

@@ -167,7 +167,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 122, "date": "07.12.2026 07:09"};
+const GAME_VERSION = {"v": 123, "date": "07.12.2026 08:05"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -2887,11 +2887,11 @@ function initMap() {
   setupPanZoom(); setupSearch(); loadProgress();
   fitMap();
 }
-function fitMap() {
+function fitMap() {   // T6: по умолчанию 4× у столицы (Константинополь)
   const w = $('mapwrap').clientWidth || 800, h = $('mapwrap').clientHeight || 600;
-  const f = MAPINFO.focus || [0, 0, MAPINFO.W, MAPINFO.H];
-  const z = clamp(Math.min(w / (f[2] - f[0]), h / (f[3] - f[1])), minZoom(), MAXZ);
-  UI.view.z = z; UI.view.x = w / 2 - (f[0] + f[2]) / 2 * z; UI.view.y = h / 2 - (f[1] + f[3]) / 2 * z; clampView(); applyView();
+  const cd = typeof REGION_DEFS !== 'undefined' && REGION_DEFS.find(d => RNAME[d[0]] === 'Константинополь'), pt = (cd && MAPINFO.pos[cd[0]]) || [2357, 1000];
+  const z = clamp(4, minZoom(), MAXZ);
+  UI.view.z = z; UI.view.x = w / 2 - pt[0] * z; UI.view.y = h / 2 - pt[1] * z; clampView(); applyView();
 }
 function minZoom() { const w = $('mapwrap').clientWidth || 800, h = $('mapwrap').clientHeight || 600; return Math.max(w / MAPINFO.W, h / MAPINFO.H); }   // карта всегда закрывает окно — без полос по краям
 function clampView() { const w = $('mapwrap').clientWidth, h = $('mapwrap').clientHeight, v = UI.view; const mw = MAPINFO.W * v.z, mh = MAPINFO.H * v.z; v.x = mw < w ? (w - mw) / 2 : clamp(v.x, w - mw, 0); v.y = mh < h ? (h - mh) / 2 : clamp(v.y, h - mh, 0); }
@@ -3035,6 +3035,7 @@ function mapClick(e) {
     const gx = Math.floor(mx / MAPINFO.C), gy = Math.floor(my / MAPINFO.C);
     if (gx >= 0 && gy >= 0 && gx < MAPINFO.GW && gy < MAPINFO.GH) idx = regionGrid[gy * MAPINFO.GW + gx];
   }
+  if (prov != null && prov >= 0) settleCard(prov, e.clientX, e.clientY);
   if (idx >= 0) { UI.selOuter = -1; UI.selProv = prov; UI.addWay = e.ctrlKey || e.metaKey || e.shiftKey; SFX.play('select'); clickRegion(ID_BY_IDX[idx]); }
   else if (outerAtClient(e.clientX, e.clientY) >= 0) { UI.selOuter = outerAtClient(e.clientX, e.clientY); UI.sel = null; UI.selArmy = null; UI.selProv = null; SFX.play('select'); renderAll(); }
   else { UI.selOuter = -1; UI.sel = null; UI.selArmy = null; UI.selProv = null; renderAll(); }
@@ -3640,6 +3641,7 @@ function rivLoad() {
   Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] })), fetch('passes.json').then(r => r.json()).catch(() => ({ passes: [] }))]).then(([j, b, se, pm]) => {
     RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
+    fetch('settlezones.json').then(r => r.json()).then(z => { RIVS.sz = z.zones; RIVS.lv = z.levels; for (const q of z.zones) if (q) q.P = q.poly.map(a => { const p = new Path2D(); p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); return p; }); scheduleVector(); }).catch(() => {});
     for (const e of j.edges) { const a = Float32Array.from(e.p); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < a.length; i += 2) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); } RIVS.lines.push({ a, w: e.w, b: e.b, o: e.o, bb: [x0, y0, x1, y1] }); }
     RIVS.br = b.bridges || []; RIVS.st = 2; VEC.key = ''; RIVS.bh = null; scheduleVector();
   }).catch(() => { RIVS.st = 3; });
@@ -3668,23 +3670,76 @@ function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   ctx.restore();
 }
 // K5: временные значки поселений (tools/settlements.json): город — стены с башнями, крепость — башня, монастырь — крест, деревня — домик; вблизи (≥ 2,6×)
+// T1–T6: поселения. < 2× — значки крупных; 2–4× — значки всех; ≥ 4× — зона застройки, стена или мягкая обводка, модель (цитадель/монастырь);
+// > 6× — домики. Табличка: ≥ 2× — название, значок уровня, флаг владельца, гарнизон (у главного поселения региона); < 2× — только название (Коммуна и выше).
+const SICON = { 'город': '🏛', 'крепость': '🏰', 'монастырь': '⛪' };
+function settleSeat() {   // главное поселение региона — самое крупное
+  if (RIVS.seat) return RIVS.seat; const best = {};
+  RIVS.sz.forEach((q, i) => { if (!q) return; const rg = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0]; if (rg == null || rg < 0) return; const sc = q.area + (q.kind === 'город' ? 1 : 0); if (!best[rg] || sc > best[rg][0]) best[rg] = [sc, i]; });
+  return RIVS.seat = new Set(Object.values(best).map(b => b[1]));
+}
 function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
-  if (geoU(z) <= 0 || RIVS.st !== 2) return;
-  const k = dpr * z, s = (z >= 5 ? 9 : 7) * dpr;
-  ctx.save(); ctx.lineJoin = 'round'; ctx.globalAlpha = Math.min(1, geoU(z) * 8);
-  for (const st of RIVS.st5) {
-    if (st.x < vx0 - 3 || st.x > vx1 + 3 || st.y < vy0 - 3 || st.y > vy1 + 3) continue;
-    ctx.setTransform(1, 0, 0, 1, dpr * v.x + st.x * k, dpr * v.y + st.y * k);
-    ctx.fillStyle = 'rgba(20,14,8,0.3)'; ctx.beginPath(); ctx.ellipse(0, s * 0.15, s * 1.1, s * 0.4, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e7dcc0'; ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = 1.2 * dpr; ctx.beginPath();
-    if (st.type === 'город') { const w = s * 1.1, h = s * 0.7; ctx.rect(-w, -h, 2 * w, h); for (const xx of [-w, w - s * 0.5]) ctx.rect(xx, -h - s * 0.45, s * 0.5, h + s * 0.45); ctx.rect(-s * 0.25, -h - s * 0.7, s * 0.5, h + s * 0.7); }
-    else if (st.type === 'крепость') { ctx.rect(-s * 0.4, -s * 1.2, s * 0.8, s * 1.2); ctx.moveTo(-s * 0.55, -s * 1.2); ctx.lineTo(s * 0.55, -s * 1.2); }
-    else if (st.type === 'монастырь') { ctx.rect(-s * 0.7, -s * 0.6, s * 1.4, s * 0.6); ctx.moveTo(-s * 0.7, -s * 0.6); ctx.lineTo(0, -s * 1.05); ctx.lineTo(s * 0.7, -s * 0.6); }
-    else { ctx.moveTo(-s * 0.55, 0); ctx.lineTo(-s * 0.55, -s * 0.5); ctx.lineTo(0, -s * 0.95); ctx.lineTo(s * 0.55, -s * 0.5); ctx.lineTo(s * 0.55, 0); ctx.closePath(); }
-    ctx.fill(); ctx.stroke();
-    if (st.type === 'монастырь') { ctx.beginPath(); ctx.moveTo(0, -s * 1.05); ctx.lineTo(0, -s * 1.6); ctx.moveTo(-s * 0.22, -s * 1.38); ctx.lineTo(s * 0.22, -s * 1.38); ctx.stroke(); }
+  if (RIVS.st !== 2 || !RIVS.sz || TSP.st !== 2) return;
+  const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, A = TSP.atlas, Sm = TSP.sets.athos_monasteries, Sk = TSP.sets.athos_karyes, seat = settleSeat();
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const big = z >= 4, plates = [];
+  RIVS.sz.forEach((q, i) => {
+    if (!q) return; const st = RIVS.st5[i]; if (!st) return; const [cx, cy] = q.c;
+    if (cx < vx0 - 30 || cx > vx1 + 30 || cy < vy0 - 30 || cy > vy1 + 30) return;
+    const major = q.kind === 'город' ? q.level >= 1 : q.level >= 2;
+    if (big) {
+      ctx.setTransform(k, 0, 0, k, ox, oy);
+      ctx.fillStyle = 'rgba(176,152,108,0.55)'; for (const P of q.P) ctx.fill(P);   // земля застройки
+      if (q.walls) { ctx.strokeStyle = 'rgba(58,44,30,0.95)'; ctx.lineWidth = Math.max(2.2, 0.5 * k) / k; for (const P of q.P) ctx.stroke(P);
+        ctx.strokeStyle = 'rgba(214,198,162,0.95)'; ctx.lineWidth = Math.max(1, 0.24 * k) / k; for (const P of q.P) ctx.stroke(P); }
+      else { ctx.strokeStyle = 'rgba(90,74,50,0.55)'; ctx.lineWidth = 1.25 * dpr / k; for (const P of q.P) ctx.stroke(P); }   // мягкая обводка без стен
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const spr = (S, n, x, y, w) => { const r = S.r[n % S.r.length], h = w * r[3] / r[2]; ctx.drawImage(A, r[0], r[1], r[2], r[3], ox + (x - w / 2) * k, oy + (y - h * S.anchor) * k, w * k, h * k); };
+      const hs = z > 6 ? q.houses : [], mw = Math.sqrt(q.area) * (q.kind === 'монастырь' ? 0.9 : 0.75);   // модель выступает над зоной на ~30–50 % её высоты
+      let n = 0; for (const [x, y] of hs) if (y < cy) spr(Sm, n++ + i, x, y, 2.2);
+      spr(q.kind === 'монастырь' ? Sm : Sk, i, cx, cy + Math.sqrt(q.area) * 0.18, mw);
+      for (const [x, y] of hs) if (y >= cy) spr(Sm, n++ + i, x, y, 2.2);
+    } else if (z >= 2 || major) {   // значок
+      const X = ox + cx * k, Y = oy + cy * k, sz = (major ? 7 : 5) * dpr;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = q.walls ? '#e8dcbf' : '#d8ccb0'; ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath(); if (q.kind === 'крепость') ctx.rect(X - sz * 0.6, Y - sz, sz * 1.2, sz); else if (q.kind === 'монастырь') { ctx.moveTo(X - sz * 0.6, Y); ctx.lineTo(X, Y - sz * 1.1); ctx.lineTo(X + sz * 0.6, Y); ctx.closePath(); } else { ctx.moveTo(X - sz * 0.6, Y); ctx.lineTo(X - sz * 0.6, Y - sz * 0.55); ctx.lineTo(X, Y - sz); ctx.lineTo(X + sz * 0.6, Y - sz * 0.55); ctx.lineTo(X + sz * 0.6, Y); ctx.closePath(); }
+      ctx.fill(); ctx.stroke();
+    }
+    if ((z >= 4) || (z >= 2 && major) || (q.kind === 'город' && q.level >= 2)) plates.push([i, q, st]);   // 2–4× — таблички крупных, ≥ 4× — всех
+  });
+  // таблички
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const [i, q, st] of plates) {
+    const [cx, cy] = q.c, X = ox + cx * k, Y = oy + (cy - Math.sqrt(q.area) * (big ? 0.95 : 0.2)) * k - (big ? 10 : 12) * dpr;
+    const nm = st.name.replace(/,\s*земля\s*\d+$/, ''), own = G && G.prov ? G.prov[q.prov] : null, col = own && FACTIONS[own] ? FACTIONS[own].color : '#888';
+    if (z < 2) { ctx.font = `${Math.round(10 * dpr)}px Georgia,serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(20,14,10,.85)'; ctx.strokeText(nm, X, Y); ctx.fillStyle = '#f4ead2'; ctx.fillText(nm, X, Y); continue; }
+    const r = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0] >= 0 ? R(ID_BY_IDX[MAPINFO.provs[q.prov][0]]) : null;
+    const gar = seat.has(i) && r ? ' ⚔' + Math.round(r.garrison) : '', txt = `${SICON[q.kind] || ''} ${nm}${gar}`;
+    ctx.font = `${q.level >= 2 || q.kind !== 'город' ? 600 : 400} ${Math.round((big ? 12 : 10.5) * dpr)}px Georgia,serif`;
+    const w = ctx.measureText(txt).width + 18 * dpr, h = (big ? 18 : 15) * dpr;
+    ctx.fillStyle = 'rgba(28,20,24,0.78)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(X - w / 2, Y - h / 2, w, h, 4 * dpr) : ctx.rect(X - w / 2, Y - h / 2, w, h); ctx.fill();
+    ctx.fillStyle = col; ctx.fillRect(X - w / 2 + 4 * dpr, Y - h / 2 + 3 * dpr, 5 * dpr, h - 6 * dpr);   // флаг владельца
+    ctx.fillStyle = '#f4ead2'; ctx.fillText(txt, X + 4 * dpr, Y + 0.5 * dpr);
   }
   ctx.restore();
+}
+// T5: окно поселения — по щелчку по провинции
+function settleCard(prov, cx, cy) {
+  let el = document.getElementById('scard'); if (el) el.remove();
+  if (!RIVS.sz || prov == null || prov < 0) return; const i = RIVS.sz.findIndex(q => q && q.prov === prov); if (i < 0) return;
+  const q = RIVS.sz[i], st = RIVS.st5[i], own = G && G.prov ? G.prov[prov] : null, P = MAPINFO.provs[prov], r = P && P[0] >= 0 ? R(ID_BY_IDX[P[0]]) : null;
+  el = document.createElement('div'); el.id = 'scard';
+  el.style.cssText = `position:fixed;left:${Math.min(innerWidth - 270, cx + 16)}px;top:${Math.min(innerHeight - 200, cy + 10)}px;z-index:60;width:250px;padding:10px 12px;border-radius:8px;background:rgba(26,19,24,.94);color:#f1e6c8;font:13px/1.45 Georgia,serif;box-shadow:0 4px 18px rgba(0,0,0,.6);border:1px solid #6b5636`;
+  const lv = RIVS.lv[q.kind].map(a => a[0]);
+  el.innerHTML = `<div style="font-size:15px;font-weight:700">${SICON[q.kind] || ''} ${esc(st.name.replace(/,\s*земля\s*\d+$/, ''))}</div>
+    <div class="muted">${esc(q.lname)} · ${q.kind} · уровень ${q.level + 1} из ${lv.length}</div>
+    <div>Владелец: <span style="color:${own && FACTIONS[own] ? FACTIONS[own].color : '#ccc'}">■</span> ${own ? esc(fshort(own)) : '—'}</div>
+    <div>Провинция: ${esc(P[4])}${r ? ' · ' + esc(RNAME[r.id]) : ''}</div>
+    <div>Застройка: ${q.area} px карты (предел ${q.zone}) · ${q.walls ? 'стены' : 'без стен'}</div>
+    ${settleSeat().has(i) && r ? `<div>Гарнизон региона: ${Math.round(r.garrison)} · укрепления ${r.fort}</div>` : ''}
+    <div class="muted" style="margin-top:4px;font-size:11px">Лестница: ${lv.map((n, j) => j === q.level ? '<b>' + n + '</b>' : n).join(' → ')}</div>`;
+  document.body.appendChild(el);
+  setTimeout(() => document.addEventListener('pointerdown', function h(e) { if (!el.contains(e.target)) { el.remove(); document.removeEventListener('pointerdown', h, true); } }, true), 0);
 }
 // K3: мосты — каменный арочный мост поперёк реки (в духе значка перевала), размер на экране постоянный; виден с 2×
 function bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -4146,39 +4201,7 @@ function paintVector() {
   if (polA() > 0) { polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); polBorders(ctx, z, vx0, vy0, vx1, vy1, 1); }   // I4: заливка, полоса и линия — поверх всего
   if (COVD.on && COVD.im && COVD.im.complete && COVD.im.naturalWidth) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; const c = COVD.im, k = c.naturalWidth / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (MCD.on && MCD.cv) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; ctx.imageSmoothingEnabled = z < 2; const c = MCD.cv, k = c.width / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
-  if (CTEST.on) cityTestDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   if (G) paintSelection(ctx, z);
-}
-// ВРЕМЕННО: тест размеров городов — адрес с ?sizetest=1 (citytest.json, mkcitytest.py): зона застройки, домики, цитадель, стена, подпись «N px»
-const CTEST = { on: typeof location !== 'undefined' && /[?&]sizetest=1/.test(location.search), st: 0, c: [] };
-function cityTestDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
-  if (CTEST.st === 0) { CTEST.st = 1; fetch('citytest.json').then(r => r.json()).then(j => { CTEST.c = j.cities.map(c => ({ ...c, set: new Set(c.px.map(p => p[0] * 8192 + p[1])) })); CTEST.st = 2; scheduleVector(); }).catch(() => { CTEST.st = 3; }); }
-  if (CTEST.st !== 2 || TSP.st !== 2) return;
-  const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, A = TSP.atlas, Sm = TSP.sets.athos_monasteries, Sk = TSP.sets.athos_karyes;
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-  for (const c of CTEST.c) {
-    if (c.x < vx0 - 40 || c.x > vx1 + 40 || c.y < vy0 - 40 || c.y > vy1 + 40) continue;
-    ctx.fillStyle = 'rgba(196,170,120,0.55)'; for (const [x, y] of c.px) ctx.fillRect(ox + x * k, oy + y * k, Math.ceil(k), Math.ceil(k));   // земля застройки
-    const spr = (S, i, x, y, w) => { const r = S.r[i % S.r.length], h = w * r[3] / r[2]; ctx.drawImage(A, r[0], r[1], r[2], r[3], ox + (x + 0.5 - w / 2) * k, oy + (y + 0.5 - h * S.anchor) * k, w * k, h * k); };
-    const hs = [...c.houses].sort((a, b) => a[1] - b[1]); let i = 0;
-    for (const [x, y] of hs) { if (y < c.y) spr(Sm, i++, x, y, 2.8); }
-    spr(Sk, 0, c.x, c.y, 5.2);   // цитадель
-    for (const [x, y] of hs) { if (y >= c.y) spr(Sm, i++, x, y, 2.8); }
-    const P = new Path2D();   // стена — по контуру зоны (рёбра пикселей на границе)
-    for (const [x, y] of c.px) {
-      const X = ox + x * k, Y = oy + y * k, has = (a, b) => c.set.has(a * 8192 + b);
-      if (!has(x, y - 1)) { P.moveTo(X, Y); P.lineTo(X + k, Y); } if (!has(x, y + 1)) { P.moveTo(X, Y + k); P.lineTo(X + k, Y + k); }
-      if (!has(x - 1, y)) { P.moveTo(X, Y); P.lineTo(X, Y + k); } if (!has(x + 1, y)) { P.moveTo(X + k, Y); P.lineTo(X + k, Y + k); }
-    }
-    ctx.lineCap = 'square'; ctx.strokeStyle = 'rgba(60,45,30,0.95)'; ctx.lineWidth = Math.max(2, 0.55 * k); ctx.stroke(P);
-    ctx.strokeStyle = 'rgba(214,196,160,0.95)'; ctx.lineWidth = Math.max(1, 0.28 * k); ctx.stroke(P);
-    let ty = 1e9; for (const p of c.px) ty = Math.min(ty, p[1]);   // подпись над городом
-    const lx = ox + (c.x + 0.5) * k, ly = oy + ty * k - 14 * dpr;
-    ctx.font = `700 ${Math.round(20 * dpr)}px Georgia,serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    ctx.lineWidth = 4 * dpr; ctx.strokeStyle = 'rgba(20,14,10,0.9)'; ctx.strokeText(`${c.size} px`, lx, ly); ctx.fillStyle = '#ffe9b0'; ctx.fillText(`${c.size} px`, lx, ly);
-    ctx.font = `${Math.round(12 * dpr)}px Georgia,serif`; ctx.lineWidth = 3 * dpr; ctx.strokeText(c.name, lx, ly + 15 * dpr); ctx.fillStyle = '#f4ead2'; ctx.fillText(c.name, lx, ly + 15 * dpr);
-  }
-  ctx.restore();
 }
 // M3: отладка — растр проходимости (movecost.bin, mkmovecost.py) поверх карты, клавиша J; для движения пока не используется
 const MCD = { on: false, st: 0, cv: null };
@@ -5377,5 +5400,6 @@ function boot() {
 if (!HEADLESS) boot();
 
 </script>
+<script src="minimap.js"></script>
 </body>
 </html>
