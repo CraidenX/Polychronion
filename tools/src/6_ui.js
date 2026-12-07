@@ -766,7 +766,7 @@ function vecCache() {
   const ctx = cv.getContext('2d'); ctx.setTransform(s, 0, 0, s, 0, 0); ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
   const st = (list, color, px) => { ctx.beginPath(); for (const g of list) { const q = g.pts; ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); } ctx.strokeStyle = color; ctx.lineWidth = px / s; ctx.stroke(); };
   const C = VEC.cls;
-  st(C.c, 'rgba(14,22,38,1)', 1.2); st(C.p, 'rgba(255,255,255,.35)', 0.6); st(C.r, 'rgba(40,28,40,.75)', 0.9);
+  st(VEC.coast || C.c, 'rgba(14,22,38,1)', 1.2); st(C.p, 'rgba(255,255,255,.35)', 0.6); st(C.r, 'rgba(40,28,40,.75)', 0.9);
   st(C.e, 'rgba(18,12,18,.95)', 1.4); if (SBORDER[UI.sborder] && UI.mapMode !== 'pol') st(C.s, SBORDER[UI.sborder], 1.4);
   return VEC.cache = cv;
 }
@@ -1033,7 +1033,7 @@ function polTex() {
 function polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (!PIX.ids || !G || !G.prov) return; const t = polTex(), M = MAPINFO, kz = dpr * z, s = t.col.width / M.W;
   const X0 = Math.max(0, vx0), Y0 = Math.max(0, vy0), X1 = Math.min(M.W, vx1), Y1 = Math.min(M.H, vy1); if (X1 <= X0 || Y1 <= Y0) return;
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';   // текстуры и так мягкие: качественная фильтрация тут — главная цена кадра
   const put = (c, op) => { ctx.globalCompositeOperation = op; ctx.drawImage(c, X0 * s, Y0 * s, (X1 - X0) * s, (Y1 - Y0) * s, dpr * v.x + X0 * kz, dpr * v.y + Y0 * kz, (X1 - X0) * kz, (Y1 - Y0) * kz); };
   put(t.sat, 'saturation'); put(t.scr, 'screen'); put(t.col, 'source-over');
   ctx.restore();
@@ -1115,6 +1115,10 @@ function rivLoad() {
   Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] })), fetch('passes.json').then(r => r.json()).catch(() => ({ passes: [] }))]).then(([j, b, se, pm]) => {
     RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
+    fetch('coast.json').then(r => r.json()).then(cj => {   // береговая линия по видимому берегу (mkcoast.py): куски по ≤ 40 точек — для отсечения по экрану
+      const out = []; for (const e of cj.lines) { let x = e[0] / 10, y = e[1] / 10; const all = [x, y]; for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; all.push(x, y); }
+        for (let s = 0; s < all.length - 2; s += 78) { const pts = all.slice(s, s + 80); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); } out.push({ pts, x0, y0, x1, y1 }); } }
+      VEC.coast = out; VEC.cache = null; scheduleVector(); }).catch(() => {});
     fetch('settlezones.json').then(r => r.json()).then(z => { RIVS.sz = z.zones; RIVS.lv = z.levels; for (const q of z.zones) if (q) q.P = q.poly.map(a => { const p = new Path2D(); p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); return p; }); scheduleVector(); }).catch(() => {});
     for (const e of j.edges) { const a = Float32Array.from(e.p); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < a.length; i += 2) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); } RIVS.lines.push({ a, w: e.w, b: e.b, o: e.o, bb: [x0, y0, x1, y1] }); }
     RIVS.br = b.bridges || []; RIVS.st = 2; VEC.key = ''; RIVS.bh = null; scheduleVector();
@@ -1149,7 +1153,7 @@ function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
 const SICON = { 'город': '🏛', 'крепость': '🏰', 'монастырь': '⛪' };
 function settleSeat() {   // главное поселение региона — самое крупное
   if (RIVS.seat) return RIVS.seat; const best = {};
-  RIVS.sz.forEach((q, i) => { if (!q) return; const rg = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0]; if (rg == null || rg < 0) return; const sc = q.area + (q.kind === 'город' ? 1 : 0); if (!best[rg] || sc > best[rg][0]) best[rg] = [sc, i]; });
+  RIVS.sz.forEach((q, i) => { if (!q || q.built === false) return; const rg = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0]; if (rg == null || rg < 0) return; const sc = q.area + (q.kind === 'город' ? 1 : 0); if (!best[rg] || sc > best[rg][0]) best[rg] = [sc, i]; });
   return RIVS.seat = new Set(Object.values(best).map(b => b[1]));
 }
 function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -1158,7 +1162,7 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   const big = z >= 4, plates = [];
   RIVS.sz.forEach((q, i) => {
-    if (!q) return; const st = RIVS.st5[i]; if (!st) return; const [cx, cy] = q.c;
+    if (!q || q.built === false) return; const st = RIVS.st5[i]; if (!st) return; const [cx, cy] = q.c;   // стартовая карта: только построенные (место под остальные — в данных)
     if (cx < vx0 - 30 || cx > vx1 + 30 || cy < vy0 - 30 || cy > vy1 + 30) return;
     const major = q.kind === 'город' ? q.level >= 1 : q.level >= 2;
     if (big) {
@@ -1205,6 +1209,10 @@ function settleCard(prov, cx, cy) {
   el = document.createElement('div'); el.id = 'scard';
   el.style.cssText = `position:fixed;left:${Math.min(innerWidth - 270, cx + 16)}px;top:${Math.min(innerHeight - 200, cy + 10)}px;z-index:60;width:250px;padding:10px 12px;border-radius:8px;background:rgba(26,19,24,.94);color:#f1e6c8;font:13px/1.45 Georgia,serif;box-shadow:0 4px 18px rgba(0,0,0,.6);border:1px solid #6b5636`;
   const lv = RIVS.lv[q.kind].map(a => a[0]);
+  if (q.built === false) { el.innerHTML = `<div style="font-size:15px;font-weight:700">${esc(P[4])}</div>
+    <div>Владелец: <span style="color:${own && FACTIONS[own] ? FACTIONS[own].color : '#ccc'}">■</span> ${own ? esc(fshort(own)) : '—'}</div>
+    <div class="muted">Поселений нет. Место под ${q.kind === 'город' ? 'поселение' : q.kind === 'крепость' ? 'крепость' : 'монастырь'} отведено — строится с нуля (первая ступень: ${esc(lv[0])}).</div>`;
+    document.body.appendChild(el); setTimeout(() => document.addEventListener('pointerdown', function h(e) { if (!el.contains(e.target)) { el.remove(); document.removeEventListener('pointerdown', h, true); } }, true), 0); return; }
   el.innerHTML = `<div style="font-size:15px;font-weight:700">${SICON[q.kind] || ''} ${esc(st.name.replace(/,\s*земля\s*\d+$/, ''))}</div>
     <div class="muted">${esc(q.lname)} · ${q.kind} · уровень ${q.level + 1} из ${lv.length}</div>
     <div>Владелец: <span style="color:${own && FACTIONS[own] ? FACTIONS[own].color : '#ccc'}">■</span> ${own ? esc(fshort(own)) : '—'}</div>
@@ -1639,8 +1647,9 @@ function paintVector() {
       ctx.strokeStyle = color; ctx.lineWidth = px / z; ctx.stroke();
     };
     const C = VEC.cls, pa = polA();
-    stroke(C.c, 'rgba(150,170,190,.28)', 3.2);
-    stroke(C.c, 'rgba(30,40,45,0.65)', 2.0);   // P4: береговая линия поверх объектов (#1e282d, 65 %, 2 px)
+    const CO = VEC.coast || C.c;   // берег — по видимому контуру суши (coast.json), до загрузки — по политической карте
+    stroke(CO, 'rgba(150,170,190,.28)', 3.2);
+    stroke(CO, 'rgba(30,40,45,0.65)', 2.0);   // P4: береговая линия поверх объектов (#1e282d, 65 %, 2 px)
     if (!far) stroke(C.p, pa > 0.5 ? 'rgba(255,250,240,.28)' : 'rgba(255,255,255,.42)', pa > 0.5 ? 0.6 : 0.8);
     stroke(C.r, pa > 0.5 ? 'rgba(40,28,40,.38)' : 'rgba(40,28,40,.75)', pa > 0.5 ? 1.0 : 1.4);
     stroke(C.e, 'rgba(18,12,18,.95)', 2.2);

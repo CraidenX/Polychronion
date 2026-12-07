@@ -3,17 +3,16 @@
 (function () {
   const CFG = { w: 300, img: 'minimap.jpg', margin: 12 };
   function init() {
-    const wrap = document.getElementById('mapwrap');
-    if (!wrap || typeof UI === 'undefined' || typeof MAPINFO === 'undefined') return setTimeout(init, 300);
-    const H = Math.round(CFG.w * MAPINFO.H / MAPINFO.W);
+    const wrap = document.getElementById('mapwrap'), host = document.getElementById('minibox');   // в столбце сведений, под последними вестями
+    if (!wrap || !host || typeof UI === 'undefined' || typeof MAPINFO === 'undefined' || !host.clientWidth) return setTimeout(init, 300);
+    CFG.w = Math.min(320, host.clientWidth - 20); const H = Math.round(CFG.w * MAPINFO.H / MAPINFO.W);
     const box = document.createElement('div');
     box.id = 'minimap';
-    box.style.cssText = `position:absolute;right:${CFG.margin}px;bottom:${CFG.margin}px;width:${CFG.w}px;height:${H}px;` +
+    box.style.cssText = `position:relative;margin:0 auto;width:${CFG.w}px;height:${H}px;` +
       'border:2px solid #c9a96a;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.6);overflow:hidden;z-index:50;cursor:pointer;background:#123';
     const cv = document.createElement('canvas'); cv.width = CFG.w; cv.height = H; cv.style.display = 'block';
     box.appendChild(cv);
-    if (getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
-    wrap.appendChild(box);
+    host.appendChild(box);
     const ctx = cv.getContext('2d'), img = new Image(); img.src = CFG.img;
     const k = CFG.w / MAPINFO.W;
     let last = '';

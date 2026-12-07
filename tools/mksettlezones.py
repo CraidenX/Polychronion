@@ -8,7 +8,7 @@
 # предел — площадь этой зоны. Контур — марширующие квадраты по маске (×4, мягкое размытие) + сглаживание Чайкина, без ступенек.
 # Домики — с шагом ~2,1 px (плотность ×2 к пробе). Выход: ../settlezones.json; tools/settlements.json и ../settlements.json — level, walls.
 # Запуск после mklandvis.py и mkterrain_sprites.py (нужен umap/tclass.npy), затем — mkterrain_sprites.py ещё раз (зоны свободны от рельефа).
-import os, sys, json, heapq
+import os, sys, json, heapq, re
 import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
@@ -26,7 +26,7 @@ COMMUNE = {'Филиппополь', 'Никомедия', 'Прусса', 'Се
 S_ = json.load(open(SP + 'settlements.json')); S = S_['settlements']
 MI = json.load(open(SP + 'mapinfo3.json')); P = MI['provs']
 I = np.asarray(Image.open(OUT + '/ids.png').convert('RGB')).astype(np.int32); pid = (I[..., 0] << 8) | I[..., 1]; H, W = pid.shape
-vis = np.asarray(Image.open(OUT + '/landsoft.png')) > 127
+vis = nd.binary_erosion(np.asarray(Image.open(OUT + '/landsoft.png')) > 127, iterations=1)   # на 1 px внутрь от видимого берега: сглаженный контур не выходит за берег
 tc = np.load(SP + 'umap/tclass.npy'); mtn = ((tc & (4 | 8)) > 0) & (tc != 255)
 objs = nd.find_objects(pid)
 def kind(s): return 'город' if s['name'] in MEGA | POLIS | COMMUNE else {'деревня': 'город'}.get(s['type'], s['type'])
@@ -42,6 +42,8 @@ for s in sorted(S, key=lambda s: -start_level(s)):
         reg = P[s['prov']][0]
         if reg in mega_reg: s['level'] = 3   # один мегаполис на регион
         mega_reg.add(reg)
+    # стартовая карта: построены только поселения провинций с собственным названием (не «…, земля N»); места остальных — в данных, строятся с нуля
+    s['built'] = not re.search(r',\s*земля\s*\d+$', P[s['prov']][4])
     if 'walls' not in s: s['walls'] = (kind(s) == 'крепость') or (kind(s) == 'монастырь' and s['level'] >= 1) or (kind(s) == 'город' and s['level'] >= 2)
 def grow(s, area):
     sl = objs[s['prov']] if s['prov'] < len(objs) else None
@@ -102,7 +104,7 @@ for s in S:
     px, za = grow(s, area); tot += len(px)
     if not px: Z.append(None); continue
     cx = round(float(np.mean([p[0] for p in px])) + 0.5, 2); cy = round(float(np.mean([p[1] for p in px])) + 0.5, 2)
-    Z.append({'prov': s['prov'], 'kind': kind(s), 'level': s['level'], 'lname': lv[0], 'area': len(px), 'zone': za, 'walls': bool(s['walls']),
+    Z.append({'prov': s['prov'], 'kind': kind(s), 'level': s['level'], 'lname': lv[0], 'area': len(px), 'zone': za, 'walls': bool(s['walls']), 'built': bool(s['built']),
               'c': [cx, cy], 'poly': contour(px), 'houses': houses(px, cx - 0.5, cy - 0.5)})
     PXS.append(px)
 json.dump({'_': 'Зоны застройки поселений (mksettlezones.py): по порядку settlements.json', 'levels': LEVELS, 'zones': Z}, open(OUT + '/settlezones.json', 'w'), ensure_ascii=False, separators=(',', ':'))

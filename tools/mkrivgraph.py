@@ -124,6 +124,7 @@ for ci in range(c):
     mem = np.nonzero(comp == ci)[0]
     if not any(k in sinks for k in mem):   # нет выхода к морю — сток в самой низкой точке (озеро, впадение в большую реку)
         sinks.add(int(min(mem, key=lambda k: hgt[nodes[k][1], nodes[k][0]])))
+par = {}
 pq = [(0.0, k) for k in sinks]
 for d0, k in pq: dist[k] = 0
 heapq.heapify(pq)
@@ -131,7 +132,13 @@ while pq:
     d0, u = heapq.heappop(pq)
     if d0 > dist[u]: continue
     for v, e, L in adj[u]:
-        if d0 + L < dist[v]: dist[v] = d0 + L; heapq.heappush(pq, (d0 + L, v))
+        if d0 + L < dist[v]: dist[v] = d0 + L; par[v] = e; heapq.heappush(pq, (d0 + L, v))
+# петли русел: ребро вне дерева кратчайших путей к стоку замыкает петлю — короткие (< 10 px) и петли на себя убираются (река не раздваивается)
+tree = set(par.values()); drop = {e for e, (a, b, p) in enumerate(edges) if e not in tree and (a == b or plen(p) < 10)}
+edges = [ed for e, ed in enumerate(edges) if e not in drop]
+adj = [[] for _ in nodes]
+for e, (a, b, p) in enumerate(edges): L = plen(p); adj[a].append((b, e, L)); adj[b].append((a, e, L))
+print('убрано коротких петель', len(drop))
 # ---------- порядок Штралера: от дальних узлов к стоку ----------
 down = {}   # ребро → (верхний узел, нижний узел)
 for e, (a, b, p) in enumerate(edges): down[e] = (a, b) if dist[a] >= dist[b] else (b, a)
@@ -157,11 +164,14 @@ for e, (a, b, p) in enumerate(edges):
 out = []; ras = Image.new('L', (W, H), 0); dr2 = ImageDraw.Draw(ras)
 for e, (a, b, p) in enumerate(edges):
     u, d = down[e]; pts = p if a == u else p[::-1]
-    if plen(pts) < 1.5: continue
     big = isbig[e]
     if d in mouth:   # устье — до ближайшей воды
         x, y = pts[-1]; pts = pts + [(int(ix[y, x]), int(iy[y, x]))]
     P_ = np.array([(x + 0.5, y + 0.5) for x, y in pts], np.float64)
+    # стыки без зазоров: концы ребра — ровно в центрах узлов (у развилки все рёбра сходятся в одну точку), устье — до воды
+    P_[0] = (nodes[u][0] + 0.5, nodes[u][1] + 0.5)
+    if d not in mouth: P_[-1] = (nodes[d][0] + 0.5, nodes[d][1] + 0.5)
+    if len(P_) == 1: P_ = np.vstack([P_, P_])
     for _ in range(30 if big else 2):   # сглаживание (большие реки — сильнее: ровная лента) лесенки скелета (концы на месте — стыки и устья не расходятся), затем лёгкое упрощение
         if len(P_) > 2: P_[1:-1] = (P_[:-2] + 2 * P_[1:-1] + P_[2:]) / 4
     q = rdp([tuple(t) for t in P_], 0.25)
