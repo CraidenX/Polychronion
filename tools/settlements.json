@@ -3349,7 +3349,7 @@
    "name": "Адрианополь",
    "level": 3,
    "walls": true,
-   "built": false
+   "built": true
   },
   {
    "prov": 335,
@@ -3359,7 +3359,7 @@
    "name": "Ямбол",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 336,
@@ -3599,7 +3599,7 @@
    "name": "Скутари",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 360,
@@ -3839,7 +3839,7 @@
    "name": "Охрид",
    "level": 2,
    "walls": true,
-   "built": false
+   "built": true
   },
   {
    "prov": 384,
@@ -4449,7 +4449,7 @@
    "name": "Гераклея Понтийская",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 445,
@@ -4589,7 +4589,7 @@
    "name": "Кроя",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 459,
@@ -4689,7 +4689,7 @@
    "name": "Силиврия",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 469,
@@ -4789,7 +4789,7 @@
    "name": "Мосинополь",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 479,
@@ -5019,7 +5019,7 @@
    "name": "Христополь",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 502,
@@ -5679,7 +5679,7 @@
    "name": "Никомедия",
    "level": 2,
    "walls": true,
-   "built": false
+   "built": true
   },
   {
    "prov": 568,
@@ -6239,7 +6239,7 @@
    "name": "Берат",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 624,
@@ -6719,7 +6719,7 @@
    "name": "Кассандрия",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 672,
@@ -6999,7 +6999,7 @@
    "name": "Никея",
    "level": 3,
    "walls": true,
-   "built": false
+   "built": true
   },
   {
    "prov": 700,
@@ -7049,7 +7049,7 @@
    "name": "Прусса",
    "level": 2,
    "walls": true,
-   "built": false
+   "built": true
   },
   {
    "prov": 705,
@@ -7319,7 +7319,7 @@
    "name": "Кизик",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 732,
@@ -7329,7 +7329,7 @@
    "name": "Пиги",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 733,
@@ -7639,7 +7639,7 @@
    "name": "Димитриада",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 764,
@@ -7659,7 +7659,7 @@
    "name": "Неопатры",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 766,
@@ -8299,7 +8299,7 @@
    "name": "Кютахья",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 830,
@@ -8779,7 +8779,7 @@
    "name": "Филадельфия",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 878,
@@ -9879,7 +9879,7 @@
    "name": "Коринф",
    "level": 2,
    "walls": true,
-   "built": false
+   "built": true
   },
   {
    "prov": 988,
@@ -10349,7 +10349,7 @@
    "name": "Траллы",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 1035,
@@ -10999,7 +10999,7 @@
    "name": "Сиракузы",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 1100,
@@ -11349,7 +11349,7 @@
    "name": "Атталия",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 1135,
@@ -11889,7 +11889,7 @@
    "name": "Родос",
    "level": 1,
    "walls": false,
-   "built": false
+   "built": true
   },
   {
    "prov": 1189,

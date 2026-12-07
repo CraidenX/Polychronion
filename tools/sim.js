@@ -3,8 +3,11 @@ globalThis.__HEADLESS__ = true;
 const fs = require('fs'), vm = require('vm');
 // сетка перемещений (grid.bin) — если есть; без неё — прежнее движение по дорогам провинций
 try { if (!process.env.NOGRID) { const b = fs.readFileSync(__dirname + '/../grid.bin'); globalThis.__GRID_BUF__ = b.buffer.slice(b.byteOffset, b.byteOffset + b.length); } } catch (e) { }
+try { if (!process.env.NOROADS) globalThis.__RN__ = JSON.parse(fs.readFileSync(__dirname + '/../roadnet.json', 'utf8')).links; } catch (e) { }   // U10: связи дорог
 const src = fs.readFileSync(__dirname + '/game.js', 'utf8');
 vm.runInThisContext(src + `
+if (globalThis.__RN__ && GRID.ok) roadNetSet(globalThis.__RN__);
+globalThis.ROAD_STATS = () => ({ works: (G.roadWorks || []).length, built: Object.keys(G.roadLv || {}).length, lv: Object.values(G.roadLv || {}) });
 globalThis.GRID_STATS = () => ({ ok: GRID.ok, plans: GRID.plans, fails: GRID.fails, meets: GRID.meets });
 globalThis.API = { get G(){return G}, newGame, runPrologue, endTurn, myArmies, myRegions, R, NEIGH, atWar, armyPower, garPower, setArmyPath, recruit, courtHeroes, hire, setMission, assignGeneral, genOf, computeIncome, playerStorm, factionAlive, FACTIONS, UNIT, linkOk, canEnter, defPower, newArmyAt, RNAME, setEvChooser: f => { eventChooser = f; }, BAL, siegeTurns, heroArmy, ANATOLIA, manualBuild };`);
 const A = globalThis.API;
@@ -85,7 +88,7 @@ async function smartArmies() {
     const G = A.G, F = G.final || {};
     const owners = {}; Object.values(G.regions).forEach(r => owners[r.owner] = (owners[r.owner] || 0) + 1);
     results.push({ over: G.over, year: G.year, regs: A.myRegions().length, peak: G.stats.peakRegions, tr: Math.round(G.treasury), order: Math.round(G.order), church: Math.round(G.church), pr: Math.round(G.prestige), score: F.score, title: F.title, w: G.stats.won, l: G.stats.lost, mort: F.mort && Math.round(F.mort * 100), owners: JSON.stringify(owners) });
-    console.log(JSON.stringify(results[results.length - 1])); if (globalThis.GRID_STATS) console.log('сетка:', JSON.stringify(globalThis.GRID_STATS())); if (G.over === "konst") console.log(G.log.slice(0, 14).map(l => l.d + " " + l.t).join("\n"));
+    console.log(JSON.stringify(results[results.length - 1])); if (globalThis.GRID_STATS) console.log('сетка:', JSON.stringify(globalThis.GRID_STATS())); if (globalThis.ROAD_STATS) { const r = globalThis.ROAD_STATS(); console.log('дороги:', r.works, 'строится,', r.built, 'улучшено, уровни', JSON.stringify(r.lv.reduce((m, v) => (m[v] = (m[v] || 0) + 1, m), {}))); } if (G.over === "konst") console.log(G.log.slice(0, 14).map(l => l.d + " " + l.t).join("\n"));
   }
   const avg = k => (results.reduce((s, r) => s + (r[k] || 0), 0) / results.length).toFixed(1);
   console.log(`ИТОГ ${POL}: пало ${results.filter(r => r.over === 'konst').length}/${N}, ср.очки ${avg('score')}, ср.областей ${avg('regs')}, казна ${avg('tr')}, порядок ${avg('order')}, побед ${avg('w')} поражений ${avg('l')}`);

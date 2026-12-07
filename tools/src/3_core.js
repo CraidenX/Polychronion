@@ -103,6 +103,7 @@ function startLeg(a) {
   if (e.t === 'pass' && a.owner === 'byz') log(`${a.name} поднимается на перевал: путь займёт на ${PASS_DAYS} дн. дольше.`);
 }
 async function dayTick() {
+  if (typeof roadsApply === "function") roadsApply();   // U10: уровни дорог из сохранения — в сетку
   G.day = (G.day || 0) + 1;
   if (G.day % AI_EVERY === 0) { await aiMoves(); if (G.over) return; }
   for (const a of G.armies.slice()) {
@@ -258,6 +259,87 @@ function canEnter(owner, rid) {
   if (owner === 'byz' && G.factions[o] && G.factions[o].ally) return true;
   return atWar(owner, o);
 }
+
+/* --- U10: строительство дорог. Улучшение — по пути тропы к соседнему поселению (roadnet.json: links), шаг уровня — время и деньги,
+   дороже в горах и лесу. Содержание: грунтовая — мало, тракт — средне, мощёная — много; без содержания уровень опускается на 1 за 3 года
+   (не ниже тропы), война и разорение провинции ускоряют упадок. Постройка обновляет клетки сетки на пути. ИИ строит раз в год. --- */
+const ROADB = { cost: [0, 0, 35, 90, 200], seasons: [0, 0, 1, 2, 4], upkeep: [0, 0, 0.5, 1.5, 4], decaySeasons: 12, KM: 0.72 };   // цена и содержание (в год) — на 40 км пути
+const RN = { links: null, byKey: null, cells: null, cellLinks: null, init: {}, road0: null, applied: null };
+const roadKey = (a, b) => a < b ? a + '-' + b : b + '-' + a;
+function roadNetSet(links) {   // из 6_ui.js после загрузки roadnet.json
+  RN.links = links; RN.byKey = {}; for (const L of links) RN.byKey[roadKey(L[0], L[1])] = L; RN.cells = {}; RN.cellLinks = null; RN.init = {}; RN.applied = null; roadsApply();
+}
+function linkCells(key) {
+  if (RN.cells[key]) return RN.cells[key]; const L = RN.byKey[key], p = L[3], set = new Set();
+  for (let j = 2; j < p.length; j += 2) { const x0 = p[j - 2], y0 = p[j - 1], x1 = p[j], y1 = p[j + 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2)); for (let t = 0; t <= n; t++) set.add(cellAt(x0 + (x1 - x0) * t / n, y0 + (y1 - y0) * t / n)); }
+  return RN.cells[key] = [...set];
+}
+function terrMult(i) { const f = GRID.flags[i], c = GRID.cls[i], m = MOVE.mult; if (!(f & 1) || !(f & 2) || (f & 16)) return 0; let t = m.plain;
+  if (c & 1) t = Math.min(t, m.hills); if (c & 64) t = Math.min(t, m.steppe); if (c & 32) t = Math.min(t, m.desert); if (c & 2) t = Math.min(t, m.forest); if (c & (4 | 8)) t = Math.min(t, m.mountains); if (c & 16) t = Math.min(t, m.swamp); return t; }
+function linkInfo(key) {   // уровень, км, трудность местности
+  const cs = linkCells(key), L = RN.byKey[key];
+  if (RN.init[key] == null) RN.init[key] = cs.reduce((m, c) => Math.min(m, RN.road0 ? RN.road0[c] & 7 : 1), 4) || 1;
+  const lv = G.roadLv && G.roadLv[key] != null ? G.roadLv[key] : RN.init[key];
+  const tk = clamp(cs.reduce((s, c) => s + 1 / Math.max(0.3, terrMult(c) || 0.4), 0) / Math.max(1, cs.length), 1, 2.5);
+  return { lv, km: L[2] * ROADB.KM, tk, init: RN.init[key] };
+}
+function roadPrice(key, to) { const I = linkInfo(key), k = I.km / 40 * I.tk; return { gold: Math.round(ROADB.cost[to] * k), seasons: Math.max(1, Math.round(ROADB.seasons[to] * k)) }; }
+function roadsApply() {   // уровни из сохранения → клетки сетки
+  if (!RN.links || !GRID.ok || !GRID.road || typeof G === 'undefined' || !G) return;
+  if (!RN.road0) RN.road0 = GRID.road.slice();
+  if (RN.applied === G) return; RN.applied = G; G.roadLv = G.roadLv || {}; G.roadWorks = G.roadWorks || []; G.roadNeg = G.roadNeg || {};
+  GRID.road.set(RN.road0); for (const k in G.roadLv) roadCells(k);
+  for (let i = 0; i < GRID.N; i++) GRID.mult[i] = cellMult(i); GRID.cache.clear();
+}
+function roadCells(key) {   // клетки пути: наибольший из исходного уровня и уровней всех улучшенных связей через клетку
+  if (!RN.cellLinks) { RN.cellLinks = new Map(); }
+  for (const c of linkCells(key)) {
+    let ks = RN.cellLinks.get(c); if (!ks) RN.cellLinks.set(c, ks = new Set()); ks.add(key);
+    let v = RN.road0[c] & 7; for (const k of ks) if (G.roadLv[k] != null) v = Math.max(v, G.roadLv[k]);
+    GRID.road[c] = v; GRID.mult[c] = cellMult(c);
+  }
+}
+function setRoadLevel(key, lv) { G.roadLv[key] = lv; roadCells(key); GRID.cache.clear(); if (!HEADLESS && typeof scheduleVector === 'function') scheduleVector(); }
+function roadOwner(key) { const L = RN.byKey[key]; return G.prov ? G.prov[L[0]] : null; }
+function roadUpgrade(key, who) {   // начать улучшение на один уровень
+  roadsApply(); if (!RN.byKey || !RN.byKey[key] || G.roadWorks.some(w => w.key === key)) return false;
+  const I = linkInfo(key), to = I.lv + 1; if (to > 4) return false; const pr = roadPrice(key, to);
+  const L = RN.byKey[key]; if (!G.prov || (G.prov[L[0]] !== who && G.prov[L[1]] !== who)) return false;
+  if (who === 'byz') { if (G.treasury < pr.gold) return false; G.treasury -= pr.gold; } else { const F = G.factions[who]; if (!F || F.treasury < pr.gold) return false; F.treasury -= pr.gold; }
+  G.roadWorks.push({ key, to, left: pr.seasons, who }); return true;
+}
+function roadsSeason() {
+  roadsApply(); if (!RN.byKey || !G.roadLv) return;
+  for (const w of G.roadWorks) if (--w.left <= 0) { setRoadLevel(w.key, Math.max(w.to, G.roadLv[w.key] || 0)); if (w.who === 'byz') log(`Дорога достроена: ${RN.byKey[w.key] ? MAPINFO.provs[RN.byKey[w.key][0]][4].replace(/,\s*земля\s*\d+$/, '') + ' — ' + MAPINFO.provs[RN.byKey[w.key][1]][4].replace(/,\s*земля\s*\d+$/, '') : ''} (${['', 'тропа', 'грунтовая', 'тракт', 'мощёная'][w.to]}).`); }
+  G.roadWorks = G.roadWorks.filter(w => w.left > 0);
+  for (const key in G.roadLv) {   // содержание и упадок
+    const lv = G.roadLv[key]; if (lv < 2) continue; const own = roadOwner(key), I = linkInfo(key), fee = ROADB.upkeep[lv] * I.km / 40 / 4;
+    let paid = false;
+    if (own === 'byz') { if (G.treasury > fee) { G.treasury -= fee; paid = true; } }
+    else if (own && G.factions[own]) { const F = G.factions[own]; if (F.treasury > fee) { F.treasury -= fee; paid = true; } }
+    const L = RN.byKey[key], rid_ = provReg(L[0]), rg = rid_ ? R(rid_) : null;
+    const harm = rg && (rg.devast > 20 || G.armies.some(a => a.region === rg.id && atWar(a.owner, rg.owner))) ? 2 : 0;
+    G.roadNeg[key] = Math.max(0, (G.roadNeg[key] || 0) + (paid ? -1 : 1) + harm);
+    if (G.roadNeg[key] >= ROADB.decaySeasons) { G.roadNeg[key] = 0; setRoadLevel(key, Math.max(1, lv - 1)); if (own === 'byz') log(`Дорога пришла в упадок без содержания.`); }
+  }
+  if (G.season === 0) for (const f of Object.keys(FACTIONS)) if (f !== 'byz' && factionAlive(f)) aiRoads(f);
+}
+// ИИ: соединить столицу (богатейший регион) с крупными городами и с границей, затем крупные города между собой — по одному шагу за раз
+function aiRoads(f) {
+  const F = G.factions[f]; if (!F || F.treasury < 80 || G.roadWorks.some(w => w.who === f)) return;
+  const pg = provGraph(), mine = Object.values(G.regions).filter(r => r.owner === f).sort((a, b) => b.wealth - a.wealth); if (mine.length < 2) return;
+  const cap = pg.main[mine[0].id], border = mine.find(r => NEIGH[r.id].some(n => R(n.to).owner !== f));
+  const targets = [...mine.slice(1, 4).map(r => [cap, pg.main[r.id]]), border ? [cap, pg.main[border.id]] : null, mine.length > 2 ? [pg.main[mine[1].id], pg.main[mine[2].id]] : null].filter(Boolean);
+  for (const [s0, t0] of targets) {
+    if (s0 == null || t0 == null || s0 === t0) continue;
+    const prev = new Map([[s0, -1]]), q = [s0];   // кратчайший путь по провинциям своей державы
+    while (q.length && !prev.has(t0)) { const u = q.shift(); for (const e of pg.adj[u]) if ((e.t === 'land' || e.t === 'pass') && !prev.has(e.to) && G.prov[e.to] === f && RN.byKey[roadKey(u, e.to)]) { prev.set(e.to, u); q.push(e.to); } }
+    if (!prev.has(t0)) continue;
+    const path = []; for (let v = t0; prev.get(v) !== -1; v = prev.get(v)) path.push(roadKey(v, prev.get(v)));
+    const k = path.map(k => [k, linkInfo(k).lv]).filter(([, lv]) => lv < 3).sort((a, b) => a[1] - b[1])[0];
+    if (k && roadUpgrade(k[0], f)) return;
+  }
+}
 /* --- движение по провинциям: граф соседства (суша, перевалы, проливы, море) --- */
 let PG = null;
 function provGraph() {
@@ -362,6 +444,10 @@ function cellMult(i) {
   const forest = c & 2, hard = c & (4 | 8 | 16);
   if (forest) t = Math.min(t, m.forest);
   if (c & (4 | 8)) t = Math.min(t, m.mountains); if (c & 16) t = Math.min(t, m.swamp);
+  return roadMult(i, t);
+}
+function roadMult(i, t) {   // U2: множитель клетки с учётом дороги (t — по местности)
+  const c = GRID.cls[i];
   const rl = GRID.road ? GRID.road[i] & 7 : 0;   // U2: дорога смягчает местность: лес, холмы, равнина — максимум из местности и дороги; проходимые горы и болото — среднее
   if (rl && !(c & 8)) { const r = MOVE.road[rl]; t = (c & (4 | 16)) ? (t + r) / 2 : Math.max(t, r); }
   return t;

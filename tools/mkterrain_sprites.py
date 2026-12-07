@@ -517,7 +517,8 @@ for i_, p in enumerate(PASSES):   # картинка перевала (башн�
     add(y, x, 'pass_2' if diag else ('pass_1' if rng.random() < 0.5 else 'pass_1b'), 0.8)
     if seaD_[y, x] < items[-1][4] * 0.45: items.pop()   # у берега картинка заходила бы в море — без неё (значок и тропа остаются)
 # только игровая зона; под точкой привязки ≥60% суши в радиусе полуширины; прибрежные (у подножия есть вода) помечаются — игра подрежет подножие
-zone = nd.binary_dilation(m['zone'], iterations=2) & land
+OD = np.load(SP + 'umap/outerD.npy').astype(np.float32)   # U8: расстояние от игровой области (mkouter.py)
+zone = (nd.binary_dilation(m['zone'], iterations=2) | (OD <= 55)) & land   # U8: и полоса 55 px за краем (там всё — в сепии)
 landf = land.astype(np.float32); ii = landf.cumsum(0).cumsum(1)
 def land_frac(y, x, r):
     y0, y1, x0, x1 = max(0, y - r), min(H - 1, y + r), max(0, x - r), min(W - 1, x + r)
@@ -797,7 +798,7 @@ def foot_of(n):
     if n.startswith('lm_'): return 'landmark', [0.5, 0.31, 0]
     return 'other', [0.4, 0.15, 0]
 for n in sets: k_, f_ = foot_of(n); sets[n]['kind'] = k_; sets[n]['foot'] = f_
-json.dump({'sets': sets, 'items': [[t[1], t[3], t[2], t[0] + (0.01 if t[1] in ('lego_summit', 'sum_low', 'sum_dry') else 0), t[4], t[5]] for t in items], 'landmarks': lms, 'models': models,
+json.dump({'band': [i for i, t in enumerate(items) if OD[t[0], t[2]] > 0], 'items': [[t[1], t[3], t[2], t[0] + (0.01 if t[1] in ('lego_summit', 'sum_low', 'sum_dry') else 0), t[4], t[5]] for t in items], 'sets': sets, 'landmarks': lms, 'models': models,
            'ischia': [round(v, 1) for v in topx(13.90, 40.73)]},
           open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 # ---------- деревья для ближнего уровня: без тех, что под уникальными горами и на непроходимых хребтах ----------

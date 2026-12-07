@@ -42,7 +42,7 @@ def small_rivers(img, X0, Y0, X1, Y1, K):   # реки на плитке дал�
 # что рисуем: спрайты (без перевалов, они — тоже спрайты) и уникальные горы; деревья рощ
 items = []   # (y, kind, data)
 TONES = np.array(TSJ.get('tones', [[0.5, 0.45, 0.35]] * 8), np.float32)
-for it in TSJ['items']: set_, v, x, y, w, c = it[:6]; items.append((y, 's', (set_, v, x, y, w, c, np.array(it[7] if len(it) > 7 else TONES[it[6] if len(it) > 6 else 4], np.float32))))
+for it in TSJ['items']: set_, v, x, y, w, c = it[:6]; items.append((y, 's', (set_, v, x, y, w, c, None if len(it) > 6 and it[6] == 15 else np.array(it[7] if len(it) > 7 else TONES[it[6] if len(it) > 6 else 4], np.float32))))
 for l in TSJ['landmarks']:
     if l.get('model'): continue          # модель (Афон) рисуется отдельно
     items.append((l['y'], 's', (l['set'], 0, l['x'], l['y'], l['w'], 0, np.array(l.get('col', TONES[4]), np.float32))))   # 2 — уникальная гора (подножие режется по берегу раньше)
@@ -67,6 +67,9 @@ def sprite(set_, v, w):   # спрайт набора нужной ширины 
 # подкраска под землю с сохранением яркости: у подножия ~60 %, к вершине плавно до ~15 %; белое (снег) не трогаем
 def tint(im, col, an=0.78, tb=(0.15, 0.6)):
     a = np.asarray(im).astype(np.float32) / 255; rgb = a[..., :3]; h = a.shape[0]
+    if col is None:   # U8: полоса за краем карты — сепия (обесцвечивание 70 %, тёплый тон)
+        l_ = rgb @ np.array([0.3, 0.59, 0.11], np.float32); sep = np.stack([l_ * 1.07 + 0.06, l_ * 0.95 + 0.03, l_ * 0.76], -1)
+        a[..., :3] = np.clip(rgb * 0.3 + sep * 0.7, 0, 1); return Image.fromarray((a * 255).astype(np.uint8), 'RGBA')
     lum = rgb @ np.array([0.3, 0.59, 0.11], np.float32); cl = float(col @ np.array([0.3, 0.59, 0.11], np.float32)) + 1e-4
     tgt = np.clip(col[None, None, :] * (lum / cl)[..., None], 0, 1)
     yy = (np.arange(h)[:, None] + 0.5) / h; t = np.clip((yy - 0.15) / max(0.2, an - 0.15), 0, 1); wgt = tb[0] + (tb[1] - tb[0]) * t * t * (3 - 2 * t)
@@ -77,7 +80,7 @@ def tint(im, col, an=0.78, tb=(0.15, 0.6)):
 _tc = {}
 def tree(con, k, px, tn=4):
     key = (con, k, px, tn)
-    if key not in _tc: _tc[key] = tint(TREES.crop((k * NT, con * NT, k * NT + NT, con * NT + NT)).resize((px, px), Image.LANCZOS), TONES[tn], 0.72)
+    if key not in _tc: _tc[key] = tint(TREES.crop((k * NT, con * NT, k * NT + NT, con * NT + NT)).resize((px, px), Image.LANCZOS), None if tn == 15 else TONES[tn], 0.72)
     return _tc[key]
 outd = OUT + f'/hi_wc{VAR}'; os.makedirs(outd, exist_ok=True)
 full = np.asarray(Image.open(OUT + f'/map_wc{VAR}.jpg').convert('RGB')).copy()

@@ -34,7 +34,7 @@ for var in ('', '2'):
         tx_, ty_, r, f = struct.unpack('<HHBB', b[o + i * 6:o + i * 6 + 6]); tc.append(ring(tx_ / 8, ty_ / 8 + 0.5, 2.0, 1.2, 1.0, 2.2))
     trees[var] = tc
 allc = np.array([c for c in cols + lmc + trees[''] + trees['2'] if c is not None], np.float32)
-NT = 16   # U7: 16 тонов (было 8) — подкраска ближе к цвету земли именно под спрайтом; номер тона дерева — шестнадцатеричная цифра
+NT = 15   # U7: 15 тонов земли (было 8); номер 15 — сепия полосы за краем карты (U8) — подкраска ближе к цвету земли именно под спрайтом; номер тона дерева — шестнадцатеричная цифра
 # тона: k-средних по цветам подножий
 r = np.random.default_rng(3); C = allc[r.choice(len(allc), NT, replace=False)]
 for _ in range(25):
@@ -47,6 +47,13 @@ for it, c in zip(TSJ['items'], cols):
     del it[6:]; it += [near(c)] if it[0].startswith('tree_') else [near(c), [round(float(v), 3) for v in (c if c is not None else C[NT // 2])]]   # у деревьев — только тон (подкраска слабая, точный цвет не нужен)
 for l, c in zip(TSJ['landmarks'], lmc):
     if c is not None: l['tone'] = near(c); l['col'] = [round(float(v), 3) for v in c]
-TSJ['treeTones'] = {var: ''.join('%x' % near(c) for c in tc) for var, tc in trees.items()}
+OD = np.load(SP + 'umap/outerD.npy').astype(np.float32); band = set(TSJ.get('band', []))
+for i in band: TSJ['items'][i][6] = 15   # U8: полоса за краем — сепия
+TSJ['treeTones'] = {}
+for var, tc in trees.items():
+    b = open(OUT + f'/icons_t{var}.bin', 'rb').read(); nm, nt = struct.unpack('<II', b[:8]); o = 8 + nm * 48; chars = []
+    for i, c in enumerate(tc):
+        tx_, ty_ = struct.unpack('<HH', b[o + i * 6:o + i * 6 + 4]); chars.append('f' if OD[min(H - 1, ty_ // 8), min(W - 1, tx_ // 8)] > 0 else '%x' % near(c))
+    TSJ['treeTones'][var] = ''.join(chars)
 json.dump(TSJ, open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('тона земли:', [tuple(int(v * 255) for v in c) for c in C], 'спрайтов', len(cols), 'деревьев', {k: len(v) for k, v in trees.items()})

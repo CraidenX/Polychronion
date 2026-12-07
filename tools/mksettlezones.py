@@ -43,7 +43,7 @@ for s in sorted(S, key=lambda s: -start_level(s)):
         if reg in mega_reg: s['level'] = 3   # один мегаполис на регион
         mega_reg.add(reg)
     # стартовая карта: построены только поселения провинций с собственным названием (не «…, земля N»); места остальных — в данных, строятся с нуля
-    s['built'] = not re.search(r',\s*земля\s*\d+$', P[s['prov']][4])
+    s['built'] = s['type'] == 'город' or not re.search(r',\s*земля\s*\d+$', P[s['prov']][4])   # исторические города (Адрианополь, Никея…) — всегда, даже в провинции «…, земля N»
     if 'walls' not in s: s['walls'] = (kind(s) == 'крепость') or (kind(s) == 'монастырь' and s['level'] >= 1) or (kind(s) == 'город' and s['level'] >= 2)
 def grow(s, area):
     sl = objs[s['prov']] if s['prov'] < len(objs) else None

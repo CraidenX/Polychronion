@@ -71,7 +71,7 @@ for a, b, t in MI['padj']:
     if t not in ('land', 'pass'): continue
     p = route(site[a], site[b])
     if not p: continue
-    add(p, 1, 0); nt += 1; LINKS.append([a, b, len(p)])
+    add(p, 1, 0); nt += 1; q = np.round(rdp(np.array([(x + 0.5, y + 0.5) for y, x in p], np.float64), 1.2)).astype(int); LINKS.append([a, b, len(p), q.ravel().tolist()])   # U10: путь тропы — для улучшения дороги
 # U4: через каждый перевал — дорога или тропа
 PS = json.load(open(SP + 'umap/passes.json')); PO = []; nfix = 0
 sy, sx = np.array([v[0] for v in site.values()]), np.array([v[1] for v in site.values()])
@@ -93,7 +93,7 @@ for q in PS:
         PO.append([round(float(rx) + 0.5, 1), round(float(ry) + 0.5, 1), round(ang, 2)])
     else: PO.append([cx, cy, 0.0])
 np.save(SP + 'umap/roadlvl.npy', lvl)
-json.dump({'_': 'Дорожная сеть (mkroadnet.py): seg — [уровень 1–4, упадок 0/1, точки ×10 (первая пара — абсолютная, далее приращения)]; links — тропы соседних провинций; passes — место сторожевой башни у дороги [x, y, угол дороги]',
+json.dump({'_': 'Дорожная сеть (mkroadnet.py): seg — [уровень 1–4, упадок 0/1, точки ×10 (первая пара — абсолютная, далее приращения)]; links — тропы соседних провинций [провА, провБ, длина px, точки пути x,y…]; passes — место сторожевой башни у дороги [x, y, угол дороги]',
            'levels': {'0': 'без дорог', '1': 'тропа', '2': 'грунтовая дорога', '3': 'тракт', '4': 'мощёная дорога'},
            'mult': [1.0, 1.0, 1.15, 1.3, 1.5], 'seg': SEG, 'links': LINKS, 'passes': PO}, open(OUT + '/roadnet.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 from collections import Counter

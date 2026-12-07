@@ -24,10 +24,20 @@ def rdp(p, eps):
     i = int(np.argmax(d)) + 1
     if d[i - 1] > eps: return np.vstack([rdp(p[:i + 1], eps)[:-1], rdp(p[i:], eps)])
     return np.vstack([a, b])
+OD = np.load(SP + 'umap/outerD.npy').astype(np.float32); HH, WW = OD.shape   # U8: берег — только в игровой области и полосе
 lines, npts = [], 0
-for c in measure.find_contours(f, 0.5):
-    if len(c) < 6: continue
-    p = np.stack([(c[:, 1] + 0.5) / K, (c[:, 0] + 0.5) / K], 1)
+def pieces(c):
+    p = np.stack([(c[:, 1] + 0.5) / K, (c[:, 0] + 0.5) / K], 1); ok = OD[np.clip(p[:, 1].astype(int), 0, HH - 1), np.clip(p[:, 0].astype(int), 0, WW - 1)] <= 60
+    i = 0
+    while i < len(p):
+        if not ok[i]: i += 1; continue
+        j = i
+        while j < len(p) and ok[j]: j += 1
+        yield p[i:j]; i = j
+for c0 in measure.find_contours(f, 0.5):
+  if len(c0) < 6: continue
+  for p in pieces(c0):
+    if len(p) < 3: continue
     if np.hypot(*(p.max(0) - p.min(0))) < 1.5: continue   # пылинки
     q = np.round(rdp(p, 0.12) * 10).astype(np.int64)
     if len(q) < 2: continue

@@ -31,6 +31,8 @@ u = tg * 4; i0 = np.clip(np.floor(u).astype(int), 0, 3); f = (u - i0)[..., None]
 np.save(SP + 'umap/landcolor.npy', PALC[:H, :W].astype(np.float16))   # цвет земли 1× — для подкраски спрайтов (U7)
 lum = lambda c: c[..., 0] * 0.3 + c[..., 1] * 0.59 + c[..., 2] * 0.11
 n = 0
+ODP = np.pad(np.load(SP + 'umap/outerD.npy').astype(np.float32), ((0, T), (0, T)), constant_values=200)   # U8: расстояние от игровой области
+BG = np.array([0.66, 0.60, 0.50], np.float32)   # однотонный фон за полосой
 for tx, ty in idx['tiles']:
     im = Image.open(f'{D}/{tx}_{ty}.jpg'); a = np.asarray(im.convert('RGB')).astype(np.float32) / 255; h, w = a.shape[:2]
     y0, x0 = ty * T, tx * T; h1, w1 = (h + 1) // 2, (w + 1) // 2
@@ -44,5 +46,10 @@ for tx, ty in idx['tiles']:
     res = np.clip(base * detail[..., None], 0, 1)
     m_ = nd.gaussian_filter(land2, 1.0)[..., None]
     out = a * (1 - m_) + res * m_
+    od = np.asarray(Image.fromarray(np.ascontiguousarray(ODP[y0:y0 + h1, x0:x0 + w1])).resize((w, h), Image.BILINEAR))   # U8: края карты
+    sp_ = np.clip(od / 8, 0, 1)[..., None]; fl = np.clip((od - 50) / 40, 0, 1)[..., None]; fl = fl * fl * (3 - 2 * fl)
+    lo_ = lum(out)[..., None]; sep = np.concatenate([lo_ * 1.07 + 0.06, lo_ * 0.95 + 0.03, lo_ * 0.76], -1)
+    out = out * (1 - 0.7 * sp_) + np.clip(sep, 0, 1) * 0.7 * sp_
+    out = out * (1 - fl) + BG * fl
     Image.fromarray((out * 255).astype(np.uint8)).save(f'{D}/{tx}_{ty}.jpg', quality=84, optimize=True, progressive=True); n += 1
 print('U1: плиток', n, f'(hi_wc{VAR}c), зелёность 5–95 %:', round(float(lo), 3), round(float(hi), 3))

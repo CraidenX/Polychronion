@@ -424,7 +424,7 @@ let busy = false;
 async function seasonEnd() {
   if (!G.over) await aiTurn();
   if (!G.over) await processSieges();
-  if (!G.over) { economy(); updateRegions(); processHeroes(); worldTick(); normalize(); }
+  if (!G.over) { economy(); if (typeof roadsSeason === 'function') roadsSeason(); updateRegions(); processHeroes(); worldTick(); normalize(); }
   if (!G.over) await runEvents();
   G.armies = G.armies.filter(a => a.units.length > 0);
   G.armies.forEach(a => { a.moved = false; a.stormed = false; if (a.owner === 'byz' && a.gen && !G.heroes.some(h => h.id === a.gen && h.status === 'court')) a.gen = null; });

@@ -1045,12 +1045,15 @@ function polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
 /* --- подкраска спрайтов под землю (G1): вариант спрайта с цветом тона земли у подножия (mktone.py, 8 тонов), с сохранением яркости:
    у подножия ~60 %, к вершине ~15 %, снег не трогаем. Варианты делаются один раз по требованию и хранятся (не больше ~400) --- */
 const TINT = { c: new Map() };
+// U8: сепия (обесцвечивание 70 %, тёплый тон) — спрайты полосы за краем карты
+function sepiaPx(d) { for (let o = 0; o < d.length; o += 4) { const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11; d[o] = Math.min(255, d[o] * 0.3 + 0.7 * (l * 1.07 + 15)); d[o + 1] = Math.min(255, d[o + 1] * 0.3 + 0.7 * (l * 0.95 + 8)); d[o + 2] = d[o + 2] * 0.3 + 0.7 * l * 0.76; } }
 function tintCanvas(src, sx, sy, sw, sh, col, an, tb) {
   const T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6;   // сила подкраски: вершина и подножие (у деревьев слабее)
   const c = document.createElement('canvas'); c.width = sw; c.height = sh; const x = c.getContext('2d');
   const cpu = src === TSP.atlas && TSP.pxc;   // копия атласа в обычной памяти: чтение пикселей без медленной выгрузки из видеопамяти
   if (!col || !cpu) { x.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh); if (!col) return c; }
   const im = cpu ? TSP.pxc.getImageData(sx, sy, sw, sh) : x.getImageData(0, 0, sw, sh), d = im.data, cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
+  if (col === 'S') { sepiaPx(d); x.putImageData(im, 0, 0); return c; }   // U8: полоса за краем карты
   for (let yy = 0; yy < sh; yy++) {
     const t = clamp(((yy + 0.5) / sh - 0.15) / Math.max(0.2, an - 0.15), 0, 1), w0 = T0 + (T1 - T0) * t * t * (3 - 2 * t);
     for (let xx = 0; xx < sw; xx++) {
@@ -1123,7 +1126,7 @@ function rivLoad() {
       const segs = rn.seg.map(([l, d, e]) => { let x = e[0] / 10, y = e[1] / 10; const P = new Path2D(); P.moveTo(x, y); let x0 = x, y0 = y, x1 = x, y1 = y;
         for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; P.lineTo(x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
         return { l, d, P, bb: [x0, y0, x1, y1] }; });
-      RIVS.rn = { segs, passes: rn.passes || [], links: rn.links || [], mult: rn.mult }; scheduleVector(); }).catch(() => {});
+      RIVS.rn = { segs, passes: rn.passes || [], links: rn.links || [], mult: rn.mult }; if (typeof roadNetSet === 'function' && GRID.ok) roadNetSet(rn.links || []); else setTimeout(function w() { if (GRID.ok) roadNetSet(rn.links || []); else setTimeout(w, 500); }, 500); scheduleVector(); }).catch(() => {});
     fetch('coast.json').then(r => r.json()).then(cj => {   // береговая линия по видимому берегу (mkcoast.py): куски по ≤ 40 точек — для отсечения по экрану
       const out = []; for (const e of cj.lines) { let x = e[0] / 10, y = e[1] / 10; const all = [x, y]; for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; all.push(x, y); }
         for (let s = 0; s < all.length - 2; s += 78) { const pts = all.slice(s, s + 80); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); } out.push({ pts, x0, y0, x1, y1 }); } }
@@ -1164,6 +1167,12 @@ function roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (z < 2) return; if (RIVS.st !== 2) { rivLoad(); return; } if (!RIVS.rn) return;
   const k = dpr * z, zs = Math.pow(z / 4, 0.4) * dpr, by = {};
   for (const s of RIVS.rn.segs) { const b = s.bb; if (b[2] < vx0 - 3 || b[0] > vx1 + 3 || b[3] < vy0 - 3 || b[1] > vy1 + 3 || z < ROADST[s.l].z) continue; (by[s.l * 2 + s.d] = by[s.l * 2 + s.d] || []).push(s.P); }
+  if (G && G.roadLv && RN.byKey) for (const key in G.roadLv) {   // U10: улучшенные и пришедшие в упадок связи — поверх исходной сети
+    const lv = G.roadLv[key], L = RN.byKey[key]; if (!L || lv === RN.init[key] || z < ROADST[lv].z) continue;
+    if (!L.P) { const p = L[3]; L.P = new Path2D(); L.P.moveTo(p[0], p[1]); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let j = 0; j < p.length; j += 2) { if (j) L.P.lineTo(p[j], p[j + 1]); x0 = Math.min(x0, p[j]); x1 = Math.max(x1, p[j]); y0 = Math.min(y0, p[j + 1]); y1 = Math.max(y1, p[j + 1]); } L.bb = [x0, y0, x1, y1]; }
+    const b = L.bb; if (b[2] < vx0 - 3 || b[0] > vx1 + 3 || b[3] < vy0 - 3 || b[1] > vy1 + 3) continue;
+    const kk = lv * 2 + (lv < RN.init[key] ? 1 : 0); (by[kk] = by[kk] || []).push(L.P);
+  }
   ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const dash = (on, off) => ctx.setLineDash([on * dpr / k, off * dpr / k]);
   for (const key of Object.keys(by).map(Number).sort((a, b) => a - b)) {
@@ -1301,12 +1310,12 @@ function settleCard(prov, cx, cy) {
   if (!RIVS.sz || prov == null || prov < 0) return; const i = RIVS.sz.findIndex(q => q && q.prov === prov); if (i < 0) return;
   const q = RIVS.sz[i], st = RIVS.st5[i], own = G && G.prov ? G.prov[prov] : null, P = MAPINFO.provs[prov], r = P && P[0] >= 0 ? R(ID_BY_IDX[P[0]]) : null;
   el = document.createElement('div'); el.id = 'scard';
-  el.style.cssText = `position:fixed;left:${Math.min(innerWidth - 270, cx + 16)}px;top:${Math.min(innerHeight - 200, cy + 10)}px;z-index:60;width:250px;padding:10px 12px;border-radius:8px;background:rgba(26,19,24,.94);color:#f1e6c8;font:13px/1.45 Georgia,serif;box-shadow:0 4px 18px rgba(0,0,0,.6);border:1px solid #6b5636`;
+  el.style.cssText = `position:fixed;left:${Math.min(innerWidth - 330, cx + 16)}px;top:${Math.max(8, Math.min(innerHeight - 420, cy + 10))}px;z-index:60;width:300px;max-height:70vh;overflow:auto;padding:10px 12px;border-radius:8px;background:rgba(26,19,24,.94);color:#f1e6c8;font:13px/1.45 Georgia,serif;box-shadow:0 4px 18px rgba(0,0,0,.6);border:1px solid #6b5636`;
   const lv = RIVS.lv[q.kind].map(a => a[0]);
   if (q.built === false) { el.innerHTML = `<div style="font-size:15px;font-weight:700">${esc(P[4])}</div>
     <div>Владелец: <span style="color:${own && FACTIONS[own] ? FACTIONS[own].color : '#ccc'}">■</span> ${own ? esc(fshort(own)) : '—'}</div>
     <div class="muted">Поселений нет. Место под ${q.kind === 'город' ? 'поселение' : q.kind === 'крепость' ? 'крепость' : 'монастырь'} отведено — строится с нуля (первая ступень: ${esc(lv[0])}).</div>`;
-    document.body.appendChild(el); setTimeout(() => document.addEventListener('pointerdown', function h(e) { if (!el.contains(e.target)) { el.remove(); document.removeEventListener('pointerdown', h, true); } }, true), 0); return; }
+    el.innerHTML += roadsHtml(prov); document.body.appendChild(el); roadsBind(el, prov, cx, cy); setTimeout(() => document.addEventListener('pointerdown', function h(e) { if (!el.contains(e.target)) { el.remove(); document.removeEventListener('pointerdown', h, true); } }, true), 0); return; }
   el.innerHTML = `<div style="font-size:15px;font-weight:700">${SICON[q.kind] || ''} ${esc(st.name.replace(/,\s*земля\s*\d+$/, ''))}</div>
     <div class="muted">${esc(q.lname)} · ${q.kind} · уровень ${q.level + 1} из ${lv.length}</div>
     <div>Владелец: <span style="color:${own && FACTIONS[own] ? FACTIONS[own].color : '#ccc'}">■</span> ${own ? esc(fshort(own)) : '—'}</div>
@@ -1314,8 +1323,27 @@ function settleCard(prov, cx, cy) {
     <div>Застройка: ${q.area} px карты (предел ${q.zone}) · ${q.walls ? 'стены' : 'без стен'}</div>
     ${settleSeat().has(i) && r ? `<div>Гарнизон региона: ${Math.round(r.garrison)} · укрепления ${r.fort}</div>` : ''}
     <div class="muted" style="margin-top:4px;font-size:11px">Лестница: ${lv.map((n, j) => j === q.level ? '<b>' + n + '</b>' : n).join(' → ')}</div>`;
-  document.body.appendChild(el);
+  el.innerHTML += roadsHtml(prov);
+  document.body.appendChild(el); roadsBind(el, prov, cx, cy);
   setTimeout(() => document.addEventListener('pointerdown', function h(e) { if (!el.contains(e.target)) { el.remove(); document.removeEventListener('pointerdown', h, true); } }, true), 0);
+}
+// U10: дороги к соседним поселениям — уровень, улучшение (цена, сроки), содержание
+const RLN = ['без дорог', 'тропа', 'грунтовая', 'тракт', 'мощёная'];
+function roadsHtml(prov) {
+  if (!RN.links || !G || !GRID.ok) return ''; roadsApply();
+  const mine = G.prov && G.prov[prov] === 'byz', rows = [];
+  for (const L of RN.links) {
+    if (L[0] !== prov && L[1] !== prov) continue; const key = roadKey(L[0], L[1]), to = L[0] === prov ? L[1] : L[0], I = linkInfo(key), w = G.roadWorks.find(x => x.key === key);
+    let act = '';
+    if (w) act = `<span class="muted">строится: ${RLN[w.to]}, ещё ${w.left} сез.</span>`;
+    else if (mine && I.lv < 4) { const pr = roadPrice(key, I.lv + 1); act = `<button class="rdup" data-key="${key}" ${G.treasury < pr.gold ? 'disabled' : ''} style="font:11px Georgia;padding:1px 6px">→ ${RLN[I.lv + 1]}: ${pr.gold} · ${pr.seasons} сез.</button>`; }
+    rows.push(`<div style="display:flex;justify-content:space-between;gap:6px;margin-top:2px"><span>${esc(MAPINFO.provs[to][4].replace(/,\s*земля\s*\d+$/, ''))} — <i>${RLN[I.lv]}</i> <span class="muted">${Math.round(I.km)} км</span></span>${act}</div>`);
+  }
+  if (!rows.length) return '';
+  return `<div style="margin-top:6px;border-top:1px solid #5a4630;padding-top:4px"><b>Дороги</b>${rows.join('')}<div class="muted" style="font-size:11px;margin-top:3px">Содержание в год на 40 км: грунтовая ${ROADB.upkeep[2]}, тракт ${ROADB.upkeep[3]}, мощёная ${ROADB.upkeep[4]}. Без содержания — упадок на уровень за 3 года.</div></div>`;
+}
+function roadsBind(el, prov, cx, cy) {
+  el.querySelectorAll('.rdup').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (roadUpgrade(b.dataset.key, 'byz')) { log('Начато улучшение дороги.'); if (typeof renderAll === 'function') renderAll(); settleCard(prov, cx, cy); } }));
 }
 // K3: мосты — каменный арочный мост поперёк реки (в духе значка перевала), размер на экране постоянный; виден с 2×
 function bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -1350,11 +1378,11 @@ function tintGet(key, make) {
   c = make(); TINT.c.set(key, c); if (TINT.c.size > 2500) TINT.c.delete(TINT.c.keys().next().value); return c;
 }
 function tintedSprite(set, v, tone) {
-  const S = TSP.sets[set], r = S.r[v], col = TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
+  const S = TSP.sets[set], r = S.r[v], col = tone === 15 ? 'S' : TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
   return tintGet(set + ':' + v + ':' + tone, () => tintCanvas(TSP.atlas, r[0], r[1], r[2], r[3], col, S.anchor, S.tint));
 }
 function tintedTree(con, idx, tone) {
-  const N = ICO.N, col = TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
+  const N = ICO.N, col = tone === 15 ? 'S' : TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
   return tintGet('t' + con + ':' + idx + ':' + tone, () => tintCanvas(ICO.atlas, idx * N, con * N, N, N, col, 0.72));
 }
 // уникальные горы вблизи — поверх границ (G4); в политическом режиме — с тем же оттенком державы
@@ -1434,10 +1462,11 @@ function tchWorkerMain() {
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   function tint(set, v, tone) {
     const key = set + ':' + v + ':' + tone; let c = T.get(key); if (c) return c;
-    const st = S[set], r = st.r[v], sw = r[2], sh = r[3], col = TONES && tone >= 0 ? TONES[tone] : null, tb = st.tint, T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6, an = st.anchor;
+    const st = S[set], r = st.r[v], sw = r[2], sh = r[3], col = tone === 15 ? 'S' : TONES && tone >= 0 ? TONES[tone] : null, tb = st.tint, T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6, an = st.anchor;
     c = new OffscreenCanvas(sw, sh); const x = c.getContext('2d');
     if (!col) { x.drawImage(A, r[0], r[1], sw, sh, 0, 0, sw, sh); T.set(key, c); return c; }
     const im = AD.getImageData(r[0], r[1], sw, sh), d = im.data, cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
+    if (col === 'S') { for (let o = 0; o < d.length; o += 4) { const l = (d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11); d[o] = Math.min(255, d[o] * 0.3 + 0.7 * (l * 1.07 + 15)); d[o + 1] = Math.min(255, d[o + 1] * 0.3 + 0.7 * (l * 0.95 + 8)); d[o + 2] = d[o + 2] * 0.3 + 0.7 * l * 0.76; } x.putImageData(im, 0, 0); T.set(key, c); return c; }   // U8: сепия
     for (let yy = 0; yy < sh; yy++) {
       const t = clamp(((yy + 0.5) / sh - 0.15) / Math.max(0.2, an - 0.15), 0, 1), w0 = T0 + (T1 - T0) * t * t * (3 - 2 * t);
       for (let xx = 0; xx < sw; xx++) {
@@ -1687,7 +1716,7 @@ function paintVector() {
   const shFull = shA >= 1 && skNow.X0 <= vx0 && skNow.Y0 <= vy0 && skNow.X1 >= vx1 && skNow.Y1 >= vy1;
   if (shFull) drawSharp();   // чёткий кадр закрывает весь экран
   else if (true) {   // обе карты: державы без заливки; земли за краем зоны — сплошная вуаль (вместе с руслами), затем чёткий слой вблизи
-    if (PIX.ids && PIX.outer) {
+    if (false && PIX.ids && PIX.outer) {   // U8: серая вуаль за краем убрана — полоса в сепии и однотонный фон запечены в плитки
       if (!PIX.outerCv) {
         const W = PIX.w, H2 = PIX.h, tw = Math.ceil(W / 2), th = Math.ceil(H2 / 2), c = document.createElement('canvas'); c.width = tw; c.height = th;
         const cx = c.getContext('2d'), im = cx.createImageData(tw, th), d = im.data, ids = PIX.ids, ou = PIX.outer, mt = PIX.mtn;
