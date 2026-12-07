@@ -49,7 +49,7 @@ for l in TSJ['landmarks']:
 TT = TSJ.get('treeTones', {}).get(VAR, '')
 b = open(OUT + f'/icons_t{VAR}.bin', 'rb').read(); nm, nt = struct.unpack('<II', b[:8]); o = 8 + nm * 48
 for i in range(nt):
-    tx, ty, r, f = struct.unpack('<HHBB', b[o + i * 6:o + i * 6 + 6]); items.append((ty / 8, 't', (tx / 8, ty / 8, r / 100, f & 1, f >> 1, int(TT[i]) if i < len(TT) else 4)))
+    tx, ty, r, f = struct.unpack('<HHBB', b[o + i * 6:o + i * 6 + 6]); items.append((ty / 8, 't', (tx / 8, ty / 8, r / 100, f & 1, f >> 1, int(TT[i], 16) if i < len(TT) else 4)))
 MODELS = TSJ.get('models', [])           # модели, заменяющие кусок карты (часть D: Афон)
 items.sort(key=lambda t: t[0])
 CELL = 128; grid = {}

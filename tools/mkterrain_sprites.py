@@ -728,7 +728,7 @@ loc = nd.uniform_filter(tot.astype(np.float32), 30) / np.maximum(nd.uniform_filt
 hm = np.zeros((H, W, 4), np.uint8); t_ = np.clip((loc - 0.3) / 0.2, 0, 1)
 hm[..., 0] = (60 + 190 * np.clip(t_ * 2, 0, 1)).astype(np.uint8); hm[..., 1] = (190 - 160 * np.clip(t_ * 2 - 1, 0, 1)).astype(np.uint8); hm[..., 2] = 40; hm[..., 3] = np.where(land, 200, 0)
 Image.fromarray(hm, 'RGBA').resize((W // 2, H // 2), Image.BOX).save(OUT + '/coverage.png', optimize=True)
-TINTS = {'lego_hill': [0.25, 0.55], 'lego_hill_r': [0.25, 0.55], 'lego_rock': [0.1, 0.45]}   # подкраска под землю — как в образце
+TINTS = {'lego_hill': [0.25, 0.70], 'lego_hill_r': [0.25, 0.70], 'lego_rock': [0.25, 0.70]}   # U7: холмы и кочки под землю — у подножия 70 %, к вершине 25 %
 sets = {n: {'tint': [0.05, 0.25]} if n.startswith('tree_') else {'tint': TINTS[n]} if n in TINTS else {} for n in rects}
 sets = {n: {**sets[n], 'anchor': ANCHOR.get(n, next((l['anchor'] for l in lms if l['set'] == n), 0.78)) if not n.startswith('athos_') else 0.78, 'r': [rects[n][k] for k in range(NV[n])]} for n in rects}
 for n in ('lm_etna_active', 'lm_etna_erupt'): sets[n]['anchor'] = sets['lm_etna']['anchor']

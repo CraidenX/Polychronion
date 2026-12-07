@@ -793,7 +793,7 @@ function icoLoad() {
       put(mg, m.x, m.y, m);
     }
     const TTN = (t && t.j.treeTones && t.j.treeTones[WCV]) || '';   // тон земли у каждого дерева (mktone.py)
-    for (let i = 0; i < nt; i++, o += 6) { const b = dv.getUint8(o + 5); put(tg, dv.getUint16(o, true) / 8, dv.getUint16(o + 2, true) / 8, { x: dv.getUint16(o, true) / 8, y: dv.getUint16(o + 2, true) / 8, r: dv.getUint8(o + 4) / 100, con: b & 1, idx: b >> 1, tone: TTN[i] != null ? +TTN[i] : -1 }); }
+    for (let i = 0; i < nt; i++, o += 6) { const b = dv.getUint8(o + 5); put(tg, dv.getUint16(o, true) / 8, dv.getUint16(o + 2, true) / 8, { x: dv.getUint16(o, true) / 8, y: dv.getUint16(o + 2, true) / 8, r: dv.getUint8(o + 4) / 100, con: b & 1, idx: b >> 1, tone: TTN[i] != null ? parseInt(TTN[i], 16) : -1 }); }
     if (t) {
       const S = t.j.sets;
       for (const [set, v, x, y, w, c, tone] of t.j.items) put(sg, x, y, { set, v, x, y, w, c, tone: tone == null ? -1 : tone, r: S[set].r[v], an: S[set].anchor, kd: set.startsWith('tree_s_') ? 2 : set.startsWith('tree_k_') ? 1 : 0 });

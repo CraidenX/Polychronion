@@ -1,6 +1,6 @@
 # Подкраска спрайтов под землю: средний цвет земли у подножия каждого спрайта (горы, холмы, перевалы, рощи, уникальные горы).
 # Берётся кольцо вокруг подножия (внутри — пятно «подошвы» цвета самого спрайта) на чистой подложке ближнего уровня hi_wc*c.
-# Все цвета сводятся к 8 тонам (k-средних): в игре вблизи — подкрашенные варианты спрайтов по номеру тона, при запекании — точный цвет.
+# Все цвета сводятся к 16 тонам (k-средних): в игре вблизи — подкрашенные варианты спрайтов по номеру тона, при запекании — точный цвет.
 # Запуск после NOICONS=1 mkwater.py: python3 -I mktone.py ..   → пишет в ../terrain_sprites.json: tones, items[*][6] (тон), items[*][7] (цвет),
 # landmarks[*].tone/.col, treeTones {'' | '2': строка цифр тонов по порядку деревьев icons_t*.bin}
 import os, sys, json, struct
@@ -34,18 +34,19 @@ for var in ('', '2'):
         tx_, ty_, r, f = struct.unpack('<HHBB', b[o + i * 6:o + i * 6 + 6]); tc.append(ring(tx_ / 8, ty_ / 8 + 0.5, 2.0, 1.2, 1.0, 2.2))
     trees[var] = tc
 allc = np.array([c for c in cols + lmc + trees[''] + trees['2'] if c is not None], np.float32)
-# 8 тонов: k-средних по цветам подножий
-r = np.random.default_rng(3); C = allc[r.choice(len(allc), 8, replace=False)]
+NT = 16   # U7: 16 тонов (было 8) — подкраска ближе к цвету земли именно под спрайтом; номер тона дерева — шестнадцатеричная цифра
+# тона: k-средних по цветам подножий
+r = np.random.default_rng(3); C = allc[r.choice(len(allc), NT, replace=False)]
 for _ in range(25):
     lab = ((allc[:, None, :] - C[None]) ** 2).sum(2).argmin(1)
-    C = np.array([allc[lab == k].mean(0) if (lab == k).any() else C[k] for k in range(8)])
+    C = np.array([allc[lab == k].mean(0) if (lab == k).any() else C[k] for k in range(NT)])
 C = C[np.argsort(C @ np.array([0.3, 0.59, 0.11]))]   # от тёмного к светлому
-near = lambda c: int(((C - c) ** 2).sum(1).argmin()) if c is not None else 4
+near = lambda c: int(((C - c) ** 2).sum(1).argmin()) if c is not None else NT // 2
 TSJ['tones'] = [[round(float(v), 3) for v in c] for c in C]
 for it, c in zip(TSJ['items'], cols):
-    del it[6:]; it += [near(c)] if it[0].startswith('tree_') else [near(c), [round(float(v), 3) for v in (c if c is not None else C[4])]]   # у деревьев — только тон (подкраска слабая, точный цвет не нужен)
+    del it[6:]; it += [near(c)] if it[0].startswith('tree_') else [near(c), [round(float(v), 3) for v in (c if c is not None else C[NT // 2])]]   # у деревьев — только тон (подкраска слабая, точный цвет не нужен)
 for l, c in zip(TSJ['landmarks'], lmc):
     if c is not None: l['tone'] = near(c); l['col'] = [round(float(v), 3) for v in c]
-TSJ['treeTones'] = {var: ''.join(str(near(c)) for c in tc) for var, tc in trees.items()}
+TSJ['treeTones'] = {var: ''.join('%x' % near(c) for c in tc) for var, tc in trees.items()}
 json.dump(TSJ, open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('тона земли:', [tuple(int(v * 255) for v in c) for c in C], 'спрайтов', len(cols), 'деревьев', {k: len(v) for k, v in trees.items()})
