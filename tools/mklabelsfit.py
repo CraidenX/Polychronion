@@ -100,7 +100,7 @@ def fit_on(pts, mask, text, font, hmax, hmin, fill_frac, sp_max):
             g = lay(pp, sg, t, a, h, gap, mask)
             if g is None: glyphs = None; break
             glyphs += g
-        if glyphs: return dict(h=float(h), glyphs=glyphs, total=max(a.sum() for a in av) + gap * (max(len(t) for t in lines) - 1))
+        if glyphs: return dict(h=float(h), glyphs=glyphs, n1=len(lines[0]) if len(lines) > 1 else 0, total=max(a.sum() for a in av) + gap * (max(len(t) for t in lines) - 1))
     return None
 def chord(mask, x, y, ang):
     ca, sa = np.cos(ang), np.sin(ang); ts = []
@@ -151,8 +151,28 @@ def mask_of(lands, S, R=0):
     sub = PID[y0:y1, x0:x1][S // 2::S, S // 2::S]; m = np.isin(sub, lands)
     if R: m |= (sub < 0) & (nd.distance_transform_edt(~m) * S <= R)
     return m, (x0, y0)
+def shrink(gl, n1, k):   # Y1: как lblShrink в игре — буквы к центру своей строки в k раз по дуге (у двустрочной — и строки друг к другу)
+    L = [gl[:n1], gl[n1:]] if n1 else [gl]; out = []; mids = []
+    for ln in L:
+        P = np.array([[g[1], g[2]] for g in ln]); A = np.array([g[3] for g in ln]); s = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))] if len(ln) > 1 else np.zeros(1)
+        sc = s[-1] / 2; at = lambda q: (np.interp(q, s, P[:, 0]), np.interp(q, s, P[:, 1]), np.interp(q, s, A))
+        mids.append(at(sc)); out.append([(g[0],) + at(sc + (si - sc) * k) for g, si in zip(ln, s)])
+    if len(L) > 1:
+        mx = np.mean([m[0] for m in mids]); my = np.mean([m[1] for m in mids])
+        out = [[(c, x + (mx - mids[j][0]) * (1 - k), y + (my - mids[j][1]) * (1 - k), a) for c, x, y, a in ln] for j, ln in enumerate(out)]
+    return [g for ln in out for g in ln]
+def shrink_ok(r, mask, font, kmin):   # Y1: при потолке экранного размера подпись сжимается к центру — проверяем, что и тогда целиком внутри
+    for k in np.linspace(1, kmin, 8)[1:]:
+        h = r['h'] * k
+        for c, x, y, ang in shrink(r['glyphs'], r.get('n1', 0), k):
+            if c == ' ': continue
+            a_ = adv(font, c) * h; ca, sa = np.cos(np.radians(ang)), np.sin(np.radians(ang))
+            for u in (-a_ / 2, 0, a_ / 2):
+                for v in (-h * 0.42, 0, h * 0.42):
+                    if not inside(mask, x + u * ca - v * sa, y + u * sa + v * ca): return False
+    return True
 def pack(r, text, S, o):
-    return {'t': text, 'h': round(r['h'] * S, 2), 'g': [[c, round(o[0] + (x) * S, 1), round(o[1] + (y) * S, 1), round(a, 1)] for c, x, y, a in r['glyphs']]}
+    return {'t': text, 'h': round(r['h'] * S, 2), 'g': [[c, round(o[0] + (x) * S, 1), round(o[1] + (y) * S, 1), round(a, 1)] for c, x, y, a in r['glyphs']], **({'n1': r['n1']} if r.get('n1') else {}), **({} if r.get('ok', True) else {'nc': 1})}
 def sig(lands): return f'{len(lands)}:{sum((k + 1) * (k + 7) for k in lands)}'
 SHORT = {}
 for l in open(SP + 'src/2_data.js', encoding='utf8'):
@@ -162,7 +182,7 @@ out = {'st': {}, 'pv': {}}
 own = {}
 for k, f in enumerate(O['prov']):
     if f and f not in ('free', 'rebel') and P[k] and P[k][0] >= 0: own.setdefault(f, []).append(k)
-S = 2; HST = 30   # X3: державы — до 30 px карты (было 22)
+nbad = 0; S = 2; HST = 30   # X3: державы — до 30 px карты (было 22)
 for f, lands in sorted(own.items()):
     m, o = mask_of(lands, S, EXT.get(f, 0))
     if m is None: continue
@@ -172,6 +192,7 @@ for f, lands in sorted(own.items()):
         if r: rs.append((r, txt))
     if rs:   # X3: краткое название — если полное не влезло или мельче 11,5 px карты (Y3; было 8; Кипр с 11,9 px остаётся полным), а краткое даёт буквы в 1,5 раза крупнее
         r, txt = rs[0] if len(rs) == 1 or rs[0][0]['h'] * S >= 11.5 or rs[0][0]['h'] * 1.5 >= rs[1][0]['h'] else rs[1]
+        r['ok'] = shrink_ok(r, m, FB, min(1, 30 / (r['h'] * S * 1.76))); nbad += not r['ok']
         best = pack(r, txt.upper(), S, o)
     if best: best['sig'] = sig(lands); out['st'][f] = best
     print('держава', f, best and best['t'], best and best['h'])
@@ -183,13 +204,13 @@ for g, lands in sorted(grp.items()):
     if not nm: continue
     m, o = mask_of(lands, 1)
     if m is None: continue
-    T = nm.upper(); r = fit_label(m, T, FR, HPV, 3, sp_max=0.5)
+    T = nm.upper(); r = fit_label(m, T, FR, HPV, 3, sp_max=0.25)
     w = T.split(' ')   # Y4: название из 2–3 слов (от 12 букв) — пробуем в две строки; берём, если буквы не мельче (−3 %) или заметно крупнее
     r2 = None
     for i in range(1, len(w)) if len(w) > 1 and len(T) >= 12 else []:
-        q = fit_label(m, (' '.join(w[:i]), ' '.join(w[i:])), FR, HPV, 3, sp_max=0.5)
+        q = fit_label(m, (' '.join(w[:i]), ' '.join(w[i:])), FR, HPV, 3, sp_max=0.25)
         if q and (r2 is None or q['h'] > r2['h']): r2 = q
     if r2 and (r is None or r2['h'] >= r['h'] * 0.97): r = r2; r['two'] = 1
-    if r: out['pv'][str(g)] = pack(r, T, 1, o); n2 += bool(r.get('two'))
-print('держав', len(out['st']), 'из', len(own), '· провинций', len(out['pv']), 'из', len(grp), '· в две строки', n2)
+    if r: r['ok'] = shrink_ok(r, m, FR, min(1, 18 / (r['h'] * 5.5))); nbad += not r['ok']; out['pv'][str(g)] = pack(r, T, 1, o); n2 += bool(r.get('two'))
+print('держав', len(out['st']), 'из', len(own), '· провинций', len(out['pv']), 'из', len(grp), '· в две строки', n2, '· не проходят сжатие (без сдвига к центру)', nbad)
 json.dump(out, open(SP + 'umap/labels_fit.json', 'w'), ensure_ascii=False, separators=(',', ':'))

@@ -26,6 +26,7 @@ VIS2 = np.load(SP + 'umap/landvis.npz')['vis']; EDGE2 = VIS2 & ~nd.binary_erosio
 RIV = np.zeros(np.load(SP + 'umap/rivers_big.npy').shape, bool)   # J5: чёткий растровый слой рек не нужен — вблизи игра рисует реки линиями (большие — лентой, малые — тонкой линией)
 RVG = json.load(open(OUT + '/rivers.json'))['edges']   # K2: реки — граф (mkrivgraph.py); ширина w — px экрана при 4×
 RVB = [(min(e['p'][0::2]), min(e['p'][1::2]), max(e['p'][0::2]), max(e['p'][1::2])) for e in RVG]
+ODB = np.pad(np.load(SP + 'umap/outerD.npy').astype(np.float32), ((0, 600), (0, 600)), constant_values=200)   # Y7: расстояние от игровой области (mkouter.py)
 def small_rivers(img, X0, Y0, X1, Y1, K):   # реки на плитке дальнего вида: берег, тёмная кромка, вода (и стремнина у больших); рисуем в 3× и уменьшаем
     SS = 3; sel = [e for e, b in zip(RVG, RVB) if b[2] >= X0 - 6 and b[0] <= X1 + 6 and b[3] >= Y0 - 6 and b[1] <= Y1 + 6]
     if not sel: return img
@@ -40,7 +41,10 @@ def small_rivers(img, X0, Y0, X1, Y1, K):   # реки на плитке дал�
             pts = [((e['p'][i] - X0) * K * SS, (e['p'][i + 1] - Y0) * K * SS) for i in range(0, len(e['p']), 2)]; c_ = col(e); ww = wd(e)
             d.line(pts, fill=c_, width=max(1, int(round(ww))), joint='curve'); r = ww / 2
             for x, y in (pts[0], pts[-1]): d.ellipse((x - r, y - r, x + r, y + r), fill=c_)
-    return Image.alpha_composite(img, lay.resize((w, h), Image.LANCZOS))
+    lay = lay.resize((w, h), Image.LANCZOS)   # Y7: в тумане за краем зоны реки гаснут вместе с картой (как в mkgrad: от 50 до 90 px от зоны)
+    od = np.asarray(Image.fromarray(np.ascontiguousarray(ODB[Y0:Y0 + h // K, X0:X0 + w // K])).resize((w, h), Image.BILINEAR)); fl = np.clip((od - 50) / 40, 0, 1); fl = fl * fl * (3 - 2 * fl)
+    la = np.asarray(lay).copy(); la[..., 3] = (la[..., 3] * (1 - fl)).astype(np.uint8)
+    return Image.alpha_composite(img, Image.fromarray(la, 'RGBA'))
 # что рисуем: спрайты (без перевалов, они — тоже спрайты) и уникальные горы; деревья рощ
 items = []   # (y, kind, data)
 TONES = np.array(TSJ.get('tones', [[0.5, 0.45, 0.35]] * 8), np.float32)
@@ -86,6 +90,7 @@ def tree(con, k, px, tn=4):
     if key not in _tc: _tc[key] = tint(TREES.crop((k * NT, con * NT, k * NT + NT, con * NT + NT)).resize((px, px), Image.LANCZOS), None if tn == 15 else TONES[tn], 0.72)
     return _tc[key]
 outd = OUT + f'/hi_wc{VAR}'; os.makedirs(outd, exist_ok=True); outp = OUT + f'/hi_wc{VAR}p'; os.makedirs(outp, exist_ok=True)
+POLONLY = os.environ.get('POLONLY') == '1'   # Y4/Y5: пересобрать только политическую подложку (hi_wc*p, map_pol*.jpg)
 def pol_keep(set_): return set_.startswith(('lm_', 'athos_', 'massif_3', 'massif_4', 'massif_5', 'massif_s')) or set_ == 'lego_summit'   # W3: снежные хребты и уникальные горы
 fullp = np.zeros((H, W, 3), np.uint8)
 full = np.asarray(Image.open(OUT + f'/map_wc{VAR}.jpg').convert('RGB')).copy()
@@ -105,7 +110,8 @@ for tx_, ty_ in idx['tiles']:
         if mk.any():
             a = np.asarray(base).copy(); _, (iy, ix) = nd.distance_transform_edt(mk, return_indices=True); a[mk] = a[iy[mk], ix[mk]]
             a[..., :3] = np.where(mk[..., None], nd.gaussian_filter(a[..., :3].astype(np.float32), (3, 3, 0)), a[..., :3]).astype(np.uint8)
-            base = Image.fromarray(a, 'RGBA'); base.convert('RGB').save(OUT + f'/hi_wc{VAR}c/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
+            base = Image.fromarray(a, 'RGBA')
+            if os.environ.get('SAVEC') == '1': base.convert('RGB').save(OUT + f'/hi_wc{VAR}c/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
     lay = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); layp = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); mtn = Image.new('L', (tw, th), 0); tre = Image.new('L', (tw, th), 0)
     seen = []
     for cy in range(int((Y0 - 60) // CELL), int((Y1 + 200) // CELL) + 1):
@@ -122,7 +128,12 @@ for tx_, ty_ in idx['tiles']:
                 gx = np.clip(((np.arange(ww) + px0) / K + X0).astype(int), 0, W - 1); gy = np.clip(((np.arange(hh) + py0) / K + Y0).astype(int), 0, H - 1)
                 ls = LANDS[gy[:, None], gx[None, :]]
                 a[..., 3] *= 1 - ramp * (1 - np.clip((ls - 0.25) / 0.5, 0, 1)); sp = Image.fromarray(a.astype(np.uint8), 'RGBA')
-            for L_ in ((lay, layp) if pol_keep(set_) else (lay,)):
+            if pol_keep(set_):   # Y5: политическая — без белого: только затемнение по светотени спрайта (после заливки ≈ ×0,8, как в игре)
+                a_ = np.asarray(sp).astype(np.float32) / 255; lum = a_[..., :3] @ np.array([0.299, 0.587, 0.114], np.float32)
+                t_ = np.clip((0.5 + 0.4 * lum - 0.46) / 0.54, 0.2, 1); dk = np.zeros(a_.shape, np.uint8); dk[..., 3] = (a_[..., 3] * (1 - t_) * 255).astype(np.uint8)
+                dk = Image.fromarray(dk, 'RGBA')
+                layp.alpha_composite(dk, (px0, py0)) if px0 >= 0 and py0 >= 0 and px0 + dk.width <= tw and py0 + dk.height <= th else layp.paste(Image.alpha_composite(layp.crop((px0, py0, px0 + dk.width, py0 + dk.height)), dk), (px0, py0))
+            for L_ in (lay,):
                 L_.alpha_composite(sp, (px0, py0)) if px0 >= 0 and py0 >= 0 and px0 + sp.width <= tw and py0 + sp.height <= th else L_.paste(Image.alpha_composite(L_.crop((px0, py0, px0 + sp.width, py0 + sp.height)), sp), (px0, py0))
             (tre if set_.startswith('tree_') else mtn).paste(255, (px0, py0), sp.getchannel('A').point(lambda q: 255 if q > 128 else 0))   # деревья — в маску леса, не гор
         else:
@@ -140,15 +151,17 @@ for tx_, ty_ in idx['tiles']:
         out = out.copy(); out.paste(Image.alpha_composite(out.crop((px0, py0, px0 + im.width, py0 + im.height)), im), (px0, py0))
         mtn.paste(165, (px0, py0), im.getchannel('A').point(lambda q: 255 if q > 128 else 0))
     sm = np.asarray(SOFT.crop((X0, Y0, X0 + tw // K, Y0 + th // K)).resize((tw, th), Image.BILINEAR)).astype(np.float32) / 255   # P3: всё по контуру суши
-    def fin(o, L_):
+    def fin(o, L_, edge=True):
         la_ = np.asarray(L_).copy(); la_[..., 3] = (la_[..., 3] * sm).astype(np.uint8)
         o = Image.alpha_composite(o, Image.fromarray(la_, 'RGBA')).convert('RGB')
-        if K == 2:   # P4: береговая линия поверх объектов — тёмная (#1e282d), 65 %
+        if K == 2 and edge:   # P4: береговая линия поверх объектов — тёмная (#1e282d), 65 %
             e_ = EDGE2[Y0 * 2:Y0 * 2 + th, X0 * 2:X0 * 2 + tw]; o_ = np.asarray(o).astype(np.float32); hh_, ww_ = e_.shape
-            o_[:hh_, :ww_][e_] = o_[:hh_, :ww_][e_] * 0.35 + np.array([30, 40, 45], np.float32) * 0.65; o = Image.fromarray(o_.astype(np.uint8))
+            od_ = np.asarray(Image.fromarray(np.ascontiguousarray(ODB[Y0:Y0 + th // K, X0:X0 + tw // K])).resize((tw, th), Image.BILINEAR))[:hh_, :ww_]
+            fe = np.clip((od_ - 50) / 40, 0, 1); ka = (0.65 * (1 - fe * fe * (3 - 2 * fe)))[e_][:, None]   # Y7: в тумане за краем зоны обводка гаснет вместе с картой
+            o_[:hh_, :ww_][e_] = o_[:hh_, :ww_][e_] * (1 - ka) + np.array([30, 40, 45], np.float32) * ka; o = Image.fromarray(o_.astype(np.uint8))
         return o
-    outP = fin(out, layp); out = fin(out, lay)
-    out.save(f'{outd}/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
+    outP = fin(out, layp, False); out = fin(out, lay)   # Y4: политическая — без запечённой береговой обводки (её рисует игра, 1 px)
+    if not POLONLY: out.save(f'{outd}/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
     outP.save(f'{outp}/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
     # дальний вид 1× и маска рельефа
     w1, h1 = tw // K, th // K
@@ -157,9 +170,10 @@ for tx_, ty_ in idx['tiles']:
     rr = np.zeros((h1, w1), np.uint8); rr[tt] = 165; rr[RIV[Y0:Y0 + h1, X0:X0 + w1]] = 180; rr[mm] = 255
     rel[Y0:Y0 + h1, X0:X0 + w1] = rr
     ln = land[Y0:Y0 + h1, X0:X0 + w1]; cover_tot += int(((mm | tt) & ln).sum()); cover_land += int(ln.sum())
-json.dump(idx, open(outd + '/index.json', 'w')); json.dump(idx, open(outp + '/index.json', 'w'))
+if not POLONLY: json.dump(idx, open(outd + '/index.json', 'w'))
+json.dump(idx, open(outp + '/index.json', 'w'))
 cov = np.all(fullp == 0, axis=2); fullp[cov] = full[cov]   # вне плиток (открытое море) — как в обычной карте
 Image.fromarray(fullp).save(OUT + f'/map_pol{VAR}.jpg', quality=90, optimize=True, progressive=True)
-Image.fromarray(full).save(OUT + f'/map_wc{VAR}.jpg', quality=90, optimize=True, progressive=True)
-Image.fromarray(rel).save(OUT + f'/relief_wc{VAR}.png', optimize=True)
+if not POLONLY: Image.fromarray(full).save(OUT + f'/map_wc{VAR}.jpg', quality=90, optimize=True, progressive=True)
+if not POLONLY: Image.fromarray(rel).save(OUT + f'/relief_wc{VAR}.png', optimize=True)
 print('запечено плиток', len(idx['tiles']), 'рельеф и лес занимают', round(100 * cover_tot / max(1, cover_land), 1), '% суши')

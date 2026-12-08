@@ -11,8 +11,10 @@ D = nd.distance_transform_edt(~A)
 np.save(SP + 'umap/outerD0.npy', D.astype(np.float16))   # исходное расстояние: спрайты, леса и реки — только в полосе 55 px (как было)
 # Л5: море за краем — как в игровой области (Чёрное, Средиземное — полностью видны); чужая суша — в тумане,
 #     но у моря остаётся кромка берега: ≤ 4 px — только сепия (без заливки фоном), к 11 px — уже фон
-cd = nd.distance_transform_edt(land)   # расстояние от воды (на суше)
-D = np.where(land, np.minimum(D, np.maximum(8, 8 + (cd - 4) * 12)), 0)
+# Y7: открыта только широкая вода (моря, крупные озёра) и вода игровой области; узкие русла рек за краем — в тумане, без «коридора» с берегами
+wat = nd.binary_opening(~land, iterations=4) | (~land & A)
+cd = nd.distance_transform_edt(~wat)   # расстояние от открытой воды
+D = np.where(wat, 0, np.minimum(D, np.maximum(8, 8 + (cd - 4) * 12)))
 D = D.astype(np.float16)
 np.save(SP + 'umap/outerD.npy', D)
 print('U8: игровая область, % карты', round(100 * float(A.mean()), 1), 'полоса 0–55 px, % карты', round(100 * float(((D > 0) & (D <= 55)).mean()), 1))
