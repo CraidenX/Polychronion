@@ -76,7 +76,7 @@ const FACTIONS = {
   nizari:   { name: 'Низариты', short: 'Низариты', color: '#326400', rel: 0, aggr: .05, mix: [3, 1, 2, 1] },
   gibelet:  { name: 'Сеньория Джебейль', short: 'Джебейль', house: 'Эмбриако', color: '#dddd87', rel: 0, aggr: .05, mix: [2, 3, 1, 2] },
   shuf:     { name: 'Друзы Шуфа', short: 'Шуф', color: '#2b440f', rel: 0, aggr: .05, mix: [2, 3, 1, 2] },
-  frankopan:{ name: 'Графство Крк', short: 'Крк', house: 'Франкопаны', color: '#0063be', rel: 0, aggr: .05, mix: [3, 2, 1, 1] },
+  frankopan:{ name: 'Графство Крк', short: 'Крк', house: 'Франкопаны', color: '#3d8fe8', rel: 0, aggr: .05, mix: [3, 2, 1, 1] },
   ragusa:   { name: 'Рагузская республика', short: 'Рагуза', color: '#c4669e', rel: 10, aggr: .02, mix: [3, 1, 2, 2], trade: true },
   split:    { name: 'Община Полица', short: 'Полица', lord: 'kacic', color: '#4800ff', rel: 0, aggr: .02, mix: [3, 1, 2, 1] },
   sicily:   { name: 'Сицилийское королевство', short: 'Сицилия', color: '#5a4fb0', rel: 0, aggr: .05, mix: [3, 3, 2, 2] },

@@ -1327,7 +1327,7 @@ function settleArmies() {
 const LADDER = { st: [0, 1.6], pv: [1.6, 5], plate: 3, detail: 5 };
 const smooth01 = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const fadeIn = (z, b) => b <= 0 ? 1 : smooth01((z - b * 0.9) / (b * 0.2)), fadeOut = (z, b) => 1 - fadeIn(z, b);
-const LBLR = { st: { font: '700', mn: 3, mx: 22 }, pv: { font: '400', mn: 3, mx: 9 } };
+const LBLR = { st: { font: '700', mn: 3, mx: 30 }, pv: { font: '400', mn: 3, mx: 9 } };   // X3: державы — до 30 px карты
 const LBL_MIN_SCR = 7;   // буквы мельче 7 px экрана не рисуем (нечитаемо); держава при отдалении появится, когда буквы подрастут
 function provShare(k) {   // доля земли в регионе по площади
   const P = MAPINFO.provs; if (!PIX.rArea) { PIX.rArea = {}; P.forEach(p => { if (p && p[0] >= 0) PIX.rArea[p[0]] = (PIX.rArea[p[0]] || 0) + p[3]; }); }
@@ -1335,7 +1335,7 @@ function provShare(k) {   // доля земли в регионе по площ
 }
 const fmtK = n => n < 10 ? n.toFixed(1).replace('.', ',') : String(Math.round(n));
 // --- расчёт подписи (порт fit_label): главная часть фигуры; ось (самый длинный путь по середине фигуры) и хорды через 5 самых широких мест ---
-function lfitCalc(m, W, H, text, font, hmax, hmin, spMax) {   // m — маска W×H (1 — внутри); единицы — клетки маски
+function lfitCalc(m, W, H, text, font, hmax, hmin, spMax, fillF = 0.85) {   // m — маска W×H (1 — внутри); единицы — клетки маски
   const N = W * H, lab = new Int32Array(N).fill(-1); let best = -1, bestN = 0, nl = 0; const st = [];
   for (let i = 0; i < N; i++) { if (!m[i] || lab[i] >= 0) continue; let n = 0; st.push(i); lab[i] = nl;
     while (st.length) { const j = st.pop(), x = j % W; n++; for (const q of [x > 0 ? j - 1 : -1, x < W - 1 ? j + 1 : -1, j - W, j + W]) if (q >= 0 && q < N && m[q] && lab[q] < 0) { lab[q] = nl; st.push(q); } }
@@ -1367,40 +1367,42 @@ function lfitCalc(m, W, H, text, font, hmax, hmin, spMax) {   // m — маск�
     const a = far(imax, 0).fi, r = far(a, Math.max(1, dmax * dmax * 0.5)), b = r.fi;
     let path = [], i = b; while (i >= 0 && path.length < N) { path.push([i % W + 0.5, Math.floor(i / W) + 0.5]); if (i === a) break; i = r.pr[i]; }
     if (path.length > 4) {
-      if (path[0][0] > path[path.length - 1][0]) path.reverse();   // слева направо
+      const ddx = path[path.length - 1][0] - path[0][0], ddy = path[path.length - 1][1] - path[0][1];
+      if (Math.abs(ddx) < 0.5 * Math.abs(ddy) ? ddy > 0 : ddx < 0) path.reverse();   // X2: слева направо; почти вертикальная — снизу вверх
       const s = Math.max(3, path.length / 10), r3 = Math.ceil(s * 3), sm = path.map((_, k) => { let sx = 0, sy = 0, sw = 0; for (let j = -r3; j <= r3; j++) { const q = path[clamp(k + j, 0, path.length - 1)], w = Math.exp(-j * j / (2 * s * s)); sx += q[0] * w; sy += q[1] * w; sw += w; } return [sx / sw, sy / sw]; });
-      let ok = true; for (let k = 1; k < sm.length; k++) { const ang = Math.atan2(sm[k][1] - sm[k - 1][1], sm[k][0] - sm[k - 1][0]) * 180 / Math.PI; if (Math.abs(ang) >= 40) { ok = false; break; } }
-      if (ok) cands.push(sm);
+      let ok = true; const ta = []; for (let k = 1; k < sm.length; k++) { const ang = Math.atan2(sm[k][1] - sm[k - 1][1], sm[k][0] - sm[k - 1][0]) * 180 / Math.PI; if (Math.abs(ang) >= 75 || ang > 60.5) { ok = false; break; } ta.push(Math.abs(ang)); }
+      if (ok) { ta.sort((p, q) => p - q); cands.push([sm, lfitPen(ta[Math.floor(ta.length * 0.9)] || 0)]); }   // волной; штраф — по крутым местам
     }
   }
   const seeds = [], ord = []; for (let i = 0; i < N; i++) if (D[i] > dmax * 0.3) ord.push(i); ord.sort((p, q) => D[q] - D[p]);
   for (const i of ord.slice(0, 4000)) { const x = i % W, y = Math.floor(i / W); if (seeds.every(([sx, sy]) => (x - sx) ** 2 + (y - sy) ** 2 > (dmax * 0.8) ** 2)) seeds.push([x, y]); if (seeds.length >= 5) break; }
-  for (const [sx, sy] of seeds) for (let a = -35; a <= 35; a += 5) {
+  for (const [sx, sy] of seeds) for (let a = -90; a <= 60; a += 5) {   // X2: от вертикали «снизу вверх» до 60° вниз
     const r = a * Math.PI / 180, ca = Math.cos(r), sa = Math.sin(r), x = sx + 0.5, y = sy + 0.5, t = [0, 0];
     for (const [k, sg] of [[0, -1], [1, 1]]) { let u = 0; while (ins(x + sg * u * ca, y + sg * u * sa)) u++; t[k] = u; }
     if (t[0] + t[1] <= 4) continue; const p0 = [x - t[0] * ca, y - t[0] * sa], p1 = [x + t[1] * ca, y + t[1] * sa], pts = [];
-    for (let k = 0; k < 40; k++) pts.push([p0[0] + (p1[0] - p0[0]) * k / 39, p0[1] + (p1[1] - p0[1]) * k / 39]); cands.push(pts);
+    for (let k = 0; k < 40; k++) pts.push([p0[0] + (p1[0] - p0[0]) * k / 39, p0[1] + (p1[1] - p0[1]) * k / 39]); cands.push([pts, lfitPen(a)]);
   }
   const cv = PIX.lcv || (PIX.lcv = document.createElement('canvas')), cx = cv.getContext('2d'); cx.font = `${font} 100px Georgia,serif`;
   const a1 = [...text].map(c => cx.measureText(c).width / 100);
   let bestR = null;
-  for (const pts of cands) {
+  for (const [pts, pn] of cands) {
     const seg = [0]; for (let k = 1; k < pts.length; k++) seg.push(seg[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
     const Lp = seg[seg.length - 1]; if (Lp < 6) continue;
-    const th = pts.map(p => dAt(p[0], p[1])).sort((p, q) => p - q)[Math.floor(pts.length * 0.2)], hm = Math.min(hmax, th * 1.7); if (hm < hmin) continue;
+    const th = pts.map(p => dAt(p[0], p[1])).sort((p, q) => p - q)[Math.floor(pts.length * 0.2)], hm = Math.min(hmax, th * 2.0); if (hm < hmin) continue;
     const at = sc => { let k = 1; while (k < seg.length - 1 && seg[k] < sc) k++; const t = clamp((sc - seg[k - 1]) / ((seg[k] - seg[k - 1]) || 1), 0, 1);
       return [pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * t, pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * t, Math.atan2(pts[k][1] - pts[k - 1][1], pts[k][0] - pts[k - 1][0]) * 180 / Math.PI]; };
     for (let s = 0; s < 22; s++) {
-      const h = hm * Math.pow(hmin / hm, s / 21), av = a1.map(a => a * h), nat = av.reduce((p, q) => p + q, 0), span = Lp * 0.85; if (nat > span) continue;
+      const h = hm * Math.pow(hmin / hm, s / 21), av = a1.map(a => a * h), nat = av.reduce((p, q) => p + q, 0), span = Lp * fillF; if (nat > span) continue;
       const n = av.length, gap = Math.min((span - nat) / Math.max(n - 1, 1), h * spMax), total = nat + gap * (n - 1); let p = (Lp - total) / 2, ok = true; const g = [];
       for (let k = 0; k < n && ok; k++) { const [x, y, ang] = at(p + av[k] / 2), ca = Math.cos(ang * Math.PI / 180), sa = Math.sin(ang * Math.PI / 180);
         if (text[k] !== ' ') for (const u of [-av[k] / 2, 0, av[k] / 2]) for (const v of [-h * 0.42, 0, h * 0.42]) if (!ins(x + u * ca - v * sa, y + u * sa + v * ca)) ok = false;
         g.push([text[k], x, y, ang]); p += av[k] + gap; }
-      if (ok) { if (!bestR || h > bestR.h * 1.03 || (h >= bestR.h * 0.97 && total > bestR.total)) bestR = { h, g, total }; break; }
+      if (ok) { const sc = h * (1 - pn); if (!bestR || sc > bestR.sc * 1.03 || (sc >= bestR.sc * 0.97 && total > bestR.total)) bestR = { h, g, total, sc }; break; }
     }
   }
   return bestR;
 }
+function lfitPen(a) { a = Math.abs(a); return a <= 35 ? 0 : 0.25 * (a - 35) / 55; }   // X2: наклон круче 35° — со штрафом (25 % при 90°)
 function lfitSig(lands) { let s = 0; for (const k of lands) s += (k + 1) * (k + 7); return lands.length + ':' + s; }
 function lfitState(f, lands, text) {   // держава по текущим землям: сетка 2 px карты (как в mklabelsfit.py), у крупных — 3–4 px
   const bb = PIX.bb; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; const set = new Set(lands);
@@ -1410,9 +1412,10 @@ function lfitState(f, lands, text) {   // держава по текущим з�
   x0 -= x0 % S; y0 -= y0 % S;
   const W = Math.floor((x1 - x0) / S) + 1, H = Math.floor((y1 - y0) / S) + 1, m = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const gx = x0 + x * S + 1, gy = y0 + y * S + 1; if (gx >= PIX.w || gy >= PIX.h) continue; const v = PIX.ids[gy * PIX.w + gx]; if (v && set.has(v - 1)) m[y * W + x] = 1; }
-  for (const t of text) { const r = lfitCalc(m, W, H, t.toUpperCase(), LBLR.st.font, LBLR.st.mx / S, LBLR.st.mn / S, 0.6);
-    if (r) return { t: t.toUpperCase(), h: r.h * S, g: r.g.map(([c, x, y, a]) => [c, x0 + x * S, y0 + y * S, a]) }; }
-  return null;
+  const rs = []; for (const t of text) { const r = lfitCalc(m, W, H, t.toUpperCase(), LBLR.st.font, LBLR.st.mx / S, LBLR.st.mn / S, 0.6, 0.9); if (r) rs.push([r, t]); }
+  if (!rs.length) return null;   // X3: краткое — если полное не влезло или мельче 8 px, а краткое в 1,5 раза крупнее
+  const [r, t] = rs.length === 1 || rs[0][0].h * S >= 8 || rs[0][0].h * 1.5 >= rs[1][0].h ? rs[0] : rs[1];
+  return { t: t.toUpperCase(), h: r.h * S, g: r.g.map(([c, x, y, a]) => [c, x0 + x * S, y0 + y * S, a]) };
 }
 function stateLabels() {   // подписи держав по текущим владениям: из сборки, если земли и название те же; иначе — пересчёт (только изменившиеся)
   const sig0 = G.prov.join('|') + '#' + Object.keys(FACTIONS).map(f => fname(f)).join('|'); if (PIX.stl && PIX.stl.sig === sig0) return PIX.stl.list;
@@ -1427,6 +1430,14 @@ function stateLabels() {   // подписи держав по текущим в
   }
   for (const t of list) lblBox(t);
   PIX.stl = { sig: sig0, list }; return list;
+}
+// X7: цвет подписи державы — её цвет ×0,7, но не светлее яркости 0,26 (тот же тон): светлые державы (Западный Рум, Болгария) иначе сливаются
+//     с землёй и со своей заливкой; ореол светлее и шире
+function stLabelCol(f) {
+  const C = PIX.stc || (PIX.stc = {}); if (C[f]) return C[f];
+  const n = parseInt((FACTIONS[f].color || '#444').slice(1), 16); let r = ((n >> 16) & 255) * 0.7, g = ((n >> 8) & 255) * 0.7, b = (n & 255) * 0.7;
+  const L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; if (L > 0.26) { const k = 0.26 / L; r *= k; g *= k; b *= k; }
+  return C[f] = `rgb(${r | 0},${g | 0},${b | 0})`;
 }
 function lblBox(t) { if (t.bx) return t; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const g of t.g) { x0 = Math.min(x0, g[1]); y0 = Math.min(y0, g[2]); x1 = Math.max(x1, g[1]); y1 = Math.max(y1, g[2]); } t.bx = [x0 - t.h, y0 - t.h, x1 + t.h, y1 + t.h]; return t; }
 function provLabels() {
@@ -1444,9 +1455,9 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
       const fsC = t.h * z; if (fsC < LBL_MIN_SCR) continue;
       const fs = fsC * dpr; let fill, halo;
-      if (t.lv === 'st') { const n = parseInt((FACTIONS[t.f].color || '#444').slice(1), 16); fill = `rgb(${((n >> 16) & 255) * 0.7 | 0},${((n >> 8) & 255) * 0.7 | 0},${(n & 255) * 0.7 | 0})`; halo = 'rgba(245,235,210,0.7)'; }
+      if (t.lv === 'st') { fill = stLabelCol(t.f); halo = 'rgba(248,240,220,0.88)'; }
       else { fill = UI.sel === t.id ? 'rgb(120,70,10)' : 'rgb(62,44,26)'; halo = 'rgba(245,235,210,0.62)'; }
-      ctx.globalAlpha = a; ctx.font = `${LBLR[t.lv].font} ${fs.toFixed(1)}px Georgia,serif`; ctx.lineWidth = Math.max(1.5 * dpr, fs / 7);
+      ctx.globalAlpha = a; ctx.font = `${LBLR[t.lv].font} ${fs.toFixed(1)}px Georgia,serif`; ctx.lineWidth = Math.max(1.5 * dpr, fs / (t.lv === 'st' ? 5 : 7));
       for (const [c, x, y, ang] of t.g) {
         if (c === ' ') continue;
         ctx.setTransform(1, 0, 0, 1, dpr * (v.x + x * z), dpr * (v.y + y * z)); ctx.rotate(ang * Math.PI / 180);
@@ -1927,8 +1938,8 @@ function paintVector() {
   const polNow = polA() > 0 && G && G.prov && PIX.ids;
   if (polNow) { terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); }   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
   riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
-  roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // U3: дороги — поверх земли, под спрайтами
   if (!polNow) terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
+  roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
   bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: мосты через большие реки
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // K5: временные значки поселений
   // (тонировка G6 заменена заливкой I4 — polFill поверх итоговой картинки)   // политическая карта: тонировка цветом державы (плавно при переключении)   // «Местность»: рельеф и рощи — каждый кадр, с коротким переходом

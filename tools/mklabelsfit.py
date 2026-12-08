@@ -7,7 +7,9 @@
 #   Изменения против прототипа: высота — дробная (ширины букв — из шрифта 100 px с масштабом), нижний предел — 3 px карты;
 #   державы считаются на сетке 2 px (как в игре при пересчёте), провинции — в полном разрешении;
 #   у державы, чьё полное название не влезает, пробуем краткое (FACTIONS.short).
-# Пределы высоты (px карты): державы ≤ 22, провинции ≤ 9, меньше 3 — подписи нет.
+# Пределы высоты (px карты): державы ≤ 30, провинции ≤ 9, меньше 3 — подписи нет.
+# X2: форма свободнее — по оси фигуры (волной, уклон до 75°) или по хорде от −90° (вертикально, снизу вверх) до +60°;
+#     наклон круче 35° — со штрафом (до 25 % при 90°): крутая надпись выигрывает, только если буквы заметно крупнее (малые державы).
 # Выход: umap/labels_fit.json {st: {держава: {t, h, g: [[буква, x, y, угол°], …], sig}}, pv: {индекс региона: {…}}};
 #   sig держав — «число земель:сумма (k+1)(k+7)» — игра сверяет с текущими владениями и пересчитывает только изменившиеся.
 # Запуск: node dumpowners.js && python3 -I mklabelsfit.py ..   (после mkriverland.py / ids.png; build.py кладёт в MAPINFO.lfit)
@@ -57,7 +59,9 @@ def axis_path(m):
     path = [b]
     while path[-1] != a and pr[0][path[-1]] >= 0: path.append(pr[0][path[-1]])
     pts = np.array([[xs[i], ys[i]] for i in path], float)
-    if pts[0, 0] > pts[-1, 0]: pts = pts[::-1]
+    d = pts[-1] - pts[0]
+    if abs(d[0]) < 0.5 * abs(d[1]): pts = pts if d[1] < 0 else pts[::-1]   # X2: почти вертикальная — снизу вверх
+    elif pts[0, 0] > pts[-1, 0]: pts = pts[::-1]                            # иначе — слева направо
     return pts
 def smooth(pts, s):
     if len(pts) < 5: return pts
@@ -94,7 +98,10 @@ def chord(mask, x, y, ang):
         ts.append(t)
     a, b = ts
     return np.array([[x - a * ca, y - a * sa], [x + b * ca, y + b * sa]]) if a + b > 4 else None
-def fit_label(m, text, font, hmax, hmin, sp_max=0.6, fill_frac=0.85, max_tan=40):
+ANG0, ANG1 = -90, 60   # X2: хорды — от вертикали «снизу вверх» до 60° вниз; круче 35° — со штрафом
+def pen(a):   # штраф за наклон: до 35° нет, к 90° — 25 % (крутая надпись берётся, только если буквы заметно крупнее)
+    a = abs(a); return 0.0 if a <= 35 else 0.25 * (a - 35) / 55
+def fit_label(m, text, font, hmax, hmin, sp_max=0.6, fill_frac=0.85, max_tan=75):
     lab_, n_ = nd.label(m)
     if n_ == 0: return None
     m = lab_ == 1 + np.argmax(nd.sum(m, lab_, range(1, n_ + 1)))   # главная часть (без островов)
@@ -104,21 +111,22 @@ def fit_label(m, text, font, hmax, hmin, sp_max=0.6, fill_frac=0.85, max_tan=40)
     if pts is not None and len(pts) > 4:
         pts = smooth(pts, max(3, len(pts) / 10))
         tg = np.degrees(np.arctan2(*np.diff(pts, axis=0).T[::-1]))
-        if np.all(np.abs(tg) < max_tan): cands.append(pts)
+        if np.all(np.abs(tg) < max_tan) and np.all(tg > -90.5) and np.all(tg < 60.5): cands.append((pts, pen(np.percentile(np.abs(tg), 90))))   # волной; штраф — по крутым местам
     seeds = []
     for i in np.argsort(dt.ravel())[::-1][:4000]:
         y, x = divmod(int(i), dt.shape[1])
         if all((y - yy) ** 2 + (x - xx) ** 2 > (dt.max() * 0.8) ** 2 for yy, xx in seeds): seeds.append((y, x))
         if len(seeds) >= 5: break
     for y, x in seeds:
-        for a in np.radians(np.arange(-35, 36, 5)):
-            c = chord(m, x + 0.5, y + 0.5, a)
-            if c is not None: cands.append(np.linspace(c[0], c[1], 40))
+        for ad in range(ANG0, ANG1 + 1, 5):
+            c = chord(m, x + 0.5, y + 0.5, np.radians(ad))
+            if c is not None: cands.append((np.linspace(c[0], c[1], 40), pen(ad)))
     best = None
-    for c in cands:
+    for c, p in cands:
         thick = np.percentile(nd.map_coordinates(dt, [c[:, 1], c[:, 0]], order=1), 20)
-        r = fit_on(c, m, text, font, min(hmax, thick * 1.7), hmin, fill_frac, sp_max)
-        if r and (best is None or r['h'] > best['h'] * 1.03 or (r['h'] >= best['h'] * 0.97 and r['total'] > best['total'])): best = r
+        r = fit_on(c, m, text, font, min(hmax, thick * 2.0), hmin, fill_frac, sp_max)
+        if r: r['sc'] = r['h'] * (1 - p)
+        if r and (best is None or r['sc'] > best['sc'] * 1.03 or (r['sc'] >= best['sc'] * 0.97 and r['total'] > best['total'])): best = r
     return best
 objs = nd.find_objects(PID + 1)
 def mask_of(lands, S):
@@ -138,14 +146,17 @@ out = {'st': {}, 'pv': {}}
 own = {}
 for k, f in enumerate(O['prov']):
     if f and f not in ('free', 'rebel') and P[k] and P[k][0] >= 0: own.setdefault(f, []).append(k)
-S = 2
+S = 2; HST = 30   # X3: державы — до 30 px карты (было 22)
 for f, lands in sorted(own.items()):
     m, o = mask_of(lands, S)
     if m is None: continue
-    best = None
+    best = None; rs = []
     for txt in [O['fn'][f]] + ([SHORT[f]] if f in SHORT and SHORT[f] != O['fn'][f] else []):
-        r = fit_label(m, txt.upper(), FB, 22 / S, 3 / S, sp_max=0.6)
-        if r: best = pack(r, txt.upper(), S, o); break
+        r = fit_label(m, txt.upper(), FB, HST / S, 3 / S, sp_max=0.6, fill_frac=0.9)
+        if r: rs.append((r, txt))
+    if rs:   # X3: краткое название — если полное не влезло или мельче 8 px карты, а краткое даёт буквы в 1,5 раза крупнее
+        r, txt = rs[0] if len(rs) == 1 or rs[0][0]['h'] * S >= 8 or rs[0][0]['h'] * 1.5 >= rs[1][0]['h'] else rs[1]
+        best = pack(r, txt.upper(), S, o)
     if best: best['sig'] = sig(lands); out['st'][f] = best
     print('держава', f, best and best['t'], best and best['h'])
 grp = {}

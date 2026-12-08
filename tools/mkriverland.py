@@ -62,6 +62,15 @@ B = I[..., 2]; nz2 = ((I[..., 0].astype(np.int32) << 8) | I[..., 1]); isout = (B
 hole = M['land'] & (nz2 == 0) & ~isout
 dO, (oy, ox) = nd.distance_transform_edt(~isout, return_indices=True); fx = hole & (dO <= 4)
 I[fx, 2] = B[oy[fx], ox[fx]]
+# X6: «ничьи» куски суши внутри зоны (суша без провинции и без признака «вне зоны»: бывшие озёра и протоки, кромки у берега) —
+#     провинция ближайшая; у кусков, примыкающих к суше за краем зоны, — только там, где провинция ближе, чем внешняя суша
+nz3 = ((I[..., 0].astype(np.int32) << 8) | I[..., 1]); B3 = I[..., 2]; out3 = (B3 >= 100) & (B3 < 160)
+hole3 = M['land'] & ~strait & (nz3 == 0) & ~out3
+dP, (py, px) = nd.distance_transform_edt(nz3 == 0, return_indices=True); dO3 = nd.distance_transform_edt(~(out3 & M['land']))
+lb3, _ = nd.label(hole3); tchO = np.unique(lb3[nd.binary_dilation(out3 & M['land'], iterations=2) & (lb3 > 0)])
+fill3 = hole3 & (~np.isin(lb3, tchO) | (dP < dO3))
+I[fill3, 0] = I[py[fill3], px[fill3], 0]; I[fill3, 1] = I[py[fill3], px[fill3], 1]
+print('X6: ничьи куски суши в зоне → ближайшая провинция, px', int(fill3.sum()), 'осталось', int((hole3 & ~fill3).sum()))
 I[strait] = 0   # П2: расширенный пролив — море
 Image.fromarray(I).save(OUT + '/ids.png', optimize=True)
 # высоты и типы местности под бывшей водой — от ближайшей суши: иначе «долина-лесенка» даёт ступенчатую тень и кайму по бывшему руслу

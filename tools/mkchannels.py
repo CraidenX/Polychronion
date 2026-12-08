@@ -8,7 +8,7 @@
 #   3) Ручные устья (Лесбос: Каллони, Гера — в эталоне тоже замкнуты).
 # Выход: umap/channels.npz (координаты px, которые должны быть водой). Применяет mkriverland.py (как расширенные проливы).
 # Запуск разовый: python3 -I mkchannels.py путь/к/ne_10m_land.geojson — по маске ДО прорезей (без umap/channels.npz в mkriverland);
-#   хранимый umap/channels.npz — объединение двух запусков (второй добавил проход 2 к уже прорезанной маске).
+#   хранимый umap/channels.npz — объединение двух запусков (и X1: без прорезей у Афона) (второй добавил проход 2 к уже прорезанной маске).
 import os, sys, json
 import numpy as np
 from PIL import Image, ImageDraw
@@ -106,6 +106,8 @@ print('клочков у прорезей', int(nd.label(small)[1]))
 nl, _ = nd.label(L & ~cut); ns = np.bincount(nl.ravel()); Nd = nd.binary_dilation(N)
 for i in np.unique(nl[(nl > 0) & (ns[nl] < 60) & nd.binary_dilation(cut, iterations=2)]):
     if i and (ns[i] < 20 or Nd[nl == i].mean() < 0.6): cut |= nl == i
+# X1: исключения — перешеек Афона (в эталоне прорезан Ксерксов канал: полуостров становился островом) и западный берег Ситонии
+for x0_, x1_, y0_, y1_ in ((1668, 1712, 1080, 1112), (1656, 1676, 1120, 1140)): cut[y0_:y1_ + 1, x0_:x1_ + 1] = False
 yx = np.argwhere(cut).astype(np.int16)   # mkriverland берёт из них только сушу
 np.savez_compressed(SP + 'umap/channels.npz', yx=yx)
 print('заливов', gulfs, 'итого px полос', len(yx), 'из них суша сейчас', int((cut & L).sum()))
