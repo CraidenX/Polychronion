@@ -6,16 +6,27 @@
    Решения ИИ и правила (провинции, встречи, осады) — по-прежнему по сетке клеток GRID. Без nav.bin — прежний поиск по клеткам. --- */
 const NAV = { ok: false, cache: new Map(), plans: 0, ms: 0, msMax: 0, fails: 0 };
 const NF = { FORD: 1, BRIDGE: 2, PASS: 4, STRAIT: 8, FERRY: 16 };
-// разбор nav.bin (после распаковки): заголовок W, H, SQ, N, E и данные
-function navSetup(W, H, SQ, NN, E, d) {
-  const WH = W * H; let o = 0; const take = (n, T) => { const b = d.buffer.slice(d.byteOffset + o, d.byteOffset + o + n * T.BYTES_PER_ELEMENT); o += n * T.BYTES_PER_ELEMENT; return new T(b); };
+// разбор nav.bin (после распаковки): заголовок W, H, SQ, N, E и данные. Чистая функция — её же исходник выполняет фоновый поток
+function navParse(W, H, SQ, NN, E, d, kx, ky) {
+  const WH = W * H; let o = 0; const take = (n, T) => { const sz = n * T.BYTES_PER_ELEMENT, at = d.byteOffset + o; o += sz; return T === Uint8Array ? new Uint8Array(d.buffer, at, n) : new T(d.buffer.slice(at, at + sz)); };   // байтовые — видом на буфер, без копии
   const cost = take(WH, Uint8Array), fl = take(WH, Uint8Array), lift = take(WH, Uint8Array), cx = take(NN, Uint16Array), cy = take(NN, Uint16Array), nc = take(NN, Uint8Array), nf = take(NN, Uint8Array), off = take(NN + 1, Uint32Array), tgt = take(E, Uint32Array);
   const SW = Math.ceil(W / SQ), SH = Math.ceil(H / SQ), ncx = new Float32Array(NN), ncy = new Float32Array(NN), sqFirst = new Int32Array(SW * SH + 1);
   for (let v = 0; v < NN; v++) { ncx[v] = cx[v] / 8; ncy[v] = cy[v] / 8; sqFirst[Math.floor(ncy[v] / SQ) * SW + Math.floor(ncx[v] / SQ) + 1]++; }
   for (let q = 0; q < SW * SH; q++) sqFirst[q + 1] += sqFirst[q];
-  const k = (typeof MAPINFO !== 'undefined' && MAPINFO.W ? MAPINFO.W : 5298) / 5298;
-  Object.assign(NAV, { ok: true, W, H, SQ, SW, SH, N: NN, E, cost, fl, lift, ncx, ncy, ncost: nc, nflag: nf, off, tgt, sqFirst, kx: 0.63 / k, ky: 0.82 / k });
-  NAV.cache.clear(); navWorkerInit();
+  return { W, H, SQ, SW, SH, N: NN, E, cost, fl, lift, ncx, ncy, ncost: nc, nflag: nf, off, tgt, sqFirst, kx, ky };
+}
+// AB4: подъём на холмы — в половинном разрешении (в основном потоке только он, растр проходимости — в фоновом)
+function navHalfLift(L, W, H) {
+  const W2 = Math.ceil(W / 2), H2 = Math.ceil(H / 2), o = new Uint8Array(W2 * H2);
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) { const X = x * 2, Y = y * 2, X1 = Math.min(W - 1, X + 1), Y1 = Math.min(H - 1, Y + 1);
+    o[y * W2 + x] = (L[Y * W + X] + L[Y * W + X1] + L[Y1 * W + X] + L[Y1 * W + X1] + 2) >> 2; }
+  return { W2, H2, lift2: o };
+}
+const navK = () => { const k = (typeof MAPINFO !== 'undefined' && MAPINFO.W ? MAPINFO.W : 5298) / 5298; return [0.63 / k, 0.82 / k]; };
+// безголовый прогон: всё в основном потоке, поиск синхронный
+function navSetup(W, H, SQ, NN, E, d) {
+  const [kx, ky] = navK(), D = navParse(W, H, SQ, NN, E, d, kx, ky), h = navHalfLift(D.lift, W, H);
+  Object.assign(NAV, D, h, { ok: true, async: false }); NAV.cache.clear();
 }
 function navLoadBuf(buf, inflate) {   // inflate: (Uint8Array) → Promise<Uint8Array> или Uint8Array
   const h = new DataView(buf); if (h.getUint32(0, false) !== 0x4E415631) return;   // 'NAV1'
@@ -23,11 +34,34 @@ function navLoadBuf(buf, inflate) {   // inflate: (Uint8Array) → Promise<Uint8
   const r = inflate(new Uint8Array(buf, 24));
   if (r && r.then) r.then(d => navSetup(W, H, SQ, NN, E, d)); else navSetup(W, H, SQ, NN, E, r);
 }
+// фоновый поток: распаковывает nav.bin, держит растр и граф, отвечает на запросы пути; основному отдаёт подъём (половинный, без копирования)
+function navWorkerMain() {
+  let D = null;
+  onmessage = async e => { const m = e.data;
+    if (m.t === 'init') {
+      const h = new DataView(m.buf), W = h.getUint32(4, true), H = h.getUint32(8, true), SQ = h.getUint32(12, true), NN = h.getUint32(16, true), E = h.getUint32(20, true);
+      const d = new Uint8Array(await new Response(new Blob([new Uint8Array(m.buf, 24)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+      D = navParse(W, H, SQ, NN, E, d, m.kx, m.ky); D.gprov = m.gprov; D.C = m.C; D.GW = m.GW;
+      const hl = navHalfLift(D.lift, W, H); D.lift = null;
+      postMessage({ t: 'ready', W, H, SQ, N: NN, W2: hl.W2, H2: hl.H2, lift2: hl.lift2.buffer }, [hl.lift2.buffer]); return; }
+    if (!D) return;
+    if (m.t === 'q') {   // order: сначала грубый (граф), потом точный; fine — только точный; pv — предпросмотр
+      if (m.mode === 'order') { const c = navSolve(D, m.x0, m.y0, m.x1, m.y1, m.allow, m.mv, 'coarse'); postMessage({ t: 'c', id: m.id, r: c }); }
+      const r = navSolve(D, m.x0, m.y0, m.x1, m.y1, m.allow, m.mv, m.mode === 'order'); postMessage({ t: 'f', id: m.id, r }); return; }
+    if (m.t === 'ov') {   // J: картинка растра (непроходимое, перевалы, броды, мосты, переправы)
+      const W = D.W, H = D.H, d = new Uint8ClampedArray(W * H * 4), C_ = D.cost, F = D.fl;
+      for (let i = 0; i < W * H; i++) { const v = C_[i], f = F[i], o = i * 4;
+        if (f & 32) { d[o] = 215; d[o + 1] = 25; d[o + 2] = 25; d[o + 3] = 225; continue; } if (!v) continue;
+        if (f & 4) { d[o] = 255; d[o + 1] = 222; d[o + 2] = 0; d[o + 3] = 240; continue; } if (f & 2) { d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; d[o + 3] = 255; continue; }
+        if (f & 24) { d[o] = 0; d[o + 1] = 200; d[o + 2] = 255; d[o + 3] = 200; continue; } if (f & 1) { d[o] = 40; d[o + 1] = 90; d[o + 2] = 255; d[o + 3] = 220; continue; }
+        const t = Math.min(1, Math.max(0, (v - 14) / 30)); d[o] = 40 + 160 * t; d[o + 1] = 190 - 120 * t; d[o + 2] = 50 - 20 * t; d[o + 3] = 150; }
+      postMessage({ t: 'ov', W, H, px: d.buffer }, [d.buffer]); }
+  };
+}
 if (typeof globalThis !== 'undefined' && globalThis.__NAV_BUF__) { const t_ = () => { if (GRID.ok) navLoadBuf(globalThis.__NAV_BUF__, globalThis.__INFLATE__); else setTimeout(t_, 50); }; t_(); }
-else if (!HEADLESS && typeof fetch !== 'undefined' && typeof location !== 'undefined' && location.protocol !== 'file:' && typeof DecompressionStream !== 'undefined')
+else if (!HEADLESS && typeof fetch !== 'undefined' && typeof location !== 'undefined' && location.protocol !== 'file:' && typeof DecompressionStream !== 'undefined' && typeof Worker !== 'undefined')
   fetch('nav.bin').then(r => r.ok ? r.arrayBuffer() : null).then(b => { if (!b) return;
-    const inf = u => new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().then(x => new Uint8Array(x));
-    const go = () => { if (GRID.ok && typeof MAPINFO !== 'undefined') navLoadBuf(b, inf); else setTimeout(go, 100); }; go();
+    const go = () => { if (GRID.ok && typeof MAPINFO !== 'undefined') navWorkerInit(b); else setTimeout(go, 100); }; go();
   }).catch(() => { });
 // --- сам поиск: чистая функция (её же исходник выполняет Web Worker). N — данные NAV и сетки провинций, mv — константы движения
 function navSolve(N, x0, y0, x1, y1, allow, mv, wantDbg) {
@@ -136,11 +170,18 @@ function navSolve(N, x0, y0, x1, y1, allow, mv, wantDbg) {
   const V = keep.map(k => [PX[k] + 0.5, PY[k] + 0.5]); V[0] = [x0, y0]; if (Math.hypot(V[V.length - 1][0] - x1, V[V.length - 1][1] - y1) < 3 && pOK(Math.round(y1) * W + Math.round(x1))) V[V.length - 1] = [x1, y1];
   const X = [], Y = [];
   for (let a = 0; a < V.length - 1; a++) {
-    const p0 = V[Math.max(0, a - 1)], p1 = V[a], p2 = V[a + 1], p3 = V[Math.min(V.length - 1, a + 2)], m = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 2.5));   // точка кривой — через ~2,5 px (меньше сохранение)
-    const cx_ = [], cy_ = []; let ok = true;
-    for (let k = 0; k < m; k++) { const t = k / m, t2 = t * t, t3 = t2 * t;
-      const qx = 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
-      const qy = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+    const p1 = V[a], p2 = V[a + 1], m = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 2.5));   // точка кривой — через ~2,5 px (меньше сохранение)
+    // AB1: центростремительный Catmull-Rom (α = 0,5) — без петель и завитков на крутых поворотах
+    let p0 = V[Math.max(0, a - 1)], p3 = V[Math.min(V.length - 1, a + 2)];
+    if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 1e-3) p0 = [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]];
+    if (Math.hypot(p3[0] - p2[0], p3[1] - p2[1]) < 1e-3) p3 = [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
+    const kn = (p, q) => Math.max(1e-4, Math.sqrt(Math.hypot(q[0] - p[0], q[1] - p[1]))), t0 = 0, t1 = kn(p0, p1), t2 = t1 + kn(p1, p2), t3 = t2 + kn(p2, p3);
+    const L = (pa, pb, ta, tb, t) => [(pa[0] * (tb - t) + pb[0] * (t - ta)) / (tb - ta), (pa[1] * (tb - t) + pb[1] * (t - ta)) / (tb - ta)];
+    const ux = p2[0] - p1[0], uy = p2[1] - p1[1];
+    const cx_ = [], cy_ = []; let ok = true, prj = -1e9;
+    for (let k = 0; k < m; k++) { const t = t1 + (t2 - t1) * k / m;
+      const A1 = L(p0, p1, t0, t1, t), A2 = L(p1, p2, t1, t2, t), A3 = L(p2, p3, t2, t3, t), B1 = L(A1, A2, t0, t2, t), B2 = L(A2, A3, t1, t3, t), C = L(B1, B2, t1, t2, t);
+      const qx = C[0], qy = C[1], pr = (qx - p1[0]) * ux + (qy - p1[1]) * uy; if (pr < prj - 1e-6) ok = false; prj = pr;   // только вперёд вдоль хорды
       if (k && !cost[Math.floor(qy) * W + Math.floor(qx)]) ok = false; cx_.push(qx); cy_.push(qy); }
     if (ok) { X.push(...cx_); Y.push(...cy_); } else for (let k = 0; k < m; k++) { X.push(p1[0] + (p2[0] - p1[0]) * k / m); Y.push(p1[1] + (p2[1] - p1[1]) * k / m); }
   }
@@ -163,57 +204,100 @@ function navRoute(x0, y0, x1, y1, allow, akey, dbg) {
     if (NAV.cache.size > 300) NAV.cache.delete(NAV.cache.keys().next().value); NAV.cache.set(key, r); }
   return r;
 }
-// Web Worker: точный поиск для приказов игрока (основной поток не замирает); ответ подменяет предварительный маршрут
-const NAVW = { w: null, id: 0, cb: new Map() };
-function navWorkerInit() {
-  if (HEADLESS || typeof Worker === 'undefined' || typeof Blob === 'undefined' || NAVW.w) return;
+// AB4: фоновый поток путей. Ответы: 'c' — грубый маршрут, 'f' — точный
+const NAVW = { w: null, id: 0, cb: new Map(), ord: new Map(), pv: null };
+function navWorkerInit(buf) {
+  if (NAVW.w) return;
   try {
-    const src = navSolve.toString() + '\nlet D=null;onmessage=e=>{const m=e.data;if(m.data){D=m.data;return;}const r=navSolve(D,m.x0,m.y0,m.x1,m.y1,m.allow,m.mv,m.dbg);postMessage({id:m.id,r});};';
-    NAVW.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    NAVW.w.postMessage({ data: navData() });
-    NAVW.w.onmessage = e => { const f = NAVW.cb.get(e.data.id); NAVW.cb.delete(e.data.id); if (f) f(e.data.r); };
+    const src = [navParse, navHalfLift, navSolve, navWorkerMain].map(f => f.toString()).join('\n') + '\nnavWorkerMain();';
+    const w = NAVW.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = e => { const m = e.data;
+      if (m.t === 'ready') { const [kx, ky] = navK(); Object.assign(NAV, { ok: true, async: true, W: m.W, H: m.H, SQ: m.SQ, SW: Math.ceil(m.W / m.SQ), SH: Math.ceil(m.H / m.SQ), N: m.N, W2: m.W2, H2: m.H2, lift2: new Uint8Array(m.lift2), kx, ky }); NAV.tReady = performance.now(); if (typeof scheduleVector === 'function') scheduleVector(); return; }
+      if (m.t === 'ov') { const f = NAVW.cb.get('ov'); NAVW.cb.delete('ov'); if (f) f(m); return; }
+      const f = NAVW.cb.get(m.id); if (!f) return; if (m.t === 'f') NAVW.cb.delete(m.id); f(m.t, m.r); };
+    w.onerror = () => { NAVW.w = null; };
+    const [kx, ky] = navK();
+    w.postMessage({ t: 'init', buf, kx, ky, gprov: GRID.prov, C: GRID.C, GW: GRID.GW }, [buf]);
   } catch (e) { NAVW.w = null; }
 }
-function navAsync(x0, y0, x1, y1, allow, dbg) {
-  if (!NAVW.w) return Promise.resolve(null);
-  return new Promise(res => { const id = ++NAVW.id; NAVW.cb.set(id, res); NAVW.w.postMessage({ id, x0, y0, x1, y1, allow, mv: navMv(), dbg }); });
+// запрос пути в фоне: cb(kind, r), kind — 'c' (грубый) или 'f' (точный)
+function navReq(mode, from, to, allow, cb) {
+  const id = ++NAVW.id; NAVW.cb.set(id, cb);
+  NAVW.w.postMessage({ t: 'q', id, mode, x0: from[0], y0: from[1], x1: to[0], y1: to[1], allow, mv: navMv() }); return id;
 }
-const navLift = (x, y) => {   // Z5: видимая высота (px карты) в точке, билинейно по 4 соседям
-  if (!NAV.ok) return 0; const W = NAV.W, x0 = Math.floor(x - 0.5), y0 = Math.floor(y - 0.5), fx = x - 0.5 - x0, fy = y - 0.5 - y0, L = NAV.lift;
-  if (x0 < 0 || y0 < 0 || x0 + 1 >= W || y0 + 1 >= NAV.H) return 0; const i = y0 * W + x0;
+const navLift = (x, y) => {   // Z5: видимая высота (px карты) в точке, билинейно по половинному растру
+  if (!NAV.ok || !NAV.lift2) return 0; const W = NAV.W2, X = x / 2 - 0.5, Y = y / 2 - 0.5, x0 = Math.floor(X), y0 = Math.floor(Y), fx = X - x0, fy = Y - y0, L = NAV.lift2;
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= W || y0 + 1 >= NAV.H2) return 0; const i = y0 * W + x0;
   return ((L[i] * (1 - fx) + L[i + 1] * fx) * (1 - fy) + (L[i + W] * (1 - fx) + L[i + W + 1] * fx) * fy) / 8;
 };
 
 // скрыть отладочные поля маршрута от сохранения (JSON)
 function navHide(r) { if (r) for (const k of ['fine', 'sqs', 'keep', 'ms', 'msCoarse', 'nodes', 'px', 'exp', 'R', 'coarse']) if (k in r) Object.defineProperty(r, k, { value: r[k], enumerable: false, writable: true, configurable: true }); return r; }
 // текущая дробная часть дня (часы интерфейса; в безголовом прогоне — 0)
-const navFrac = () => (typeof UI !== 'undefined' && UI.speed && typeof clockAcc !== 'undefined') ? Math.min(1, clockAcc) : 0;
+const navFrac = a => (typeof dayFrac === 'function') ? dayFrac(a) : 0;   // AB1: не зависит от паузы
 // Z4: склейка — уже пройденный за сегодня кусок старого маршрута (от a.rt до a.rt + fr) и новый маршрут из текущей точки
 function routeSplice(old, rt0, fr, nr) {
   const X = [], Y = [], T = [], [x0, y0, lo] = routeAt(old, rt0), [x1, y1, lo1, hi1] = routeAt(old, rt0 + fr);
   X.push(x0); Y.push(y0); T.push(0);
   for (let i = lo + 1; i < old.t.length && old.t[i] < rt0 + fr; i++) { X.push(old.x[i]); Y.push(old.y[i]); T.push(old.t[i] - rt0); }
-  X.push(x1); Y.push(y1); T.push(fr);
+  const lo1x = X.length; X.push(x1); Y.push(y1); T.push(fr);
   if (nr) for (let i = 1; i < nr.t.length; i++) { X.push(nr.x[i]); Y.push(nr.y[i]); T.push(fr + nr.t[i]); }
-  const r = { x: X.map(v => Math.round(v * 100) / 100), y: Y.map(v => Math.round(v * 100) / 100), t: T.map(v => Math.round(v * 10000) / 10000) };
+  const rd = (v, i) => i === lo1x ? v : Math.round(v * 100) / 100, r = { x: X.map(rd), y: Y.map(rd), t: T.map((v, i) => i === lo1x ? v : Math.round(v * 10000) / 10000) };   // точка склейки — без округления (на паузе ни на долю пикселя)
   if (nr && nr.fine) { r.fine = nr.fine; r.sqs = nr.sqs; r.keep = nr.keep; } return navHide(r);
 }
 // «Стоять»: войско замирает ровно там, где оно в этот кадр; остаток дня доигрывает переходы границ до этой точки
 function armyStopNow(a) {
   const r = a.route;
   if (!NAV.ok || !r || !r.t) { a.path = []; return; }
-  a.route = routeSplice(r, a.rt || 0, navFrac(), null); a.rt = 0; a.stopping = true;
+  a.route = routeSplice(r, a.rt || 0, navFrac(a), null); a.rt = 0; a.stopping = true; NAVW.ord.delete(a.id);
   const n = a.route.x.length - 1; a.goalXY = [a.route.x[n], a.route.y[n]]; a.goal = cellAt(a.goalXY[0], a.goalXY[1]);
 }
-// приказ игрока: сразу — предварительный маршрут по графу, точный — из Worker (подменяет, если приказ не сменился)
-function navRefine(a, base) {
-  const prov = a.route, from = base.from;
-  navAsync(from[0], from[1], a.goalXY[0], a.goalXY[1], base.allow, true).then(r => {
-    if (a.route !== prov || !G.armies.includes(a)) return;
-    if (!r || r.fail) { NAV.fails++; return; }
-    NAV.plans++; NAV.ms += r.ms || 0; NAV.msMax = Math.max(NAV.msMax, r.ms || 0); NAV.last = r.ms;
-    if ((a.rt || 0) > 0) { const fr = navFrac(), p = routeAt(prov, a.rt + fr); a.route = routeSplice(prov, a.rt, fr, null); a.rt = 0; navRefine(a, { from: [p[0], p[1]], allow: base.allow }); return; }   // день прошёл — досчитать из новой точки
-    a.route = base.old ? routeSplice(base.old, base.rt0, base.fr, r) : navHide(r);
-    if (typeof scheduleVector === 'function') scheduleVector(); if (typeof renderSide === 'function' && UI.selArmy === a.id) renderSide();
-  });
+// AB1: приказ в фоне. Войско замирает в текущей точке («удержание»: маршрут из одной точки на 1e6 дней) и ждёт точный путь до 0,3 с;
+// дольше — идёт по грубому, а точный пристыковывается от текущей точки плавным заходом (~0,3 с), без бокового скачка
+const NAV_HOLD = 1e6;
+function navHold(a, from, splice) {
+  const st = { x: [from[0], from[0]], y: [from[1], from[1]], t: [0, NAV_HOLD] };
+  const r = splice ? routeSplice(splice.old, splice.rt0, splice.fr, st) : navHide(st); r.hold = 1; return r;
+}
+function navOrder(a, from, allow, splice) {
+  a.route = navHold(a, from, splice); a.rt = 0;
+  const me = a.owner === 'byz', o = { t0: performance.now(), c: null, st: 'hold', allow };
+  NAVW.ord.set(a.id, o);
+  o.id = navReq(me ? 'order' : 'fine', from, a.goalXY, allow, (k, r) => navApply(a, o, k, r));
+  if (me) setTimeout(() => navApply(a, o, 't', null), 300);
+  return a.route;
+}
+function navDock(old, t0, r) {   // идём по old (момент t0) — переходим на точный r плавным смешиванием: вес точного 0 → 1 (smoothstep)
+  const cur = routeAt(old, t0); let j = 0, bd = 1e18;    // на отрезке не короче 0,3 с хода и не круче 1:3 (боковой сдвиг ≤ трети пройденного)
+  for (let i = 0; i < r.x.length; i++) { const d = (r.x[i] - cur[0]) ** 2 + (r.y[i] - cur[1]) ** 2; if (d < bd) { bd = d; j = i; } }
+  const off = Math.sqrt(bd), dps = typeof DAYS_PER_SEC !== 'undefined' ? DAYS_PER_SEC[UI.speed || UI.lastSpeed || 3] : 1;
+  let k = j, L = 0; while (k + 1 < r.x.length && L < 3 * off) { L += Math.hypot(r.x[k + 1] - r.x[k], r.y[k + 1] - r.y[k]); k++; }
+  const B = Math.max(0.3 * dps, r.t[k] - r.t[j], 1e-3), tj = r.t[j], X = [cur[0]], Y = [cur[1]], T = [0];
+  const nb = Math.max(4, Math.ceil(B / Math.max(1e-3, (r.t[r.t.length - 1] - tj) / Math.max(1, r.x.length - j)))), N = Math.min(400, nb);
+  for (let q = 1; q <= N; q++) { const tau = B * q / N, u = q / N, w = u * u * (3 - 2 * u), C = routeAt(old, t0 + tau), F = routeAt(r, tj + tau);
+    X.push(C[0] * (1 - w) + F[0] * w); Y.push(C[1] * (1 - w) + F[1] * w); T.push(tau); if (tj + tau >= r.t[r.t.length - 1]) break; }
+  for (let i = 0; i < r.x.length; i++) if (r.t[i] > tj + B + 1e-9) { X.push(r.x[i]); Y.push(r.y[i]); T.push(r.t[i] - tj); }
+  const o = { x: X, y: Y, t: T }; if (r.fine) { o.fine = r.fine; o.sqs = r.sqs; o.keep = r.keep; } return o;
+}
+function navApply(a, o, k, r) {
+  if (NAVW.ord.get(a.id) !== o || !G || !G.armies.includes(a)) return;
+  if (typeof busy !== 'undefined' && busy) { setTimeout(() => navApply(a, o, k, r), 15); return; }   // идёт расчёт дня — после него
+  const fr = navFrac(a), cur = routeAt(a.route, (a.rt || 0) + fr), done = () => { if (typeof scheduleVector === 'function') scheduleVector(); if (typeof renderSide === 'function' && UI.selArmy === a.id) renderSide(); };
+  if (k === 'c') { if (r && !r.fail) o.c = r; if (!(o.st === 'hold' && performance.now() - o.t0 >= 300)) return; k = 't'; }
+  if (k === 't') { if (o.st !== 'hold' || !o.c) return; a.route = routeSplice(a.route, a.rt || 0, fr, o.c); a.rt = 0; o.st = 'coarse'; NAV.coarseUsed = (NAV.coarseUsed || 0) + 1; done(); return; }
+  NAVW.ord.delete(a.id);
+  if (!r || r.fail) { NAV.fails++; navNoGoSet(a); (NAV.why = NAV.why || {})[r ? r.fail : 'none'] = ((NAV.why || {})[r ? r.fail : 'none'] || 0) + 1;
+    a.route = routeSplice(a.route, a.rt || 0, fr, null); a.rt = 0; a.stopping = true; const n = a.route.x.length - 1; a.goalXY = [a.route.x[n], a.route.y[n]];
+    if (a.owner === 'byz' && typeof toast === 'function') toast(`${a.name}: туда не пройти`); done(); return; }
+  NAV.plans++; NAV.ms += r.ms || 0; NAV.msMax = Math.max(NAV.msMax, r.ms || 0); NAV.last = r.ms; NAV.lastWait = performance.now() - o.t0;
+  a.route = routeSplice(a.route, a.rt || 0, fr, o.st === 'hold' ? r : navDock(a.route, (a.rt || 0) + fr, r)); a.rt = 0; done();
+}
+// память ИИ «туда не пройти»: та же цель (±4 px) — 30 дней без повторного поиска
+const navDayNo = () => (G.year || 0) * 400 + (G.season || 0) * 100 + (G.day || 0);
+function navNoGoSet(a) { if (a.owner !== 'byz' && a.goalXY) a._ng = [Math.round(a.goalXY[0]), Math.round(a.goalXY[1]), navDayNo() + 30]; }
+function navNoGo(a) { const m = a._ng; return !!(m && a.owner !== 'byz' && a.goalXY && navDayNo() < m[2] && Math.abs(a.goalXY[0] - m[0]) <= 4 && Math.abs(a.goalXY[1] - m[1]) <= 4); }
+// после загрузки сохранения: удержание без запроса — запросить снова
+function navResume() {
+  if (!NAV.async || !G) return;
+  for (const a of G.armies) if (a.route && a.route.hold && !NAVW.ord.has(a.id) && a.goalXY) { const p = routeAt(a.route, (a.rt || 0) + navFrac(a)); navOrder(a, [p[0], p[1]], provAllow(a), { old: a.route, rt0: a.rt || 0, fr: navFrac(a) }); }
 }

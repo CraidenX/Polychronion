@@ -15,7 +15,8 @@ function bar(v, max = 100, col) { return `<div class="bar"><i style="width:${cla
 function sign(n) { n = Math.round(n); return (n >= 0 ? '+' : '') + n; }
 function moodCol(m) { return m > 60 ? 'var(--good)' : m > 35 ? 'var(--warn)' : 'var(--bad)'; }
 
-function renderAll() { if (!G) return; syncProv(); applyNames(); renderTop(); renderTabs(); if (UI.tab === 'map') { drawOverlay(); SELP.key = ''; drawVector(); renderMarkers(); renderSide(); } if (UI.tab === 'court') renderCourt(); if (UI.tab === 'state') renderState(); if (UI.tab === 'log') renderLog(); }
+function renderAll() { if (!G) return; const tR = performance.now(); renderAll0(); PERF.ui.push(performance.now() - tR); }
+function renderAll0() { syncProv(); applyNames(); renderTop(); renderTabs(); if (UI.tab === 'map') { drawOverlay(); SELP.key = ''; drawVector(); renderMarkers(); renderSide(); } if (UI.tab === 'court') renderCourt(); if (UI.tab === 'state') renderState(); if (UI.tab === 'log') renderLog(); }
 
 function renderTop() {
   const I = computeIncome();
@@ -27,7 +28,7 @@ function renderTop() {
    <span class="stat" title="Престиж императора">✦ Престиж ${Math.round(G.prestige)}</span>
    <span class="stat" title="Областей у ромеев">▦ ${myRegions().length}</span>
    <span class="sp"></span>
-   <span class="clock">${[['0', '❚❚', 'Пауза (пробел)'], ['1', '1', 'Скорость 1: день за 2 секунды (клавиша 1)'], ['2', '2', 'Скорость 2: день за секунду (2)'], ['3', '3', 'Скорость 3: день за полсекунды (3)'], ['4', '4', 'Скорость 4: 5 дней в секунду (4)'], ['5', '5', 'Скорость 5: 10 дней в секунду (5)']].map(([v, t, ti]) => `<button class="spd ${UI.speed === +v ? 'on' : ''}" data-spd="${v}" title="${ti}">${t}</button>`).join('')}</span>
+   <span class="clock">${[['0', '❚❚', 'Пауза (пробел)'], ['1', '1', '5 с/день (клавиша 1)'], ['2', '2', '2 с/день (2)'], ['3', '3', '1 с/день (3)'], ['4', '4', '3 дня/с (4)'], ['5', '5', '8 дней/с (5)']].map(([v, t, ti]) => `<button class="spd ${UI.speed === +v ? 'on' : ''}" data-spd="${v}" title="${ti}">${t}</button>`).join('')}</span>
    <button id="bMenu">Меню</button>`;
   $('top').querySelectorAll('[data-spd]').forEach(b => b.onclick = () => setSpeed(+b.dataset.spd));
   $('bMenu').onclick = showMenu;
@@ -414,7 +415,7 @@ function setupPanZoom() {
     if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); const r = w.getBoundingClientRect(); zoomAt(pinch.z * d / pinch.d / UI.view.z, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top); if (drag) drag.moved = true; return; }
     if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
-    if (drag.moved) { UI.view.x = drag.vx + dx; UI.view.y = drag.vy + dy; clampView(); applyView(); w.style.cursor = 'grabbing'; }
+    if (drag.moved) { UI.follow = false; UI.view.x = drag.vx + dx; UI.view.y = drag.vy + dy; clampView(); applyView(); w.style.cursor = 'grabbing'; }
   });
   const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; w.style.cursor = ''; if (pts.size === 0) { const d = drag; drag = null; if (d && !d.moved && e.type === 'pointerup') mapClick(e); } };
   w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up);
@@ -422,19 +423,15 @@ function setupPanZoom() {
   w.addEventListener('pointermove', e => {
     if (drag && drag.moved) { $('ptip').classList.add('hidden'); return; }
     if (tipRaf) return; const cx = e.clientX, cy = e.clientY;
-    tipRaf = requestAnimationFrame(() => { tipRaf = 0; provTip(cx, cy);
+    tipRaf = requestAnimationFrame(() => { tipRaf = 0; provTip(cx, cy); pvMove({ clientX: cx, clientY: cy });
       const r0 = w.getBoundingClientRect(), px = cx - r0.left, py = cy - r0.top, h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1), hv = h ? h.i : null;   // V3: наведение на табличку — вторая строка
       if (hv !== RIVS.hov) { RIVS.hov = hv; scheduleVector(); } });
   });
-  w.addEventListener('pointerleave', () => { $('ptip').classList.add('hidden'); if (RIVS.hov != null) { RIVS.hov = null; scheduleVector(); } });
+  w.addEventListener('pointerleave', () => { $('ptip').classList.add('hidden'); PV.want = null; PV.r = null; PV.show = false; pvTip(null); if (RIVS.hov != null) { RIVS.hov = null; scheduleVector(); } });
   $('zin').onclick = e => { e.stopPropagation(); zoomAt(1.3, w.clientWidth / 2, w.clientHeight / 2); };
   $('zout').onclick = e => { e.stopPropagation(); zoomAt(1 / 1.3, w.clientWidth / 2, w.clientHeight / 2); };
   $('zfit').onclick = e => { e.stopPropagation(); fitMap(); };
-  w.addEventListener('contextmenu', e => {
-    e.preventDefault();
-    const t = e.target.closest && e.target.closest('.ar'), a = G && G.armies.find(x => x.id === (t ? +t.dataset.army : UI.selArmy));
-    if (a && a.owner === 'byz' && (a.path.length || a.leg)) { a.path = []; SFX.play('click'); toast(`${a.name}: приказ отменён${a.leg ? ', войско возвращается' : ''}.`); renderAll(); }
-  });
+  w.addEventListener('contextmenu', e => { e.preventDefault(); if (G) mapOrder(e); });   // AB2: правая кнопка — приказ (не отмена)
   $('zmode').onclick = e => { e.stopPropagation(); setMapMode(UI.mapMode === 'geo' ? 'pol' : 'geo'); };
   ['zin', 'zout', 'zfit', 'zsearch', 'zmode'].forEach(id => $(id).addEventListener('pointerdown', e => e.stopPropagation()));
   window.addEventListener('resize', () => { clampView(); applyView(); });
@@ -500,50 +497,112 @@ function provTip(cx, cy) {
   t.innerHTML = `<b>${esc(p[4])}</b> · <span style="color:${o && FACTIONS[o] ? FACTIONS[o].color : '#ccc'}">■</span> ${o ? esc(fshort(o)) : '—'}${reg ? ` <span class="muted">· ${esc(RNAME[reg.id])}</span>` : ''}`;
   t.style.left = (cx + 14) + 'px'; t.style.top = (cy + 16) + 'px'; t.classList.remove('hidden');
 }
+// AB2: войско под точкой экрана — по прямоугольнику картинки всадника (верхний — последний нарисованный)
+function riderAt(px, py) { const D = RIDER.drawn || []; for (let i = D.length - 1; i >= 0; i--) { const [id, x0, y0, w, h] = D[i]; if (px >= x0 + w * 0.15 && px <= x0 + w * 0.85 && py >= y0 + h * 0.25 && py <= y0 + h) return G.armies.find(a => a.id === id) || null; } return null; }
+// AB2: левая кнопка — только выбор (войско, город, провинция); пустое место — снять выбор
 function mapClick(e) {
-  { const r0 = $('mapwrap').getBoundingClientRect(), px = e.clientX - r0.left, py = e.clientY - r0.top;   // U6: табличка поселения: ⚑ — войско в городе, остальное — регион
-    const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
-    if (h && h.rid) { if (h.ax != null && px >= h.ax && h.arm.length) { const mine = h.arm.map(id => G.armies.find(a => a.id === id)).filter(a => a && a.owner === 'byz'); clickArmy((mine[0] || G.armies.find(a => a.id === h.arm[0])).id); return; } UI.selProv = null; UI.clickCell = null; clickRegion(h.rid); return; } }
+  const r0 = $('mapwrap').getBoundingClientRect(), px = e.clientX - r0.left, py = e.clientY - r0.top;
+  { const ra = riderAt(px, py); if (ra) { clickArmy(ra.id); return; } }
+  { const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);   // U6: табличка поселения: ⚑ — войско в городе, остальное — регион
+    if (h && h.rid) { if (h.ax != null && px >= h.ax && h.arm.length) { const mine = h.arm.map(id => G.armies.find(a => a.id === id)).filter(a => a && a.owner === 'byz'); clickArmy((mine[0] || G.armies.find(a => a.id === h.arm[0])).id); return; } UI.selProv = null; selectRegion(h.rid); return; } }
   const t = e.target.closest('.ar,.rm');
-  if (t) { if (t.dataset.army) clickArmy(+t.dataset.army); else if (t.dataset.reg) { UI.selProv = null; UI.clickCell = null; clickRegion(t.dataset.reg); } return; }   // щелчок по городу — цель «осада/вход»
-  const r = $('mapwrap').getBoundingClientRect();
-  const mx = (e.clientX - r.left - UI.view.x) / UI.view.z, my = (e.clientY - r.top - UI.view.y) / UI.view.z;
-  UI.clickCell = GRID.ok ? cellAt(mx, my) : null; UI.clickXY = [mx, my];   // сетка: войско идёт в эту клетку (Z4: ровно в точку щелчка)
+  if (t) { if (t.dataset.army) clickArmy(+t.dataset.army); else if (t.dataset.reg) { UI.selProv = null; selectRegion(t.dataset.reg); } return; }
+  const mx = (px - UI.view.x) / UI.view.z, my = (py - UI.view.y) / UI.view.z;
   let idx = -1, prov = null;
   if (PIX.ids) {
-    const px = Math.floor(mx / PIX.s), py = Math.floor(my / PIX.s);
-    if (px >= 0 && py >= 0 && px < PIX.w && py < PIX.h) { const v = idsNear(px, py); if (v) { prov = v - 1; idx = PIX.provReg[v]; } }
+    const qx = Math.floor(mx / PIX.s), qy = Math.floor(my / PIX.s);
+    if (qx >= 0 && qy >= 0 && qx < PIX.w && qy < PIX.h) { const v = idsNear(qx, qy); if (v) { prov = v - 1; idx = PIX.provReg[v]; } }
   } else {
     const gx = Math.floor(mx / MAPINFO.C), gy = Math.floor(my / MAPINFO.C);
     if (gx >= 0 && gy >= 0 && gx < MAPINFO.GW && gy < MAPINFO.GH) idx = regionGrid[gy * MAPINFO.GW + gx];
   }
   if (prov != null && prov >= 0) settleCard(prov, e.clientX, e.clientY);
-  if (idx >= 0) { UI.selOuter = -1; UI.selProv = prov; UI.addWay = e.ctrlKey || e.metaKey || e.shiftKey; SFX.play('select'); clickRegion(ID_BY_IDX[idx]); }
+  if (idx >= 0) { UI.selOuter = -1; UI.selProv = prov; SFX.play('select'); selectRegion(ID_BY_IDX[idx]); }
   else if (outerAtClient(e.clientX, e.clientY) >= 0) { UI.selOuter = outerAtClient(e.clientX, e.clientY); UI.sel = null; UI.selArmy = null; UI.selProv = null; SFX.play('select'); renderAll(); }
-  else { UI.selOuter = -1; UI.sel = null; UI.selArmy = null; UI.selProv = null; renderAll(); }
+  else deselect();
 }
-function clickRegion(id) {
-  const a = UI.selArmy && G.armies.find(x => x.id === UI.selArmy);
-  const tp = UI.selProv != null && provReg(UI.selProv) === RID(id) ? UI.selProv : null;
-  if (a && a.owner === 'byz' && UI.addWay && tp != null && (a.path.length || a.leg)) {
-    UI.addWay = false;
-    if (addWaypoint(a, id, tp, UI.clickCell, UI.clickXY)) { toast(`Маршрут продлён до «${MAPINFO.provs[tp][4]}» — всего ≈ ${pathDays(a)} дн.`); UI.selProv = null; renderAll(); }
-    else toast('Туда от последней точки маршрута не пройти.');
+function deselect() { UI.selOuter = -1; UI.sel = null; UI.selArmy = null; UI.selProv = null; UI.follow = false; PV.r = null; PV.show = false; pvTip(null); renderAll(); }
+function selectRegion(id) { UI.sel = id; UI.selArmy = null; UI.follow = false; PV.r = null; pvTip(null); renderAll(); }
+// AB2: правая кнопка — приказ выбранному своему войску: в точку; по городу — к нему; по вражескому войску (война) — преследовать. Shift — точка маршрута
+function mapOrder(e) {
+  const a = UI.selArmy && G.armies.find(x => x.id === UI.selArmy); if (!a || a.owner !== 'byz') return;
+  const r0 = $('mapwrap').getBoundingClientRect(), px = e.clientX - r0.left, py = e.clientY - r0.top, add = e.shiftKey && (a.path.length || a.leg);
+  let tgtArmy = riderAt(px, py); if (!tgtArmy) { const t = e.target.closest && e.target.closest('.ar'); if (t) tgtArmy = G.armies.find(x => x.id === +t.dataset.army); }
+  if (tgtArmy && tgtArmy !== a && atWar('byz', tgtArmy.owner) && GRID.ok) {   // преследовать
+    const q = NAV.ok ? armyGround(tgtArmy) : cellXY(armyCell(tgtArmy)), c = cellAt(q[0], q[1]), pv = cellProv(c);
+    if (pv >= 0 && setArmyPath(a, provReg(pv), pv, c, [q[0], q[1]])) { a.pursue = tgtArmy.id; a.wps = []; SFX.play('army'); toast(`${a.name}: преследует «${tgtArmy.name}».${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); renderAll(); }
+    else toast('Туда не пройти.');
     return;
   }
-  UI.addWay = false;
-  if (a && a.owner === 'byz' && (RID(id) !== RID(a.region) || (tp != null && tp !== armyProv(a)) || (GRID.ok && UI.clickCell != null && (NAV.ok ? UI.clickXY && Math.hypot(UI.clickXY[0] - armyXY(a)[0], UI.clickXY[1] - armyXY(a)[1]) > 2 : cellDist(UI.clickCell, armyCell(a)) > 1)))) {
-    if (setArmyPath(a, id, tp, UI.clickCell, UI.clickXY)) { const last = a.path[a.path.length - 1]; toast(`${a.name}: поход в «${MAPINFO.provs[last][4]}» (${RNAME[provReg(last)]}) — около ${pathDays(a)} дн.${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); UI.selProv = null; renderAll(); return; }
-    else toast(canEnter('byz', id) ? 'Туда не пройти (нужен флот или путь через чужие земли).' : `С державой «${fshort(R(id).owner)}» нет войны — войти нельзя.`);
+  let rid = null, prov = null, cell = null, xy = null;
+  const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
+  const rm = e.target.closest && e.target.closest('.rm');
+  if (h && h.rid) rid = RID(h.rid); else if (rm && rm.dataset.reg) rid = RID(rm.dataset.reg);
+  if (rid) { if (GRID.ok) { const c = cityCell(rid); xy = cellXY(c); } }   // к городу (осада / вход)
+  else {
+    const mx = (px - UI.view.x) / UI.view.z, my = (py - UI.view.y) / UI.view.z; xy = [mx, my];
+    const qx = Math.floor(mx / PIX.s), qy = Math.floor(my / PIX.s); if (!PIX.ids || qx < 0 || qy < 0 || qx >= PIX.w || qy >= PIX.h) return;
+    const v = idsNear(qx, qy); if (!v) { pvNo(e); toast('Туда не пройти (море или чужая земля за краем карты).'); return; }
+    prov = v - 1; rid = ID_BY_IDX[PIX.provReg[v]]; cell = GRID.ok ? cellAt(mx, my) : null;
   }
-  UI.sel = id; UI.selArmy = null; renderAll();
+  if (add && GRID.ok) {   // точка маршрута: после текущей цели
+    if (rid !== RID(a.region) && !canEnter('byz', rid)) { toast(`С державой «${fshort(R(rid).owner)}» нет войны — войти нельзя.`); return; }
+    (a.wps = a.wps || []).push([xy[0], xy[1]]); SFX.play('click'); toast(`Точка маршрута ${a.wps.length + 1} добавлена.`); return;
+  }
+  const ok = cell != null || !GRID.ok ? setArmyPath(a, rid, prov, cell, xy) : setArmyPath(a, rid);
+  if (ok) { a.pursue = null; a.wps = []; SFX.play('army'); const last = a.path[a.path.length - 1]; toast(last != null ? `${a.name}: поход в «${MAPINFO.provs[last][4]}» (${RNAME[provReg(last)]}).${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}` : `${a.name}: на месте.`); UI.selProv = null; renderAll(); }
+  else toast(canEnter('byz', rid) ? 'Туда не пройти (нужен флот или путь через чужие земли).' : `С державой «${fshort(R(rid).owner)}» нет войны — войти нельзя.`);
 }
+function clickRegion(id) { selectRegion(id); }
 function clickArmy(id) {
   const a = G.armies.find(x => x.id === id); if (!a) return;
   if (UI.selArmy !== id) SFX.play('army');
-  if (UI.selArmy === id) { UI.selArmy = null; UI.sel = a.region; } else { UI.selArmy = id; UI.sel = a.region; }
+  UI.selArmy = id; UI.sel = a.region; UI.selProv = null; PV.r = null;
   renderAll();
 }
+// AB2: остановить выбранное своё войско (S, «Стоять»): замирает там, где оно в этот кадр
+function armyHalt(a) { if (!a || a.owner !== 'byz') return; a.wps = []; a.pursue = null; if (NAV.ok) armyStopNow(a); else a.path = []; renderAll(); }
+// AB2: предпросмотр пути под курсором (в фоне, не чаще раза в 100 мс)
+const PV = { r: null, aid: null, t: 0, busy: false, want: null, show: false, no: false };
+function pvTip(txt, cx, cy, bad) {
+  let t = $('pvtip'); if (!t) { t = document.createElement('div'); t.id = 'pvtip'; t.style.cssText = 'position:fixed;z-index:50;pointer-events:none;padding:2px 7px;border-radius:4px;font:600 12px/1.4 sans-serif;color:#fff;white-space:nowrap'; document.body.appendChild(t); }
+  if (!txt) { t.style.display = 'none'; $('mapwrap').classList.remove('nopath'); return; }
+  t.textContent = txt; t.style.display = 'block'; t.style.left = (cx + 16) + 'px'; t.style.top = (cy - 26) + 'px'; t.style.background = bad ? 'rgba(170,20,20,.92)' : 'rgba(40,30,20,.85)';
+  $('mapwrap').classList.toggle('nopath', !!bad);
+}
+function pvNo(e) { PV.r = null; PV.show = false; pvTip('Туда не пройти', e.clientX, e.clientY, true); }
+function pvMove(e) {
+  const a = UI.selArmy && G && G.armies.find(x => x.id === UI.selArmy);
+  if (!a || a.owner !== 'byz' || !NAV.async || !GRID.ok) { if (PV.show || PV.r) { PV.r = null; PV.show = false; pvTip(null); } return; }
+  PV.want = { cx: e.clientX, cy: e.clientY, a }; pvPump();
+}
+function pvPump() {
+  const w = PV.want; if (!w || PV.busy) return; const now = performance.now(); if (now - PV.t < 100) { if (!PV.tm) PV.tm = setTimeout(() => { PV.tm = 0; pvPump(); }, 100 - (now - PV.t)); return; }
+  PV.want = null; const a = w.a; if (!G.armies.includes(a)) return;
+  const r0 = $('mapwrap').getBoundingClientRect(), px = w.cx - r0.left, py = w.cy - r0.top;
+  const ra = riderAt(px, py); if (ra === a) { PV.r = null; PV.show = false; pvTip(null); return; }
+  let xy, rid;
+  const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
+  if (ra && atWar('byz', ra.owner)) { xy = armyGround(ra); rid = RID(ra.region); }
+  else if (h && h.rid) { rid = RID(h.rid); xy = cellXY(cityCell(rid)); }
+  else { const mx = (px - UI.view.x) / UI.view.z, my = (py - UI.view.y) / UI.view.z, qx = Math.floor(mx / PIX.s), qy = Math.floor(my / PIX.s);
+    const v = PIX.ids && qx >= 0 && qy >= 0 && qx < PIX.w && qy < PIX.h ? idsNear(qx, qy) : 0; if (!v) { PV.r = null; PV.show = false; pvTip('Туда не пройти', w.cx, w.cy, true); return; }
+    rid = ID_BY_IDX[PIX.provReg[v]]; xy = [mx, my]; }
+  if (rid !== RID(a.region) && !canEnter('byz', rid)) { PV.r = null; PV.show = false; pvTip('Туда не пройти', w.cx, w.cy, true); return; }
+  const g = armyGround(a); PV.busy = true; PV.t = now;
+  navReq('pv', [g[0], g[1]], xy, provAllow(a), (k, r) => { if (k !== 'f') return; PV.busy = false;
+    if (UI.selArmy !== a.id) { PV.r = null; pvTip(null); return; }
+    if (!r || r.fail) { PV.r = null; PV.show = false; pvTip('Туда не пройти', w.cx, w.cy, true); }
+    else { PV.r = r; PV.aid = a.id; PV.show = true; const d = r.t[r.t.length - 1]; pvTip(d < 0.5 ? '< 1 дн.' : `≈ ${Math.max(1, Math.round(d))} дн.`, w.cx, w.cy, false); }
+    pvPump(); });
+}
+// AB2: Tab / Shift+Tab — следующее / предыдущее своё войско; камера к нему
+function cycleArmy(dir) {
+  const L = myArmies().filter(a => a.units.length).sort((p, q) => p.id - q.id); if (!L.length) return;
+  const i = L.findIndex(a => a.id === UI.selArmy), a = L[((i < 0 ? (dir > 0 ? -1 : 0) : i) + dir + L.length) % L.length];
+  clickArmy(a.id); camTo(a);
+}
+function camTo(a) { const p = a._dp || (NAV.ok ? armyGround(a) : armyXY(a)), w = $('mapwrap'); UI.view.x = w.clientWidth / 2 - p[0] * UI.view.z; UI.view.y = w.clientHeight / 2 - p[1] * UI.view.z; clampView(); applyView(); }
 function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
 function drawOverlay() {
   const M = MAPINFO, cv = PIX.tint, ctx = cv.getContext('2d');
@@ -1794,7 +1853,7 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
   } catch (e) { TCH.wst = -1; }
 }
 function tchSea() {   // маска моря (размытая) — в фоновый поток, как только готова; P3: мягкая маска суши (landsoft.png) — тоже
-  if (TCH.wst === 2 && !TCH.lsSent) { TCH.lsSent = true; fetch('landsoft.png').then(r => r.blob()).then(b => createImageBitmap(b)).then(bm => { TCH.w.postMessage({ t: 'lsoft', bm }, [bm]); for (const k of [...TCH.m.keys()]) TCH.m.delete(k); scheduleVector(); }).catch(() => {}); }
+  if (TCH.wst === 2 && !TCH.lsSent) { TCH.lsSent = true; fetch('landsoft.png').then(r => r.blob()).then(b => createImageBitmap(b)).then(bm => { TCH.w.postMessage({ t: 'lsoft', bm }, [bm]); TCH.lsReady = true; for (const k of [...TCH.m.keys()]) TCH.m.delete(k); scheduleVector(); }).catch(() => {}); }
   if (TCH.wst !== 2 || TCH.seaSent || !WV.mask) return; TCH.seaSent = true;
   createImageBitmap(seaBlur()).then(bm => TCH.w.postMessage({ t: 'sea', sea: bm, k: seaBlur().width / MAPINFO.W }, [bm])).catch(() => {});
 }
@@ -1803,7 +1862,27 @@ function tchPump() {   // очередь заказов: не больше 4 н�
   TCH.q.sort((a, b) => a[0] - b[0]);
   while (TCH.q.length && n < 4 && TCH.pend.size < 12) { const [, L, f, cx, cy, key] = TCH.q.shift(); if (TCH.m.has(key) || TCH.pend.has(key)) continue; TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L, f, cx, cy, P: TCH.P }); n++; }
 }
+// AB4: куски деревьев заранее, в простое фонового потока: на титуле — вокруг стартового вида (Константинополь), в игре — от камеры наружу.
+// Не больше 60 % кэша, чтобы не вытеснять видимые
+function tchIdle() {
+  setTimeout(tchIdle, 200);
+  if (TCH.wst === 2) tchSea();
+  if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.6 || document.hidden) return;
+  const inGame = G && !$('app').classList.contains('hidden'), v = UI.view, w = $('mapwrap');
+  let cx, cy, L = 3, f = 1;
+  if (inGame && w && w.clientWidth) { cx = (w.clientWidth / 2 - v.x) / v.z; cy = (w.clientHeight / 2 - v.y) / v.z; const k = Math.min(2, devicePixelRatio || 1) * v.z; if (geoU(v.z) > 0) L = k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12; f = UI.mapMode === 'pol' ? 0 : 1; }
+  else { const p = MAPINFO.pos && MAPINFO.pos.konst, tl = document.getElementById('tload'); if (!p || !tl || !tl.classList.contains('done')) return;   // титул: только когда он готов (не мешать запуску)
+    cx = p[0]; cy = p[1]; if (TCH.m.size >= 60) return; }   // титул: ~60 кусков вокруг Города
+  const CS = TCH.P / L, c0 = Math.floor(cx / CS), r0 = Math.floor(cy / CS), CW = Math.ceil(MAPINFO.W / CS), CH = Math.ceil(MAPINFO.H / CS); let n = 0;
+  for (let R = 0; R < 40 && n < 3; R++) for (let dy = -R; dy <= R && n < 3; dy++) for (let dx = -R; dx <= R && n < 3; dx++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== R) continue;
+    const X = c0 + dx, Y = r0 + dy; if (X < 0 || Y < 0 || X >= CW || Y >= CH) continue; const key = L + ':' + f + ':' + X + ':' + Y;
+    if (TCH.m.has(key) || TCH.pend.has(key)) continue; TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L, f, cx: X, cy: Y, P: TCH.P }); TCH.idleN = (TCH.idleN || 0) + 1; n++; }
+}
+if (!HEADLESS) setTimeout(tchIdle, 1500);
 function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (PERF.on && ICO.sg && geoU(z) > 0) { let n = 0; const g = ICO.sg;   // AB4: деревьев в кадре (для панели F9)
+    for (let gy = Math.floor(vy0 / ICO.CELL); gy <= Math.floor(vy1 / ICO.CELL); gy++) for (let gx = Math.floor(vx0 / ICO.CELL); gx <= Math.floor(vx1 / ICO.CELL); gx++) { const a = g.get(gy * ICO.cw + gx); if (a) for (const o of a) if (o.set.charCodeAt(0) === 116 && o.set.startsWith('tree_') && o.x >= vx0 && o.x <= vx1 && o.y >= vy0 && o.y <= vy1 && (UI.mapMode !== 'pol' || !o.kd)) n++; }
+    PERF.trees = n; } else if (PERF.on) PERF.trees = 0;
   if (UI.mapMode === 'pol') return terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 0, 1, true);   // Y5: снежные хребты и уникальные горы — только светотень   // W3: только снежные хребты
   const aD = fadeIn(z, LADDER.detail);   // W1: с 5× — мелкие детали (переход 4,5–5,5×: поверх куска без них)
   if (aD < 0.99) terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 1, 1);
@@ -2067,14 +2146,9 @@ function paintVector() {
 const MCD = { on: false, st: 0, cv: null };
 const COVD = { on: false, im: null };   // N1: тепловая карта плотности объектов (coverage.png, mkterrain_sprites.py), клавиша K
 function mcLoad() {
-  if (NAV.ok && MCD.st !== 2) {   // Z7: растр nav.bin — непроходимое красным, перевалы жёлтым, броды синим, мосты белым, переправы голубым
-    const W = NAV.W, H = NAV.H, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), im = x.createImageData(W, H), d = im.data, C_ = NAV.cost, F = NAV.fl;
-    for (let i = 0; i < W * H; i++) { const v = C_[i], f = F[i], o = i * 4;
-      if (f & 32) { d[o] = 215; d[o + 1] = 25; d[o + 2] = 25; d[o + 3] = 225; continue; } if (!v) continue;
-      if (f & 4) { d[o] = 255; d[o + 1] = 222; d[o + 2] = 0; d[o + 3] = 240; continue; } if (f & 2) { d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; d[o + 3] = 255; continue; }
-      if (f & 24) { d[o] = 0; d[o + 1] = 200; d[o + 2] = 255; d[o + 3] = 200; continue; } if (f & 1) { d[o] = 40; d[o + 1] = 90; d[o + 2] = 255; d[o + 3] = 220; continue; }
-      const t = Math.min(1, Math.max(0, (v - 14) / 30)); d[o] = 40 + 160 * t; d[o + 1] = 190 - 120 * t; d[o + 2] = 50 - 20 * t; d[o + 3] = 150; }
-    x.putImageData(im, 0, 0); MCD.cv = c; MCD.st = 2; scheduleVector(); return;
+  if (NAV.ok && MCD.st !== 2) {   // Z7: растр nav.bin (картинку строит фоновый поток) — непроходимое красным, перевалы жёлтым, броды синим, мосты белым, переправы голубым
+    if (MCD.st === 4) return;
+    if (NAV.async && NAVW.w) { MCD.st = 4; NAVW.cb.set('ov', m => { const c = document.createElement('canvas'); c.width = m.W; c.height = m.H; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(m.px), m.W, m.H), 0, 0); MCD.cv = c; MCD.st = 2; scheduleVector(); }); NAVW.w.postMessage({ t: 'ov' }); return; }
   }
   if (MCD.st || typeof DecompressionStream === 'undefined') return; MCD.st = 1;
   fetch('movecost.bin').then(r => r.arrayBuffer()).then(async buf => {
@@ -2118,9 +2192,10 @@ function paintSelection(ctx, z) {
   // приказ: щелчок по любой провинции — войско идёт туда по провинциям (через хребты — только по перевалам)
   if (GRID.ok && UI.gridDbg) drawGridDebug(ctx, z);
   myArmies().forEach(x => {
+    if (GRID.ok && NAV.ok) return;   // AB1: маршруты — на слое всадников, каждый кадр (routesDraw)
     if (GRID.ok) {   // сетка: сплошная линия по сглаженному пути; засечки по дням — по настройке (их частота показывает скорость)
       if (!x.path.length) return; if (!x.route || !x.route.t) pathDays(x); const r = x.route; if (!r || !r.t) return;
-      const col = x === a ? 'rgba(190,30,30,.9)' : 'rgba(140,60,165,.75)', t0 = (x.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0), [px, py, i0] = routeAt(r, t0);
+      const col = x === a ? 'rgba(190,30,30,.9)' : 'rgba(140,60,165,.75)', t0 = (x.rt || 0) + dayFrac(x), [px, py, i0] = routeAt(r, t0);
       ctx.strokeStyle = col; ctx.lineWidth = w(x === a ? 2.4 : 1.8); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(px, py); for (let i = i0 + 1; i < r.x.length; i++) ctx.lineTo(r.x[i], r.y[i]); ctx.stroke(); ctx.lineCap = 'butt';
       if (x === a && UI.dayTicks) {
@@ -2224,8 +2299,8 @@ function armyXY(a) {
   const P = MAPINFO.provs;
   if (GRID.ok) {   // сетка: в пути — точка на сглаженном маршруте в текущий момент (каждый кадр); стоит — своя точка
     const r = a.route;
-    if (NAV.ok) { const [x, y] = armyGround(a); return [x + (a._ox || 0), y + (a._oy || 0)]; }   // Z4: точка на земле + мягкое расталкивание (без сдвига по клеткам)
-    if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0)); a.head = routeHeading(r, i + 1); return [x, y - 4]; }
+    if (NAV.ok) { if (a._dp) return [a._dp[0], a._dp[1]]; const [x, y] = armyGround(a); return [x + (a._ox || 0), y + (a._oy || 0)]; }   // AB1: та же точка, что у фигуры   // Z4: точка на земле + мягкое расталкивание (без сдвига по клеткам)
+    if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + dayFrac(a)); a.head = routeHeading(r, i + 1); return [x, y - 4]; }
     const c = armyCell(a), q = a.pos && cellAt(a.pos[0], a.pos[1]) === c ? a.pos : cellXY(c), i = Math.max(0, G.armies.filter(x => !x.route && x.cell === c).indexOf(a));
     return [q[0] + i * 6, q[1] - 4 - i * 24];
   }
@@ -2235,11 +2310,12 @@ function armyXY(a) {
 // Z4: точка войска на земле в этот кадр (дробный день — по часам интерфейса)
 function armyGround(a) {
   const r = a.route;
-  if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0)); a.head = routeHeading(r, i + 1); return [x, y]; }
+  if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + dayFrac(a)); a.head = routeHeading(r, i + 1); return [x, y]; }
   if (a.pos) return a.pos; return cellXY(armyCell(a));
 }
 function moveMarkers() {
   const box = $('armymk'); if (!box) return;
+  if (NAV.ok) return;   // AB1: метки и линии — в armyFrame
   for (const el of box.children) { const a = G.armies.find(x => x.id === +el.dataset.army); if (!a || !a.route) continue; const [x, y] = armyXY(a); el.style.left = x + 'px'; el.style.top = y + 'px'; const d = el.querySelector('.dir'); if (d) d.style.transform = `rotate(${(a.head || 0).toFixed(3)}rad)`; }
   if (myArmies().some(x => x.route && x.id === UI.selArmy) || G.armies.some(x => x.route && x.owner === 'byz')) scheduleVector();   // линия маршрута — от текущей точки
 }
@@ -2344,14 +2420,44 @@ function riderSheet(col) {
     for (let j = 0; j < 3; j++) d[o + j] = d[o + j] * (1 - k) + Math.min(255, rgb[j] * L) * k; }
   x.putImageData(im, 0, 0); RIDER.tint.set(col, c); return c;
 }
+// AB1/AB2: линии маршрутов своих войск, точки дней, точки маршрута (Shift + правая), предпросмотр под курсором — каждый кадр на слое всадников
+function routesDraw(x, v, z, dpr) {
+  const a = UI.selArmy && G.armies.find(q => q.id === UI.selArmy), w = p => p / z;
+  x.save(); x.setTransform(z * dpr, 0, 0, z * dpr, v.x * dpr, v.y * dpr); x.lineJoin = 'round'; x.lineCap = 'round';
+  for (const q of myArmies()) {
+    const r = q.route, me = q === a; if (!q.path.length || !r || !r.t) continue;
+    const col = me ? 'rgba(190,30,30,.9)' : 'rgba(140,60,165,.75)', t0 = (q.rt || 0) + dayFrac(q), st = q._dp ? [q._dp[0] - (q._ox || 0), q._dp[1] - (q._oy || 0)] : null;
+    let [px, py, i0] = routeAt(r, t0); if (st) { px = st[0]; py = st[1]; }
+    let end;
+    if (r.hold && q.goalXY) {   // путь ещё считается — пунктир к цели
+      x.setLineDash([w(5), w(5)]); x.strokeStyle = col; x.lineWidth = w(1.6); x.beginPath(); x.moveTo(px, py); x.lineTo(q.goalXY[0], q.goalXY[1]); x.stroke(); x.setLineDash([]); end = q.goalXY;
+    } else {
+      x.strokeStyle = col; x.lineWidth = w(me ? 2.4 : 1.8); x.beginPath(); x.moveTo(px, py); for (let i = i0 + 1; i < r.x.length; i++) x.lineTo(r.x[i], r.y[i]); x.stroke();
+      const n = r.x.length - 1; end = [r.x[n], r.y[n]];
+      if (me) for (let d = Math.floor(t0) + 1; d < r.t[n]; d++) { const [qx, qy] = routeAt(r, d); x.beginPath(); x.arc(qx, qy, w(2.6), 0, 7); x.fillStyle = 'rgba(255,244,225,.95)'; x.fill(); x.beginPath(); x.arc(qx, qy, w(1.6), 0, 7); x.fillStyle = col; x.fill(); }   // точка на каждый день
+      if (me && UI.navDbg && r.fine && NAV.SW) { const W = NAV.W, SQ = NAV.SQ; x.lineWidth = w(1); x.strokeStyle = 'rgba(0,90,255,.5)';
+        for (const s of r.sqs) { const sx = s % NAV.SW, sy = (s - sx) / NAV.SW; x.strokeRect(sx * SQ, sy * SQ, SQ, SQ); }
+        x.strokeStyle = 'rgba(0,0,0,.9)'; x.lineWidth = w(1.1); x.beginPath(); r.fine.forEach((i, k) => { const X = i % W + 0.5, Y = (i - i % W) / W + 0.5; if (k) x.lineTo(X, Y); else x.moveTo(X, Y); }); x.stroke();
+        x.fillStyle = '#ffe000'; for (const i of r.keep) { x.beginPath(); x.arc(i % W + 0.5, (i - i % W) / W + 0.5, w(2.6), 0, 7); x.fill(); } }
+    }
+    if (q.wps && q.wps.length) {   // точки маршрута: пунктир между ними
+      x.setLineDash([w(4), w(4)]); x.strokeStyle = col; x.lineWidth = w(1.6); x.beginPath(); x.moveTo(end[0], end[1]); for (const p of q.wps) x.lineTo(p[0], p[1]); x.stroke(); x.setLineDash([]);
+      q.wps.forEach((p, i) => { x.beginPath(); x.arc(p[0], p[1], w(4), 0, 7); x.fillStyle = col; x.fill(); x.fillStyle = '#fff'; x.font = `bold ${w(6)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(i + 2, p[0], p[1] + w(0.5)); });
+    }
+    x.beginPath(); x.arc(end[0], end[1], w(4), 0, 7); x.fillStyle = col; x.fill();
+  }
+  const P = PV.r && a && PV.aid === a.id && PV.show ? PV.r : null;   // предпросмотр
+  if (P) { x.globalAlpha = 0.75; x.setLineDash([w(3), w(3)]); x.strokeStyle = '#fff6d0'; x.lineWidth = w(2.6); x.beginPath(); P.x.forEach((X, i) => i ? x.lineTo(X, P.y[i]) : x.moveTo(X, P.y[i])); x.stroke();
+    x.strokeStyle = 'rgba(120,20,20,.95)'; x.lineWidth = w(1.3); x.stroke(); x.setLineDash([]); x.globalAlpha = 1; }
+  x.restore();
+}
 function armyFrame(now) {
   requestAnimationFrame(armyFrame);
   let cv = $('armycv');
   if (!cv) { const w = $('mapwrap'); if (!w || !$('mapover')) return; cv = document.createElement('canvas'); cv.id = 'armycv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1'; w.insertBefore(cv, $('cloudcv')); }
   const show = RIDER.img && G && UI.tab === 'map' && !$('app').classList.contains('hidden') && !document.hidden;
   if (!show) { if (cv.width) cv.width = 0; RIDER.last = now; return; }
-  if (now - RIDER.last < 30) return;
-  const dt = Math.min(0.2, (now - RIDER.last) / 1000); RIDER.last = now;
+  const dt = Math.min(0.2, Math.max(0, (now - RIDER.last) / 1000)); RIDER.last = now;   // AB1: каждый кадр
   const wrap = $('mapwrap'), dpr = Math.min(2, window.devicePixelRatio || 1), Wd = wrap.clientWidth, Hd = wrap.clientHeight;
   if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(Hd * dpr)) { cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); cv.style.width = Wd + 'px'; cv.style.height = Hd + 'px'; }
   const x = cv.getContext('2d'), v = UI.view, z = v.z; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
@@ -2360,18 +2466,31 @@ function armyFrame(now) {
   for (const p of L) { let tx = 0, ty = 0;
     for (const q of L) { if (q === p) continue; let dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy); if (d >= 8) continue;
       if (d < 0.01) { const an = (p.a.id * 2.399) % 6.283; dx = Math.cos(an); dy = Math.sin(an) * 0.6; d = 1; } const f = (8 - d) / 2 / d; tx += dx * f; ty += dy * f * 0.6; }
-    const a = p.a, k = Math.min(1, dt * 5); a._ox = (a._ox || 0) + (tx - (a._ox || 0)) * k; a._oy = (a._oy || 0) + (ty - (a._oy || 0)) * k; }
+    const a = p.a, k = UI.speed ? Math.min(1, dt * 5) : 0; a._ox = (a._ox || 0) + (tx - (a._ox || 0)) * k; a._oy = (a._oy || 0) + (ty - (a._oy || 0)) * k; }
+  // AB1: сглаживание показа. Обычный ход — точка маршрута без запаздывания (пауза — ни на пиксель). Разрыв при смене маршрута
+  // (новый приказ, стыковка точного пути) гасится пружиной ~80 мс; разрыв больше 20 px (бой, отступление) — сразу
+  const kd = Math.exp(-dt / 0.08);
+  for (const p of L) { const a = p.a, tx = p.x + (NAV.ok ? a._ox || 0 : 0), ty = p.y + (NAV.ok ? a._oy || 0 : 0);
+    if (!a._dp || !a._de) { a._dp = [tx, ty]; a._de = [0, 0]; a._rref = a.route; }
+    if (a.route !== a._rref) { a._de = [a._dp[0] - tx, a._dp[1] - ty]; a._rref = a.route; }   // разрыв — в смещение
+    if (Math.hypot(a._de[0], a._de[1]) > 20 || UI.springOff) a._de = [0, 0];
+    a._de[0] *= kd; a._de[1] *= kd; if (Math.abs(a._de[0]) + Math.abs(a._de[1]) < 0.01) a._de[0] = a._de[1] = 0;
+    a._dp = [tx + a._de[0], ty + a._de[1]];
+    if (RIDER.rec) RIDER.rec.push([a.id, now, a._dp[0], a._dp[1], p.x, p.y, UI.speed, a._ox || 0, a._oy || 0]); }
+  if (UI.follow) { const fa = G.armies.find(q => q.id === UI.selArmy); if (!fa || !fa._dp) UI.follow = false; else { const tx = Wd / 2 - fa._dp[0] * z, ty = Hd / 2 - fa._dp[1] * z; if (Math.abs(tx - v.x) + Math.abs(ty - v.y) > 1.5) { v.x = tx; v.y = ty; clampView(); applyView(); } } }   // AB2: F — камера следует
+  if (NAV.ok) routesDraw(x, v, z, dpr);
   const Hs = clamp(12 * z, 32, 64), sc = Hs / RIDER.fh, plate = z >= LADDER.plate, box = $('armymk');
-  L.sort((p, q) => (p.y + (p.a._oy || 0)) - (q.y + (q.a._oy || 0)));
+  if (box && (!RIDER.els || RIDER.elsBox !== box.firstChild)) { RIDER.els = new Map(); for (const el of box.children) RIDER.els.set(+el.dataset.army, el); RIDER.elsBox = box.firstChild; }
+  L.sort((p, q) => p.a._dp[1] - q.a._dp[1]); RIDER.drawn = [];
   for (const p of L) {
-    const a = p.a, gx = p.x + (NAV.ok ? a._ox || 0 : 0), gy = p.y + (NAV.ok ? a._oy || 0 : 0), sel = UI.selArmy === a.id;
-    if (box && NAV.ok) { const el = box.querySelector(`[data-army="${a.id}"]`); if (el) { el.style.left = gx + 'px'; el.style.top = gy + 'px'; } }
+    const a = p.a, gx = a._dp[0], gy = a._dp[1], sel = UI.selArmy === a.id;
+    if (box && NAV.ok) { const el = RIDER.els.get(a.id); if (el) { el.style.left = gx + 'px'; el.style.top = gy + 'px'; } }
     if (plate && !sel && !a.route && !a.leg && GRID.ok && armyCell(a) === cityCell(a.region)) continue;   // в городе — внутри таблички поселения
     const sx = (v.x + gx * z) * dpr, sy = (v.y + gy * z) * dpr;
     if (sx < -100 || sy < -100 || sx > cv.width + 100 || sy > cv.height + 200) continue;
     // скорость и направление в этот момент
     let vpx = 0, head = a.head || 0;
-    if (a.route && a.route.t && UI.speed) { const t = (a.rt || 0) + Math.min(1, clockAcc), q1 = routeAt(a.route, t), q2 = routeAt(a.route, t + 0.04); vpx = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) / 0.04 * DAYS_PER_SEC[UI.speed]; if (vpx > 0.01) head = Math.atan2(q2[1] - q1[1], q2[0] - q1[0]); }
+    if (a.route && a.route.t && UI.speed) { const t = (a.rt || 0) + dayFrac(a), q1 = routeAt(a.route, t), q2 = routeAt(a.route, t + 0.04); vpx = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) / 0.04 * DAYS_PER_SEC[UI.speed]; if (vpx > 0.01) head = Math.atan2(q2[1] - q1[1], q2[0] - q1[0]); }
     const want = Math.cos(head) < -0.15 ? -1 : Math.cos(head) > 0.15 ? 1 : (a._face || 1);
     if (want !== (a._face || 1) && vpx > 0.01) { a._ft = (a._ft || 0) + dt; if (a._ft >= 0.3) { a._face = want; a._ft = 0; } } else a._ft = 0;
     if (vpx > 0.01) a._ph = ((a._ph || 0) + dt * Math.min(12, vpx * z / 9)) % 4; else a._ph = 0;
@@ -2380,6 +2499,7 @@ function armyFrame(now) {
     if (sel) { x.strokeStyle = 'rgba(255,236,150,.95)'; x.lineWidth = 2 * dpr; x.beginPath(); x.ellipse(sx, sy - lift, wpx * 0.5, wpx * 0.17, 0, 0, 7); x.stroke(); x.strokeStyle = 'rgba(60,30,0,.6)'; x.lineWidth = 1 * dpr; x.beginPath(); x.ellipse(sx, sy - lift, wpx * 0.5 + 2 * dpr, wpx * 0.17 + 2 * dpr, 0, 0, 7); x.stroke(); }
     const fr = Math.floor(a._ph || 0) % 4, sh = riderSheet(FACTIONS[a.owner].color);
     x.save(); x.translate(sx, sy - lift); x.scale((a._face || 1) * S, S); x.drawImage(sh, fr * RIDER.fw, 0, RIDER.fw, RIDER.fh, -RIDER.fx, -RIDER.fy, RIDER.fw, RIDER.fh); x.restore();
+    RIDER.drawn.push([a.id, (sx - RIDER.fx * S) / dpr, (sy - lift - RIDER.fy * S) / dpr, wpx / dpr, RIDER.fh * S / dpr]);   // AB2: прямоугольник картинки (px экрана) — для выбора щелчком
   }
 }
 if (!HEADLESS) requestAnimationFrame(armyFrame);
@@ -2799,21 +2919,68 @@ function waveFrame(now) {
 if (!HEADLESS) requestAnimationFrame(waveFrame);
 
 /* --- часы: реальное время с паузой и тремя скоростями --- */
-// скорости как в Europa Universalis: день за 2 с, 1 с, 0,5 с, 0,2 с, 0,1 с
-const DAYS_PER_SEC = [0, 0.5, 1, 2, 5, 10];
+// AB3: 5 с/день, 2 с/день, 1 с/день, 3 дня/с, 8 дней/с
+const DAYS_PER_SEC = [0, 0.2, 0.5, 1, 3, 8];
+// AB4: замеры (F9): кадры в секунду, самый долгий кадр за 10 с, мс на игровой день, мс на перерисовку интерфейса, память, деревья в кадре
+const PERF = { on: false, fr: [], day: [], ui: [], partial: 0, fills: 0, trees: 0, last: 0, save: 0 };
+function perfFrame(now) {
+  requestAnimationFrame(perfFrame);
+  if (PERF.last) PERF.fr.push([now, now - PERF.last]); PERF.last = now;
+  while (PERF.fr.length && now - PERF.fr[0][0] > 10000) PERF.fr.shift();
+  if (PERF.day.length > 60) PERF.day.splice(0, PERF.day.length - 60); if (PERF.ui.length > 60) PERF.ui.splice(0, PERF.ui.length - 60);
+  if (PERF.on && (!PERF.shown || now - PERF.shown > 500)) { PERF.shown = now; perfPanel(); }
+}
+function perfStats() {
+  const now = performance.now(), f1 = PERF.fr.filter(f => now - f[0] <= 1000), avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0, mx = a => a.length ? Math.max(...a) : 0;
+  const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null;
+  return { fps: f1.length, maxFrame: Math.round(mx(PERF.fr.map(f => f[1]))), dayMs: +avg(PERF.day.slice(-20)).toFixed(1), dayMax: Math.round(mx(PERF.day.slice(-20))), uiMs: +avg(PERF.ui.slice(-20)).toFixed(1), memMB: mem, trees: PERF.trees, save: +PERF.save.toFixed(1), partial: PERF.partial, fills: PERF.fills };
+}
+function perfPanel() {
+  let p = $('perfp'); if (!PERF.on) { if (p) p.remove(); return; }
+  if (!p) { p = document.createElement('div'); p.id = 'perfp'; p.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:60;background:rgba(15,12,8,.86);color:#e8e0c8;font:12px/1.45 monospace;padding:6px 10px;border-radius:6px;pointer-events:none;white-space:pre'; document.body.appendChild(p); }
+  const s = perfStats();
+  p.textContent = `кадров/с       ${s.fps}\nдолгий кадр 10с ${s.maxFrame} мс\nигровой день   ${s.dayMs} мс (макс ${s.dayMax})\nперерисовка UI ${s.uiMs} мс\nсохранение     ${s.save} мс\nпамять JS      ${s.memMB == null ? '—' : s.memMB + ' МБ'}\nдеревьев в кадре ${s.trees}`;
+}
+if (!HEADLESS) requestAnimationFrame(perfFrame);
 UI.speed = 0; UI.autoPause = true;
 try { UI.autoPause = localStorage.getItem('poly_autopause') !== 'off'; } catch (e) { }
-function setSpeed(v) { UI.speed = v; if (v) { UI.lastSpeed = v; SFX.play('turn'); } document.querySelectorAll('[data-spd]').forEach(b => b.classList.toggle('on', +b.dataset.spd === v)); }
+function setSpeed(v) { if (!v && UI.speed && G && UI.saveT) { clearTimeout(UI.saveT); UI.saveT = 0; save(); } UI.speed = v; if (v) { UI.lastSpeed = v; SFX.play('turn'); } document.querySelectorAll('[data-spd]').forEach(b => b.classList.toggle('on', +b.dataset.spd === v)); }
 let clockAcc = 0, clockLast = 0;
+// AB1: дробь дня для войска. Пока идёт расчёт дня, войска, уже сдвинутые на сутки (rt вырос), берут clockAcc − 1 — без отката назад
+const DAYRUN = { on: false, rt: new Map() };
+function dayFrac(a) {
+  // до расчёта дня дробь может чуть перейти за 1 (кадр, в котором наступил новый день): без упора и без рывка после расчёта
+  const f = Math.min(2, clockAcc);
+  if (DAYRUN.on && a) { const r0 = DAYRUN.rt.get(a); if (r0 !== undefined && (a.rt || 0) !== r0[0] || r0 && a.route !== r0[1]) return Math.max(0, Math.min(1, clockAcc - 1)); }
+  return f;
+}
 function clockFrame(now) {
   requestAnimationFrame(clockFrame);
   const dt = clockLast ? Math.min(0.25, (now - clockLast) / 1000) : 0; clockLast = now;
   if (!G || G.over || !UI.speed || busy || $('app').classList.contains('hidden') || !$('modal').classList.contains('hidden') || !$('battle').classList.contains('hidden')) return;
   clockAcc += dt * DAYS_PER_SEC[UI.speed];
-  if (clockAcc >= 1) { clockAcc = Math.min(clockAcc - 1, 3); runDay(); }
+  if (clockAcc >= 1) runDay();
   else if (GRID.ok && G.armies.some(a => a.route)) moveMarkers();   // плавное движение войск между днями
 }
+// AB4: ежедневная частичная перерисовка: верхняя строка, боковая панель, метки; заливка и границы — только при смене владельца
+function ownSig() { syncProv(); let h = 0; for (const id in G.regions) { const o = G.regions[id].owner; for (let i = 0; i < o.length; i++) h = (h * 31 + o.charCodeAt(i)) | 0; h = (h * 7 + 1) | 0; } if (G.prov) for (const o of G.prov) { const t = o || ''; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; h = (h * 5 + 3) | 0; } return h; }
+function dayRedraw() {
+  const tR = performance.now(), sig = ownSig();
+  renderTop(); renderTabs();
+  if (UI.tab === 'map') { if (sig !== UI.ownSig) { UI.ownSig = sig; applyNames(); drawOverlay(); SELP.key = ''; drawVector(); PERF.fills++; } renderMarkers(); renderSide(); }
+  else if (UI.tab === 'court') renderCourt(); else if (UI.tab === 'state') renderState(); else if (UI.tab === 'log') renderLog();
+  PERF.ui.push(performance.now() - tR); PERF.partial++;
+}
+// сохранение — не чаще раза в 3 с (и при паузе / уходе со страницы)
+function saveSoon() { if (UI.saveT) return; UI.saveT = setTimeout(() => { UI.saveT = 0; save(); }, 3000); }
+if (!HEADLESS) { addEventListener('visibilitychange', () => { if (document.hidden && G) save(); }); addEventListener('pagehide', () => { if (G) save(); }); }
 async function runDay() {
+  DAYRUN.on = true; DAYRUN.rt.clear(); for (const a of G.armies) DAYRUN.rt.set(a, [a.rt || 0, a.route]);
+  if (typeof navResume === 'function') navResume();
+  const tD = performance.now();
+  try { await runDay1(); } finally { DAYRUN.on = false; clockAcc = Math.min(Math.max(0, clockAcc - 1), 3); PERF.day.push(performance.now() - tD); }
+}
+async function runDay1() {
   const before = G.log.length ? G.log[0] : null, season = G.season;
   const mineBefore = new Set(myRegions().filter(r => G.armies.some(a => a.region === r.id && atWar('byz', a.owner))).map(r => r.id));
   const changed = await advanceDay();
@@ -2821,7 +2988,7 @@ async function runDay() {
   if (G.over) { save(); renderAll(); showFinale(); return; }
   const fresh = G.log.slice(0, Math.max(0, G.log.indexOf(before)));
   const threat = myRegions().filter(r => G.armies.some(a => a.region === r.id && atWar('byz', a.owner)) && !mineBefore.has(r.id));
-  if (changed || fresh.length) { save(); renderAll(); } else { $('tdate') && ($('tdate').textContent = dayDate()); renderArmies(); if (G.day % 3 === 0 && myArmies().some(x => x.leg)) scheduleVector(); if (UI.selArmy && G.day % 2 === 0) renderSide(); }   // карта — только ради линий маршрутов, и не каждый день
+  if (changed) { save(); renderAll(); } else if (fresh.length) { saveSoon(); dayRedraw(); } else { $('tdate') && ($('tdate').textContent = dayDate()); renderArmies(); if (G.day % 3 === 0 && myArmies().some(x => x.leg)) scheduleVector(); if (UI.selArmy && G.day % 2 === 0) renderSide(); }   // карта — только ради линий маршрутов, и не каждый день
   if (UI.autoPause && (threat.length || fresh.some(l => l.k === 'imp'))) {
     setSpeed(0); toast(threat.length ? `Враг вошёл в наши земли: ${threat.map(r => RNAME[r.id]).join(', ')}. Пауза.` : 'Важное событие — пауза.');
   }
@@ -2944,7 +3111,7 @@ function bindArmyPanel(a) {
   S.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => { if (!recruit(a, b.dataset.rec)) { toast('Нельзя нанять (деньги, люди или лимит отрядов).'); SFX.play('error'); } else SFX.play('coin'); renderAll(); });
   S.querySelectorAll('[data-dis]').forEach(b => b.onclick = () => { const u = a.units[+b.dataset.dis]; if (u.type !== 'merc' && R(a.region).owner === 'byz') R(a.region).pop += u.men / 2000; a.units.splice(+b.dataset.dis, 1); if (!a.units.length) { removeArmyQuiet(a); UI.selArmy = null; } renderAll(); });
   S.querySelectorAll('[data-merge]').forEach(b => b.onclick = () => { const o = G.armies.find(x => x.id === +b.dataset.merge); const room = 12 - a.units.length; a.units.push(...o.units.splice(0, room)); if (!o.units.length) removeArmyQuiet(o); renderAll(); });
-  if ($('bStop')) $('bStop').onclick = () => { if (NAV.ok) armyStopNow(a); else a.path = []; renderAll(); };   // Z4: замирает там, где стоит в этот кадр
+  if ($('bStop')) $('bStop').onclick = () => armyHalt(a);   // Z4: замирает там, где стоит в этот кадр
   const selIdx = () => [...UI.selUnits.set].filter(i => i < a.units.length);
   S.querySelectorAll('[data-uc]').forEach(cb => cb.onchange = () => { const i = +cb.dataset.uc; if (cb.checked) UI.selUnits.set.add(i); else UI.selUnits.set.delete(i); });
   const xfer = (o, idx) => { if (!idx.length) { toast('Отметьте отряды галочками или перетащите строку на кнопку.'); return; } const n = transferUnits(a, o, idx); UI.selUnits = null; toast(n ? `Передано отрядов: ${n} → «${o.name}».` : 'В том войске нет места (не больше 12 отрядов).'); if (!G.armies.includes(a)) UI.selArmy = o.id; renderAll(); };
@@ -3320,7 +3487,8 @@ function bvAiTurn() {
 
 /* ---------- 6. СОХРАНЕНИЕ И ЗАПУСК ---------- */
 const SAVE_KEY = 'polychronion_save_v2';
-function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(G)); } catch (e) { } }
+const UI_KEYS = new Set(['_dp', '_de', '_rref', '_ox', '_oy', '_face', '_ft', '_ph']);   // поля показа — не в сохранение
+function save() { const t = performance.now(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(G, (k, v) => UI_KEYS.has(k) ? undefined : v)); } catch (e) { } PERF.save = performance.now() - t; }
 function load() { try { const s = localStorage.getItem(SAVE_KEY); if (!s) return false; G = JSON.parse(s); if (!G.prov) initProv(); return true; } catch (e) { return false; } }
 function hasSave() { try { return !!localStorage.getItem(SAVE_KEY); } catch (e) { return false; } }
 function enterGame() { $('title').classList.add('hidden'); $('app').classList.remove('hidden'); if (!regionGrid) initMap(); else fitMap(); UI.sel = null; UI.selArmy = null; UI.tab = 'map'; ['map', 'court', 'state', 'log'].forEach(k => $('view-' + k).classList.toggle('hidden', k !== 'map')); renderAll(); if (G.over) showFinale(); }
@@ -3361,7 +3529,11 @@ function boot() {
     if (['1', '2', '3', '4', '5'].includes(e.key)) setSpeed(+e.key);
     if (e.key === '+' || e.key === '=') setSpeed(Math.min(5, (UI.speed || UI.lastSpeed || 0) + 1));
     if (e.key === '-') setSpeed(Math.max(0, UI.speed - 1));
-    if (e.key === 'Escape') { UI.sel = null; UI.selArmy = null; UI.selProv = null; renderAll(); }
+    if (e.key === 'Escape') deselect();
+    if (e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы') { const a = UI.selArmy && G.armies.find(x => x.id === UI.selArmy); if (a && a.owner === 'byz' && (a.path.length || (a.wps && a.wps.length))) { armyHalt(a); toast(`${a.name}: стоять.`); } }
+    if (e.key === 'Tab') { e.preventDefault(); cycleArmy(e.shiftKey ? -1 : 1); }
+    if (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') { UI.follow = !UI.follow && !!UI.selArmy; toast(UI.follow ? 'Камера следует за войском (F — выключить)' : 'Камера свободна'); }
+    if (e.key === 'F9') { e.preventDefault(); PERF.on = !PERF.on; perfPanel(); }
   });
 }
 if (!HEADLESS) boot();
