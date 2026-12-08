@@ -2,7 +2,9 @@
 # перевалов, рощи, уникальные горы, модель Афона) по тем же terrain_sprites.json, landmarks.json и icons_t*.bin, затем:
 #   ../hi_wc{VAR}/X_Y.jpg — плитки 2× дальнего уровня (вместо прежних со значками-треугольниками),
 #   ../map_wc{VAR}.jpg    — вся карта 1× (уменьшение тех же плиток),
-#   ../relief_wc{VAR}.png — маска нарисованного рельефа для политической карты (горы 255, леса 165, реки 180).
+#   ../relief_wc{VAR}.png — маска нарисованного рельефа для политической карты (горы 255, леса 165, реки 180),
+#   ../hi_wc{VAR}p/X_Y.jpg и ../map_pol{VAR}.jpg — W3: подложка политического режима: только светотень, снежные хребты,
+#      уникальные горы, реки и модели; без деревьев, рощ, холмов, кочек, бурых гор и перевалов.
 # Запуск после mkwater.py (NOICONS=1) и mkterrain_sprites.py: python3 -I mkbake.py ..   (VAR=2 — второй стиль)
 import os, sys, json, struct
 import numpy as np
@@ -83,7 +85,9 @@ def tree(con, k, px, tn=4):
     key = (con, k, px, tn)
     if key not in _tc: _tc[key] = tint(TREES.crop((k * NT, con * NT, k * NT + NT, con * NT + NT)).resize((px, px), Image.LANCZOS), None if tn == 15 else TONES[tn], 0.72)
     return _tc[key]
-outd = OUT + f'/hi_wc{VAR}'; os.makedirs(outd, exist_ok=True)
+outd = OUT + f'/hi_wc{VAR}'; os.makedirs(outd, exist_ok=True); outp = OUT + f'/hi_wc{VAR}p'; os.makedirs(outp, exist_ok=True)
+def pol_keep(set_): return set_.startswith(('lm_', 'athos_', 'massif_3', 'massif_4', 'massif_5', 'massif_s')) or set_ == 'lego_summit'   # W3: снежные хребты и уникальные горы
+fullp = np.zeros((H, W, 3), np.uint8)
 full = np.asarray(Image.open(OUT + f'/map_wc{VAR}.jpg').convert('RGB')).copy()
 rel = np.zeros((H, W), np.uint8)
 cover_tot = cover_land = 0
@@ -102,7 +106,7 @@ for tx_, ty_ in idx['tiles']:
             a = np.asarray(base).copy(); _, (iy, ix) = nd.distance_transform_edt(mk, return_indices=True); a[mk] = a[iy[mk], ix[mk]]
             a[..., :3] = np.where(mk[..., None], nd.gaussian_filter(a[..., :3].astype(np.float32), (3, 3, 0)), a[..., :3]).astype(np.uint8)
             base = Image.fromarray(a, 'RGBA'); base.convert('RGB').save(OUT + f'/hi_wc{VAR}c/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
-    lay = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); mtn = Image.new('L', (tw, th), 0); tre = Image.new('L', (tw, th), 0)
+    lay = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); layp = Image.new('RGBA', (tw, th), (0, 0, 0, 0)); mtn = Image.new('L', (tw, th), 0); tre = Image.new('L', (tw, th), 0)
     seen = []
     for cy in range(int((Y0 - 60) // CELL), int((Y1 + 200) // CELL) + 1):
         for cx in range(int((X0 - 200) // CELL), int((X1 + 200) // CELL) + 1): seen += grid.get((cy, cx), [])
@@ -118,7 +122,8 @@ for tx_, ty_ in idx['tiles']:
                 gx = np.clip(((np.arange(ww) + px0) / K + X0).astype(int), 0, W - 1); gy = np.clip(((np.arange(hh) + py0) / K + Y0).astype(int), 0, H - 1)
                 ls = LANDS[gy[:, None], gx[None, :]]
                 a[..., 3] *= 1 - ramp * (1 - np.clip((ls - 0.25) / 0.5, 0, 1)); sp = Image.fromarray(a.astype(np.uint8), 'RGBA')
-            lay.alpha_composite(sp, (px0, py0)) if px0 >= 0 and py0 >= 0 and px0 + sp.width <= tw and py0 + sp.height <= th else lay.paste(Image.alpha_composite(lay.crop((px0, py0, px0 + sp.width, py0 + sp.height)), sp), (px0, py0))
+            for L_ in ((lay, layp) if pol_keep(set_) else (lay,)):
+                L_.alpha_composite(sp, (px0, py0)) if px0 >= 0 and py0 >= 0 and px0 + sp.width <= tw and py0 + sp.height <= th else L_.paste(Image.alpha_composite(L_.crop((px0, py0, px0 + sp.width, py0 + sp.height)), sp), (px0, py0))
             (tre if set_.startswith('tree_') else mtn).paste(255, (px0, py0), sp.getchannel('A').point(lambda q: 255 if q > 128 else 0))   # деревья — в маску леса, не гор
         else:
             x, y, r, con, k, tn = d; px = max(3, int(round(r * 4.2 * K)))
@@ -135,20 +140,26 @@ for tx_, ty_ in idx['tiles']:
         out = out.copy(); out.paste(Image.alpha_composite(out.crop((px0, py0, px0 + im.width, py0 + im.height)), im), (px0, py0))
         mtn.paste(165, (px0, py0), im.getchannel('A').point(lambda q: 255 if q > 128 else 0))
     sm = np.asarray(SOFT.crop((X0, Y0, X0 + tw // K, Y0 + th // K)).resize((tw, th), Image.BILINEAR)).astype(np.float32) / 255   # P3: всё по контуру суши
-    la_ = np.asarray(lay).copy(); la_[..., 3] = (la_[..., 3] * sm).astype(np.uint8); lay = Image.fromarray(la_, 'RGBA')
-    out = Image.alpha_composite(out, lay).convert('RGB')
-    if K == 2:   # P4: береговая линия поверх объектов — тёмная (#1e282d), 65 %
-        e_ = EDGE2[Y0 * 2:Y0 * 2 + th, X0 * 2:X0 * 2 + tw]; o_ = np.asarray(out).astype(np.float32); hh_, ww_ = e_.shape
-        o_[:hh_, :ww_][e_] = o_[:hh_, :ww_][e_] * 0.35 + np.array([30, 40, 45], np.float32) * 0.65; out = Image.fromarray(o_.astype(np.uint8))
+    def fin(o, L_):
+        la_ = np.asarray(L_).copy(); la_[..., 3] = (la_[..., 3] * sm).astype(np.uint8)
+        o = Image.alpha_composite(o, Image.fromarray(la_, 'RGBA')).convert('RGB')
+        if K == 2:   # P4: береговая линия поверх объектов — тёмная (#1e282d), 65 %
+            e_ = EDGE2[Y0 * 2:Y0 * 2 + th, X0 * 2:X0 * 2 + tw]; o_ = np.asarray(o).astype(np.float32); hh_, ww_ = e_.shape
+            o_[:hh_, :ww_][e_] = o_[:hh_, :ww_][e_] * 0.35 + np.array([30, 40, 45], np.float32) * 0.65; o = Image.fromarray(o_.astype(np.uint8))
+        return o
+    outP = fin(out, layp); out = fin(out, lay)
     out.save(f'{outd}/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
+    outP.save(f'{outp}/{tx_}_{ty_}.jpg', quality=84, optimize=True, progressive=True)
     # дальний вид 1× и маска рельефа
     w1, h1 = tw // K, th // K
-    full[Y0:Y0 + h1, X0:X0 + w1] = np.asarray(out.resize((w1, h1), Image.LANCZOS))
+    full[Y0:Y0 + h1, X0:X0 + w1] = np.asarray(out.resize((w1, h1), Image.LANCZOS)); fullp[Y0:Y0 + h1, X0:X0 + w1] = np.asarray(outP.resize((w1, h1), Image.LANCZOS))
     mm = np.asarray(mtn.resize((w1, h1), Image.BOX)) > 100; tt = np.asarray(tre.resize((w1, h1), Image.BOX)) > 100
     rr = np.zeros((h1, w1), np.uint8); rr[tt] = 165; rr[RIV[Y0:Y0 + h1, X0:X0 + w1]] = 180; rr[mm] = 255
     rel[Y0:Y0 + h1, X0:X0 + w1] = rr
     ln = land[Y0:Y0 + h1, X0:X0 + w1]; cover_tot += int(((mm | tt) & ln).sum()); cover_land += int(ln.sum())
-json.dump(idx, open(outd + '/index.json', 'w'))
+json.dump(idx, open(outd + '/index.json', 'w')); json.dump(idx, open(outp + '/index.json', 'w'))
+cov = np.all(fullp == 0, axis=2); fullp[cov] = full[cov]   # вне плиток (открытое море) — как в обычной карте
+Image.fromarray(fullp).save(OUT + f'/map_pol{VAR}.jpg', quality=90, optimize=True, progressive=True)
 Image.fromarray(full).save(OUT + f'/map_wc{VAR}.jpg', quality=90, optimize=True, progressive=True)
 Image.fromarray(rel).save(OUT + f'/relief_wc{VAR}.png', optimize=True)
 print('запечено плиток', len(idx['tiles']), 'рельеф и лес занимают', round(100 * cover_tot / max(1, cover_land), 1), '% суши')
