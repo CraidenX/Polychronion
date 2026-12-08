@@ -497,7 +497,7 @@ const nearCity = (a, rid) => !GRID.ok || cellDist(armyCell(a), cityCell(rid)) <=
 // клетка войска: если не задана или не в его регионе — у города региона (новое войско, отступление, событие)
 function armyCell(a) {
   if (!GRID.ok) return 0;
-  if (a.cell == null || provReg(cellProv(a.cell)) !== RID(a.region)) { a.pos = null; a.cell = cityCell(a.region); const k = G.armies.filter(x => x !== a && x.cell === a.cell).length; if (k) a.cell = snapCell(a.cell + (k % 3 - 1) + (k > 2 ? GRID.GW : -GRID.GW), provGraph().main[RID(a.region)], 3); a.route = null; }
+  if (a.cell == null || (provReg(cellProv(a.cell)) !== RID(a.region) && !(NAV.ok && a.pos && cellProv(a.cell) < 0))) { a.pos = null; a.cell = cityCell(a.region); const k = G.armies.filter(x => x !== a && x.cell === a.cell).length; if (k) a.cell = snapCell(a.cell + (k % 3 - 1) + (k > 2 ? GRID.GW : -GRID.GW), provGraph().main[RID(a.region)], 3); a.route = null; }
   return a.cell;
 }
 // куда войску можно: свои регионы, текущий и те, куда разрешён вход (война, союз); море — с флотом, без флота — только проливы
@@ -602,7 +602,12 @@ function buildRoute(x0, y0, nodes, sail) {
 }
 // маршрут войска до клетки goal: A* напрямую, нить, сглаживание; кэш по началу, цели и владельцу
 function planRoute(a, goal) {
-  const s = armyCell(a); if (goal == null || goal === s) return null;
+  const s = armyCell(a); if (goal == null) return null;
+  if (NAV.ok) {   // Z3: точный путь по растру 1 px — от точки войска до точки приказа
+    const [x0, y0] = a.pos || cellXY(s), [x1, y1] = a.goalXY || cellXY(goal); if (Math.hypot(x1 - x0, y1 - y0) < 1.5) return null;
+    const allow = provAllow(a); return navRoute(x0, y0, x1, y1, allow, a._allowKey);
+  }
+  if (goal === s) return null;
   const allow = provAllow(a), sail = canSail(a.owner), key = a.owner + ':' + s + '>' + goal + ':' + sail;
   let cells = GRID.cache.get(key);
   if (cells === undefined) { cells = gridPath(s, goal, allow, sail); if (!cells) GRID.fails = (GRID.fails || 0) + 1; GRID.plans = (GRID.plans || 0) + 1; if (GRID.cache.size > 400) GRID.cache.delete(GRID.cache.keys().next().value); GRID.cache.set(key, cells); }
@@ -652,13 +657,13 @@ async function gridDay(a) {
     }
   }
   const [px, py] = routeAt(R0, t1); a.pos = [px, py];
-  if (t1 >= R0.t[R0.t.length - 1]) { a.route = null; a.path = []; a.cell = a.goal != null ? a.goal : a.cell; }
+  if (t1 >= R0.t[R0.t.length - 1]) { a.route = null; a.path = []; a.stopping = false; a.cell = NAV.ok ? cellAt(px, py) : a.goal != null ? a.goal : a.cell; }   // Z4: стоит там, где кончился путь (без прыжка в центр клетки)
 }
 function pathDays(a) { if (GRID.ok && a.path.length) { if (!a.route) { const r = planRoute(a, a.goal); if (r) { a.route = r; a.rt = 0; } } return Math.round(routeDaysLeft(a)); } const g = provGraph(); let s = 0, v = armyProv(a); for (const w of a.path) { const e = g.adj[v].find(x => x.to === w); s += e ? e.d : 0; v = w; } return s; }
 function findPath(a, to) { const p = findProvPath(a, to); return p; }
 // свой маршрут: продолжить путь от последней точки похода до новой провинции (Ctrl/Shift + щелчок)
-function addWaypoint(a, to, prov, cell) {
-  if (GRID.ok) return setArmyPath(a, to, prov, cell);   // сетка: приказ всегда в точку — путь пересчитывается напрямую
+function addWaypoint(a, to, prov, cell, xy) {
+  if (GRID.ok) return setArmyPath(a, to, prov, cell, xy);   // сетка: приказ всегда в точку — путь пересчитывается напрямую
   const last = a.path.length ? a.path[a.path.length - 1] : armyProv(a);
   if (prov === last) return true;
   const p = findProvPath(a, to, prov, last); if (!p) return false;
@@ -678,15 +683,27 @@ function splitArmy(a, idx) {
   const n = addArmy(a.owner, a.region, [], 'Войско ' + (myArmies().length + 1)); n.prov = armyProv(a); if (GRID.ok) n.cell = armyCell(a);
   transferUnits(a, n, idx); return n;
 }
-function setArmyPath(a, to, prov, cell) {
-  to = RID(to); a.route = null;
+function setArmyPath(a, to, prov, cell, xy) {
+  to = RID(to); const old = a.route, rt0 = a.rt || 0, oldPath = a.path, oldStop = a.stopping; a.route = null; a.stopping = false;
+  const keepOld = () => { if (NAV.ok) { a.route = old; a.path = oldPath; a.stopping = oldStop; } return false; };   // Z4: неудачный приказ не сбивает текущий
   if (GRID.ok) {   // сетка: приказ в точку — клетка щелчка; щелчок по городу (или цель ИИ — регион) — к городу региона: осада/вход
     armyCell(a);
     const pg = provGraph(), goal = cell != null ? snapCell(cell, prov != null ? prov : cellProv(cell)) : (prov != null ? snapCell(cellAt(MAPINFO.provs[prov][1], MAPINFO.provs[prov][2]), prov) : cityCell(to));
-    const gp = cellProv(goal); if (gp < 0) return false;
-    if (goal === a.cell) { a.path = []; return true; }
-    if (pg.reg[gp] !== RID(a.region) && !canEnter(a.owner, pg.reg[gp])) return false;
+    const gp = cellProv(goal); if (gp < 0) return keepOld();
+    a.goalXY = NAV.ok ? (xy && cell != null ? [xy[0], xy[1]] : cellXY(goal)) : null;
+    if (NAV.ok) { const q = old && old.t ? routeAt(old, rt0 + navFrac()) : (a.pos || cellXY(a.cell)); if (Math.hypot(a.goalXY[0] - q[0], a.goalXY[1] - q[1]) < 1.5) { a.route = old; if (old) armyStopNow(a); else a.path = []; return true; } }
+    else if (goal === a.cell) { a.path = []; return true; }
+    if (pg.reg[gp] !== RID(a.region) && !canEnter(a.owner, pg.reg[gp])) return keepOld();
     a.goal = goal; a.path = [gp];   // a.path — только для подписи «поход в …» и признака «в пути»
+    if (NAV.ok) {   // Z4: новый путь — из точки, где войско сейчас (без отката к утренней точке)
+      const fr = old && old.t ? navFrac() : 0, p = old && old.t ? routeAt(old, rt0 + fr) : null, from = p ? [p[0], p[1]] : (a.pos || cellXY(a.cell)), allow = provAllow(a);
+      const async_ = a.owner === 'byz' && NAVW.w;
+      let r = async_ ? (() => { if (!NAV.D) NAV.D = navData(); const q = navSolve(NAV.D, from[0], from[1], a.goalXY[0], a.goalXY[1], allow, navMv(), 'coarse'); return q && !q.fail ? q : null; })() : navRoute(from[0], from[1], a.goalXY[0], a.goalXY[1], allow, a._allowKey, a.owner === 'byz');
+      if (!r) return keepOld();
+      a.route = fr > 0 ? routeSplice(old, rt0, fr, r) : navHide(r); a.rt = 0;
+      if (async_) navRefine(a, { from, allow, old: fr > 0 ? old : null, rt0, fr });
+      return true;
+    }
     const r = planRoute(a, goal); if (!r) { a.path = []; return false; }
     a.route = r; a.rt = 0; return true;
   }

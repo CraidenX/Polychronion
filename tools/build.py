@@ -4,7 +4,7 @@ mi=json.load(open(SP+(sys.argv[2] if len(sys.argv)>2 else 'mapinfo.json')))
 mi.setdefault('ids',[r[0] for r in json.load(open(SP+'regions.json'))])
 mi.pop('adj',None)
 if __import__('os').path.exists(SP+'umap/labels_fit.json'): mi['lfit']=json.load(open(SP+'umap/labels_fit.json'))   # W2: подписи внутри границ, по буквам (mklabelsfit.py)
-js=''.join(open(SP+'src/'+f).read() for f in ['2_data.js','3_core.js','4_events.js','5_battle.js','6_ui.js'])
+js=''.join(open(SP+'src/'+f).read() for f in ['2_data.js','3_core.js','3n_nav.js','4_events.js','5_battle.js','6_ui.js'])
 import subprocess, datetime
 try: vn=int(subprocess.run(['git','-C',SP,'rev-list','--count','HEAD'],capture_output=True,text=True).stdout.strip())+1
 except Exception: vn=0

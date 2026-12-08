@@ -56,10 +56,12 @@ h2,h3{font-weight:normal;color:var(--gold2);margin:4px 0 8px}
 .rm.selr .nm{color:#ffd84a}
 .rm.siege .nm::after{content:" ⚔";color:#a01010}
 #markers.plates .ar.incity:not(.sela){display:none}
-.ar{position:absolute;transform:translate(-50%,-100%) scale(var(--s,1));transform-origin:50% 100%;pointer-events:auto;cursor:pointer;font-size:12px;
-  padding:1px 5px;border-radius:5px;border:2px solid #1a1010;color:#fff;text-shadow:0 0 2px #000;white-space:nowrap;box-shadow:0 2px 4px rgba(0,0,0,.5)}
-.ar.mine{border-color:#f3dc95}
-.ar.sela{outline:3px solid #fff}
+.ar{position:absolute;width:0;height:0;transform:scale(var(--s,1));transform-origin:0 0;pointer-events:auto;cursor:pointer}
+.ar .hit{position:absolute;left:calc(var(--hw,40px) * -0.5);bottom:0;width:var(--hw,40px);height:var(--hh,52px)}
+.ar .num{position:absolute;left:0;top:2px;transform:translateX(-50%);font-size:10px;line-height:13px;padding:0 4px;border-radius:4px;border:1px solid #1a1010;color:#fff;text-shadow:0 0 2px #000;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.5)}
+#markers:not(.z3) .ar .num{display:none}
+.ar.mine .num{border-color:#f3dc95}
+.ar.sela .num{outline:2px solid #fff}
 #maploading{position:absolute;inset:0;z-index:8;background:#0e0a14;display:flex;align-items:center;justify-content:center}
 #maploading.done{display:none}
 .lbox{width:min(320px,80%);text-align:center;color:var(--gold)}
@@ -79,7 +81,7 @@ h2,h3{font-weight:normal;color:var(--gold2);margin:4px 0 8px}
 .clock{display:inline-flex;gap:2px;margin-right:6px}
 .clock .spd{min-width:30px;padding:5px 6px;font-size:13px}
 .clock .spd.on{background:var(--purple);border-color:var(--gold);color:#fff}
-.ar.moving{opacity:.92;border-style:dashed}
+.ar.moving .num{opacity:.92;border-style:dashed}
 tr.urow{cursor:grab} tr.urow:active{cursor:grabbing}
 button.drop{outline:2px dashed var(--gold);background:rgba(217,183,95,.25)}
 #newver{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:60;background:rgba(20,12,24,.96);border:1px solid var(--gold);border-radius:8px;padding:8px 12px;color:var(--gold2);font-size:14px;box-shadow:0 4px 18px rgba(0,0,0,.5)}
@@ -170,7 +172,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 136, "date": "08.12.2026 19:09"};
+const GAME_VERSION = {"v": 137, "date": "08.12.2026 20:24"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -927,7 +929,7 @@ const nearCity = (a, rid) => !GRID.ok || cellDist(armyCell(a), cityCell(rid)) <=
 // клетка войска: если не задана или не в его регионе — у города региона (новое войско, отступление, событие)
 function armyCell(a) {
   if (!GRID.ok) return 0;
-  if (a.cell == null || provReg(cellProv(a.cell)) !== RID(a.region)) { a.pos = null; a.cell = cityCell(a.region); const k = G.armies.filter(x => x !== a && x.cell === a.cell).length; if (k) a.cell = snapCell(a.cell + (k % 3 - 1) + (k > 2 ? GRID.GW : -GRID.GW), provGraph().main[RID(a.region)], 3); a.route = null; }
+  if (a.cell == null || (provReg(cellProv(a.cell)) !== RID(a.region) && !(NAV.ok && a.pos && cellProv(a.cell) < 0))) { a.pos = null; a.cell = cityCell(a.region); const k = G.armies.filter(x => x !== a && x.cell === a.cell).length; if (k) a.cell = snapCell(a.cell + (k % 3 - 1) + (k > 2 ? GRID.GW : -GRID.GW), provGraph().main[RID(a.region)], 3); a.route = null; }
   return a.cell;
 }
 // куда войску можно: свои регионы, текущий и те, куда разрешён вход (война, союз); море — с флотом, без флота — только проливы
@@ -1032,7 +1034,12 @@ function buildRoute(x0, y0, nodes, sail) {
 }
 // маршрут войска до клетки goal: A* напрямую, нить, сглаживание; кэш по началу, цели и владельцу
 function planRoute(a, goal) {
-  const s = armyCell(a); if (goal == null || goal === s) return null;
+  const s = armyCell(a); if (goal == null) return null;
+  if (NAV.ok) {   // Z3: точный путь по растру 1 px — от точки войска до точки приказа
+    const [x0, y0] = a.pos || cellXY(s), [x1, y1] = a.goalXY || cellXY(goal); if (Math.hypot(x1 - x0, y1 - y0) < 1.5) return null;
+    const allow = provAllow(a); return navRoute(x0, y0, x1, y1, allow, a._allowKey);
+  }
+  if (goal === s) return null;
   const allow = provAllow(a), sail = canSail(a.owner), key = a.owner + ':' + s + '>' + goal + ':' + sail;
   let cells = GRID.cache.get(key);
   if (cells === undefined) { cells = gridPath(s, goal, allow, sail); if (!cells) GRID.fails = (GRID.fails || 0) + 1; GRID.plans = (GRID.plans || 0) + 1; if (GRID.cache.size > 400) GRID.cache.delete(GRID.cache.keys().next().value); GRID.cache.set(key, cells); }
@@ -1082,13 +1089,13 @@ async function gridDay(a) {
     }
   }
   const [px, py] = routeAt(R0, t1); a.pos = [px, py];
-  if (t1 >= R0.t[R0.t.length - 1]) { a.route = null; a.path = []; a.cell = a.goal != null ? a.goal : a.cell; }
+  if (t1 >= R0.t[R0.t.length - 1]) { a.route = null; a.path = []; a.stopping = false; a.cell = NAV.ok ? cellAt(px, py) : a.goal != null ? a.goal : a.cell; }   // Z4: стоит там, где кончился путь (без прыжка в центр клетки)
 }
 function pathDays(a) { if (GRID.ok && a.path.length) { if (!a.route) { const r = planRoute(a, a.goal); if (r) { a.route = r; a.rt = 0; } } return Math.round(routeDaysLeft(a)); } const g = provGraph(); let s = 0, v = armyProv(a); for (const w of a.path) { const e = g.adj[v].find(x => x.to === w); s += e ? e.d : 0; v = w; } return s; }
 function findPath(a, to) { const p = findProvPath(a, to); return p; }
 // свой маршрут: продолжить путь от последней точки похода до новой провинции (Ctrl/Shift + щелчок)
-function addWaypoint(a, to, prov, cell) {
-  if (GRID.ok) return setArmyPath(a, to, prov, cell);   // сетка: приказ всегда в точку — путь пересчитывается напрямую
+function addWaypoint(a, to, prov, cell, xy) {
+  if (GRID.ok) return setArmyPath(a, to, prov, cell, xy);   // сетка: приказ всегда в точку — путь пересчитывается напрямую
   const last = a.path.length ? a.path[a.path.length - 1] : armyProv(a);
   if (prov === last) return true;
   const p = findProvPath(a, to, prov, last); if (!p) return false;
@@ -1108,15 +1115,27 @@ function splitArmy(a, idx) {
   const n = addArmy(a.owner, a.region, [], 'Войско ' + (myArmies().length + 1)); n.prov = armyProv(a); if (GRID.ok) n.cell = armyCell(a);
   transferUnits(a, n, idx); return n;
 }
-function setArmyPath(a, to, prov, cell) {
-  to = RID(to); a.route = null;
+function setArmyPath(a, to, prov, cell, xy) {
+  to = RID(to); const old = a.route, rt0 = a.rt || 0, oldPath = a.path, oldStop = a.stopping; a.route = null; a.stopping = false;
+  const keepOld = () => { if (NAV.ok) { a.route = old; a.path = oldPath; a.stopping = oldStop; } return false; };   // Z4: неудачный приказ не сбивает текущий
   if (GRID.ok) {   // сетка: приказ в точку — клетка щелчка; щелчок по городу (или цель ИИ — регион) — к городу региона: осада/вход
     armyCell(a);
     const pg = provGraph(), goal = cell != null ? snapCell(cell, prov != null ? prov : cellProv(cell)) : (prov != null ? snapCell(cellAt(MAPINFO.provs[prov][1], MAPINFO.provs[prov][2]), prov) : cityCell(to));
-    const gp = cellProv(goal); if (gp < 0) return false;
-    if (goal === a.cell) { a.path = []; return true; }
-    if (pg.reg[gp] !== RID(a.region) && !canEnter(a.owner, pg.reg[gp])) return false;
+    const gp = cellProv(goal); if (gp < 0) return keepOld();
+    a.goalXY = NAV.ok ? (xy && cell != null ? [xy[0], xy[1]] : cellXY(goal)) : null;
+    if (NAV.ok) { const q = old && old.t ? routeAt(old, rt0 + navFrac()) : (a.pos || cellXY(a.cell)); if (Math.hypot(a.goalXY[0] - q[0], a.goalXY[1] - q[1]) < 1.5) { a.route = old; if (old) armyStopNow(a); else a.path = []; return true; } }
+    else if (goal === a.cell) { a.path = []; return true; }
+    if (pg.reg[gp] !== RID(a.region) && !canEnter(a.owner, pg.reg[gp])) return keepOld();
     a.goal = goal; a.path = [gp];   // a.path — только для подписи «поход в …» и признака «в пути»
+    if (NAV.ok) {   // Z4: новый путь — из точки, где войско сейчас (без отката к утренней точке)
+      const fr = old && old.t ? navFrac() : 0, p = old && old.t ? routeAt(old, rt0 + fr) : null, from = p ? [p[0], p[1]] : (a.pos || cellXY(a.cell)), allow = provAllow(a);
+      const async_ = a.owner === 'byz' && NAVW.w;
+      let r = async_ ? (() => { if (!NAV.D) NAV.D = navData(); const q = navSolve(NAV.D, from[0], from[1], a.goalXY[0], a.goalXY[1], allow, navMv(), 'coarse'); return q && !q.fail ? q : null; })() : navRoute(from[0], from[1], a.goalXY[0], a.goalXY[1], allow, a._allowKey, a.owner === 'byz');
+      if (!r) return keepOld();
+      a.route = fr > 0 ? routeSplice(old, rt0, fr, r) : navHide(r); a.rt = 0;
+      if (async_) navRefine(a, { from, allow, old: fr > 0 ? old : null, rt0, fr });
+      return true;
+    }
     const r = planRoute(a, goal); if (!r) { a.path = []; return false; }
     a.route = r; a.rt = 0; return true;
   }
@@ -1778,6 +1797,225 @@ function worldTick() {
     const r = isl.length && pick(isl); if (r) { r.devast += 12; r.mood -= 4; G.treasury -= 6; if (rnd() < 0.4) log(`Пираты грабят побережье: ${RNAME[r.id]}. Флота, чтобы их остановить, у нас нет.`); }
   }
   if (G.fleetRebuild > 0) { G.fleetRebuild--; if (!G.fleetRebuild) { G.fleet = 1; log('Новый флот спущен на воду.', 'imp'); } }
+}
+
+/* --- Z1–Z4: движение по растру проходимости 1 px (nav.bin, mknav.py).
+   Поиск в два уровня: граф кусков 16×16 px (узел — связный кусок проходимого в квадрате) → точный поиск по пикселям в «коридоре»
+   (квадраты пути и их соседи; не нашлось — коридор шире) → выпрямление (узел убирается, если прямой отрезок не медленнее и не
+   пересекает больше рек и перевалов) → сглаживание кривой. Ход — непрерывный, по времени (дробные дни), без привязки к клеткам.
+   Решения ИИ и правила (провинции, встречи, осады) — по-прежнему по сетке клеток GRID. Без nav.bin — прежний поиск по клеткам. --- */
+const NAV = { ok: false, cache: new Map(), plans: 0, ms: 0, msMax: 0, fails: 0 };
+const NF = { FORD: 1, BRIDGE: 2, PASS: 4, STRAIT: 8, FERRY: 16 };
+// разбор nav.bin (после распаковки): заголовок W, H, SQ, N, E и данные
+function navSetup(W, H, SQ, NN, E, d) {
+  const WH = W * H; let o = 0; const take = (n, T) => { const b = d.buffer.slice(d.byteOffset + o, d.byteOffset + o + n * T.BYTES_PER_ELEMENT); o += n * T.BYTES_PER_ELEMENT; return new T(b); };
+  const cost = take(WH, Uint8Array), fl = take(WH, Uint8Array), lift = take(WH, Uint8Array), cx = take(NN, Uint16Array), cy = take(NN, Uint16Array), nc = take(NN, Uint8Array), nf = take(NN, Uint8Array), off = take(NN + 1, Uint32Array), tgt = take(E, Uint32Array);
+  const SW = Math.ceil(W / SQ), SH = Math.ceil(H / SQ), ncx = new Float32Array(NN), ncy = new Float32Array(NN), sqFirst = new Int32Array(SW * SH + 1);
+  for (let v = 0; v < NN; v++) { ncx[v] = cx[v] / 8; ncy[v] = cy[v] / 8; sqFirst[Math.floor(ncy[v] / SQ) * SW + Math.floor(ncx[v] / SQ) + 1]++; }
+  for (let q = 0; q < SW * SH; q++) sqFirst[q + 1] += sqFirst[q];
+  const k = (typeof MAPINFO !== 'undefined' && MAPINFO.W ? MAPINFO.W : 5298) / 5298;
+  Object.assign(NAV, { ok: true, W, H, SQ, SW, SH, N: NN, E, cost, fl, lift, ncx, ncy, ncost: nc, nflag: nf, off, tgt, sqFirst, kx: 0.63 / k, ky: 0.82 / k });
+  NAV.cache.clear(); navWorkerInit();
+}
+function navLoadBuf(buf, inflate) {   // inflate: (Uint8Array) → Promise<Uint8Array> или Uint8Array
+  const h = new DataView(buf); if (h.getUint32(0, false) !== 0x4E415631) return;   // 'NAV1'
+  const W = h.getUint32(4, true), H = h.getUint32(8, true), SQ = h.getUint32(12, true), NN = h.getUint32(16, true), E = h.getUint32(20, true);
+  const r = inflate(new Uint8Array(buf, 24));
+  if (r && r.then) r.then(d => navSetup(W, H, SQ, NN, E, d)); else navSetup(W, H, SQ, NN, E, r);
+}
+if (typeof globalThis !== 'undefined' && globalThis.__NAV_BUF__) { const t_ = () => { if (GRID.ok) navLoadBuf(globalThis.__NAV_BUF__, globalThis.__INFLATE__); else setTimeout(t_, 50); }; t_(); }
+else if (!HEADLESS && typeof fetch !== 'undefined' && typeof location !== 'undefined' && location.protocol !== 'file:' && typeof DecompressionStream !== 'undefined')
+  fetch('nav.bin').then(r => r.ok ? r.arrayBuffer() : null).then(b => { if (!b) return;
+    const inf = u => new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().then(x => new Uint8Array(x));
+    const go = () => { if (GRID.ok && typeof MAPINFO !== 'undefined') navLoadBuf(b, inf); else setTimeout(go, 100); }; go();
+  }).catch(() => { });
+// --- сам поиск: чистая функция (её же исходник выполняет Web Worker). N — данные NAV и сетки провинций, mv — константы движения
+function navSolve(N, x0, y0, x1, y1, allow, mv, wantDbg) {
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()), T0 = now();
+  const W = N.W, H = N.H, SQ = N.SQ, SW = N.SW, SH = N.SH, cost = N.cost, fl = N.fl, KX = N.kx, KY = N.ky, GP = N.gprov, C = N.C, GW = N.GW;
+  const provOk = (x, y) => { const p = GP[Math.floor(y / C) * GW + Math.floor(x / C)]; return !p || allow[p - 1] === 1; };
+  const pOK = i => { if (!cost[i]) return false; const x = i % W; return provOk(x, (i - x) / W); };
+  function snap(x, y) {
+    x = Math.round(x); y = Math.round(y);
+    for (let r = 0; r <= 40; r++) { let best = -1, bd = 1e9;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const i = yy * W + xx; if (pOK(i)) { const d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } } }
+      if (best >= 0) return best; }
+    return -1;
+  }
+  const s = snap(x0, y0), g = snap(x1, y1); if (s < 0 || g < 0) return { fail: 'snap' };
+  function nodeOf(i) {   // узел пикселя: кусок своего квадрата (заливка внутри квадрата, сравнение центров)
+    const x = i % W, y = (i - x) / W, sx = Math.floor(x / SQ), sy = Math.floor(y / SQ), q = sy * SW + sx, a = N.sqFirst[q], b = N.sqFirst[q + 1];
+    if (b - a <= 1) return a < b ? a : -1;
+    const bx = sx * SQ, by = sy * SQ, seen = new Uint8Array(SQ * SQ), st = [(y - by) * SQ + (x - bx)]; seen[st[0]] = 1; let mx = 0, my = 0, n = 0;
+    while (st.length) { const k = st.pop(), kx = k % SQ, ky = (k - kx) / SQ; mx += kx + bx + 0.5; my += ky + by + 0.5; n++;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = kx + dx, yy = ky + dy; if (xx < 0 || yy < 0 || xx >= SQ || yy >= SQ) continue; const kk = yy * SQ + xx; if (seen[kk]) continue; const X = bx + xx, Y = by + yy; if (X >= W || Y >= H || !cost[Y * W + X]) continue; seen[kk] = 1; st.push(kk); } }
+    mx /= n; my /= n; let best = a, bd = 1e18; for (let v = a; v < b; v++) { const d = (N.ncx[v] - mx) ** 2 + (N.ncy[v] - my) ** 2; if (d < bd) { bd = d; best = v; } } return best;
+  }
+  // двоичная куча (ключ — f, значение — номер)
+  function Heap() { let K = new Float64Array(1024), V = new Int32Array(1024), n = 0;
+    return { get n() { return n; },
+      push(k, v) { if (n === K.length) { const K2 = new Float64Array(n * 2), V2 = new Int32Array(n * 2); K2.set(K); V2.set(V); K = K2; V = V2; } let i = n++; while (i > 0) { const p = (i - 1) >> 1; if (K[p] <= k) break; K[i] = K[p]; V[i] = V[p]; i = p; } K[i] = k; V[i] = v; },
+      pop() { const top = V[0], k = K[--n], v = V[n]; let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && K[c + 1] < K[c]) c++; if (K[c] >= k) break; K[i] = K[c]; V[i] = V[c]; i = c; } K[i] = k; V[i] = v; return top; } }; }
+  const ns = nodeOf(s); let ng = nodeOf(g); if (ns < 0 || ng < 0) return { fail: 'node' };
+  const vh = mv.march * 1.6; let gx = g % W, gy = (g - gx) / W;
+  // 1) узлы
+  const NN = N.N, gn = new Float64Array(NN).fill(Infinity), fromN = new Int32Array(NN).fill(-1), clN = new Uint8Array(NN), hp = Heap();
+  const nAllow = v => v === ns || v === ng || provOk(N.ncx[v], N.ncy[v]);
+  gn[ns] = 0; hp.push(0, ns); let found = false, near = -1, nearD = 1e18;
+  const tx = N.ncx[ng], ty = N.ncy[ng];
+  while (hp.n) { const u = hp.pop(); if (clN[u]) continue; clN[u] = 1; if (u === ng) { found = true; break; }
+    { const d = (N.ncx[u] - tx) ** 2 + (N.ncy[u] - ty) ** 2; if (d < nearD) { nearD = d; near = u; } }
+    const ux = N.ncx[u], uy = N.ncy[u], fu = N.nflag[u];
+    for (let e = N.off[u]; e < N.off[u + 1]; e++) { const v = N.tgt[e]; if (clN[v] || !nAllow(v)) continue;
+      const fv = N.nflag[v], km = Math.hypot((N.ncx[v] - ux) * KX, (N.ncy[v] - uy) * KY);
+      let w = km * (N.ncost[u] + N.ncost[v]) / 40 / mv.march;
+      if ((fv & 4) && !(fu & 4)) w += mv.pass; if ((fv & 24) && !(fu & 24)) w += mv.boat; if (fv & 1) w += mv.ford * 0.5;
+      const nd = gn[u] + w; if (nd < gn[v]) { gn[v] = nd; fromN[v] = u; hp.push(nd + Math.hypot((N.ncx[v] - tx) * KX, (N.ncy[v] - ty) * KY) / vh, v); } } }
+  if (!found) {   // цель в замкнутом кармане рядом (до 80 px) — идём к ближайшей достижимой точке; дальше (за морем) — пути нет
+    if (near < 0 || nearD > 80 * 80) return { fail: 'graph' };
+    ng = near; let gi = snap(N.ncx[ng], N.ncy[ng]);
+    if (gi < 0 || nodeOf(gi) !== ng) { gi = -1; const sx = Math.floor(N.ncx[ng] / SQ), sy = Math.floor(N.ncy[ng] / SQ);
+      for (let yy = sy * SQ; yy < Math.min(H, sy * SQ + SQ) && gi < 0; yy++) for (let xx = sx * SQ; xx < Math.min(W, sx * SQ + SQ); xx++) { const i = yy * W + xx; if (pOK(i) && nodeOf(i) === ng) { gi = i; break; } } }
+    if (gi < 0) return { fail: 'graph' };
+    gx = gi % W; gy = (gi - gx) / W; x1 = gx + 0.5; y1 = gy + 0.5;
+  }
+  const npath = []; for (let v = ng; v >= 0; v = fromN[v]) npath.push(v);
+  const tCoarse = now() - T0;
+  if (wantDbg === 'coarse') {   // предварительный маршрут по центрам кусков (пока точный считается в Worker)
+    const xs = [x0], ys = [y0], ts = [0]; for (let k = npath.length - 2; k >= 1; k--) { const v = npath[k]; xs.push(N.ncx[v]); ys.push(N.ncy[v]); ts.push(gn[v]); }
+    xs.push(x1); ys.push(y1); ts.push(Math.max(gn[ng], ts[ts.length - 1])); return { x: xs, y: ys, t: ts, coarse: true, ms: now() - T0 };
+  }
+  // 2) пиксели в коридоре
+  const sqLoc = new Int32Array(SW * SH);
+  function fine(R) {
+    sqLoc.fill(-1); const sqs = [];
+    for (const v of npath) { const sx = Math.floor(N.ncx[v] / SQ), sy = Math.floor(N.ncy[v] / SQ);
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const X = sx + dx, Y = sy + dy; if (X < 0 || Y < 0 || X >= SW || Y >= SH) continue; const q = Y * SW + X; if (sqLoc[q] < 0) { sqLoc[q] = sqs.length; sqs.push(q); } } }
+    const L = sqs.length * SQ * SQ, gL = new Float32Array(L).fill(Infinity), fr = new Int32Array(L).fill(-1), cl = new Uint8Array(L), hq = Heap();
+    const loc = (x, y) => { const q = sqLoc[Math.floor(y / SQ) * SW + Math.floor(x / SQ)]; return q < 0 ? -1 : q * SQ * SQ + (y % SQ) * SQ + (x % SQ); };
+    const glob = l => { const q = sqs[Math.floor(l / (SQ * SQ))], r = l % (SQ * SQ), sx = q % SW, sy = (q - sx) / SW; return (sy * SQ + Math.floor(r / SQ)) * W + sx * SQ + r % SQ; };
+    const sx0 = s % W, sy0 = (s - sx0) / W, ls = loc(sx0, sy0), lg = loc(gx, gy); if (ls < 0 || lg < 0) return null;
+    gL[ls] = 0; hq.push(0, ls); let n = 0;
+    while (hq.n) { const l = hq.pop(); if (cl[l]) continue; cl[l] = 1; n++;
+      if (l === lg) { const out = []; for (let k = l; k >= 0; k = fr[k]) out.push(glob(k)); out.reverse(); return { px: out, sqs, n }; }
+      const i = glob(l), x = i % W, y = (i - x) / W, f1 = fl[i];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue;
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const j = Y * W + X, c = cost[j]; if (!c) continue;
+        const lj = loc(X, Y); if (lj < 0 || cl[lj] || !provOk(X, Y)) continue;
+        const f2 = fl[j]; let d = Math.hypot(dx * KX, dy * KY) * c / 20 / mv.march;
+        if ((f2 & 1) && !(f1 & 1)) d += mv.ford; if ((f2 & 4) && !(f1 & 4)) d += mv.pass; if ((f2 & 24) && !(f1 & 24)) d += mv.boat; if ((f2 & 2) && !(f1 & 2)) d += mv.bridge;
+        const nd = gL[l] + d; if (nd < gL[lj]) { gL[lj] = nd; fr[lj] = l; hq.push(nd + Math.hypot((X - gx) * KX, (Y - gy) * KY) / vh * 1.2, lj); } } }
+    return null;
+  }
+  let F = null, R = 1; for (const r of [1, 2, 4]) { R = r; F = fine(r); if (F) break; }
+  if (!F) return { fail: 'fine', coarse: npath.length };
+  const P = F.px, n = P.length, PX = new Float32Array(n), PY = new Float32Array(n);
+  for (let k = 0; k < n; k++) { PX[k] = P[k] % W; PY[k] = (P[k] - PX[k]) / W; }
+  // время и «события» (вход в брод, перевал, переправу) вдоль точного пути — накопительно
+  const stopAt = (f1, f2) => ((f2 & 1) && !(f1 & 1) ? mv.ford : 0) + ((f2 & 4) && !(f1 & 4) ? mv.pass : 0) + ((f2 & 24) && !(f1 & 24) ? mv.boat : 0) + ((f2 & 2) && !(f1 & 2) ? mv.bridge : 0);
+  const evAt = (f1, f2) => ((f2 & 1) && !(f1 & 1) ? 1 : 0) + ((f2 & 4) && !(f1 & 4) ? 1 : 0) + ((f2 & 24) && !(f1 & 24) ? 1 : 0) + ((f2 & 2) && !(f1 & 2) ? 1 : 0);
+  const TT = new Float64Array(n), EV = new Int32Array(n);
+  for (let k = 1; k < n; k++) { const i = P[k], j = P[k - 1]; TT[k] = TT[k - 1] + Math.hypot((PX[k] - PX[k - 1]) * KX, (PY[k] - PY[k - 1]) * KY) * cost[i] / 20 / mv.march + stopAt(fl[j], fl[i]); EV[k] = EV[k - 1] + evAt(fl[j], fl[i]); }
+  // прямой отрезок a→b: время, события; null — задевает непроходимое или чужие земли
+  function seg(ax, ay, bx, by) {
+    const L = Math.hypot(bx - ax, by - ay), m = Math.max(1, Math.ceil(L / 0.5)); let t = 0, ev = 0, pi = Math.round(ay) * W + Math.round(ax);
+    for (let k = 1; k <= m; k++) { const x = Math.round(ax + (bx - ax) * k / m), y = Math.round(ay + (by - ay) * k / m), i = y * W + x; if (i === pi) continue;
+      if (!cost[i] || !provOk(x, y)) return null;
+      const px_ = pi % W, py_ = (pi - px_) / W; if (x !== px_ && y !== py_ && (!cost[py_ * W + x] || !cost[y * W + px_])) return null;   // диагональ не протискивается между двумя непроходимыми
+      t += Math.hypot((x - px_) * KX, (y - py_) * KY) * cost[i] / 20 / mv.march + stopAt(fl[pi], fl[i]); ev += evAt(fl[pi], fl[i]); pi = i; }
+    return [t, ev];
+  }
+  // 3) выпрямление: от узла i — самый дальний k, до которого прямой отрезок не медленнее и не пересекает больше рек и перевалов
+  const keep = [0]; let i = 0;
+  while (i < n - 1) { let best = i + 1, miss = 0;
+    for (let k = i + 2; k < n && k < i + 400; k += 2) { const r = seg(PX[i], PY[i], PX[k], PY[k]);
+      if (r && r[0] <= TT[k] - TT[i] + 1e-6 && r[1] <= EV[k] - EV[i]) { best = k; miss = 0; } else if (++miss > 12) break; }
+    if (best < n - 1 && n - 1 - i < 400) { const r = seg(PX[i], PY[i], PX[n - 1], PY[n - 1]); if (r && r[0] <= TT[n - 1] - TT[i] + 1e-6 && r[1] <= EV[n - 1] - EV[i]) best = n - 1; }
+    keep.push(best); i = best; }
+  // 4) сглаживание (Catmull-Rom; отрезок, где кривая задела бы непроходимое, остаётся прямым) и время вдоль кривой
+  const V = keep.map(k => [PX[k] + 0.5, PY[k] + 0.5]); V[0] = [x0, y0]; if (Math.hypot(V[V.length - 1][0] - x1, V[V.length - 1][1] - y1) < 3 && pOK(Math.round(y1) * W + Math.round(x1))) V[V.length - 1] = [x1, y1];
+  const X = [], Y = [];
+  for (let a = 0; a < V.length - 1; a++) {
+    const p0 = V[Math.max(0, a - 1)], p1 = V[a], p2 = V[a + 1], p3 = V[Math.min(V.length - 1, a + 2)], m = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 2.5));   // точка кривой — через ~2,5 px (меньше сохранение)
+    const cx_ = [], cy_ = []; let ok = true;
+    for (let k = 0; k < m; k++) { const t = k / m, t2 = t * t, t3 = t2 * t;
+      const qx = 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+      const qy = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      if (k && !cost[Math.floor(qy) * W + Math.floor(qx)]) ok = false; cx_.push(qx); cy_.push(qy); }
+    if (ok) { X.push(...cx_); Y.push(...cy_); } else for (let k = 0; k < m; k++) { X.push(p1[0] + (p2[0] - p1[0]) * k / m); Y.push(p1[1] + (p2[1] - p1[1]) * k / m); }
+  }
+  const last = V[V.length - 1]; X.push(last[0]); Y.push(last[1]);
+  const RX = [X[0]], RY = [Y[0]], RT = [0]; let t = 0, pi = Math.floor(Y[0]) * W + Math.floor(X[0]), pc = cost[pi] || 20;
+  for (let k = 1; k < X.length; k++) { const i2 = Math.floor(Y[k]) * W + Math.floor(X[k]), c = cost[i2] || pc; pc = c;
+    if (i2 !== pi) { const st = stopAt(fl[pi], fl[i2]); if (st) { RX.push(X[k - 1]); RY.push(Y[k - 1]); t += st; RT.push(t); } }
+    t += Math.hypot((X[k] - X[k - 1]) * KX, (Y[k] - Y[k - 1]) * KY) * c / 20 / mv.march; RX.push(X[k]); RY.push(Y[k]); RT.push(t); pi = i2; }
+  const out = { x: RX.map(v => Math.round(v * 10) / 10), y: RY.map(v => Math.round(v * 10) / 10), t: RT.map(v => Math.round(v * 1000) / 1000), ms: now() - T0, msCoarse: tCoarse, nodes: npath.length, px: n, exp: F.n, R };
+  if (wantDbg) { out.fine = Array.from(P); out.sqs = F.sqs; out.keep = keep.map(k => P[k]); }
+  return out;
+}
+const navMv = () => ({ march: MARCH_KM, ford: MOVE.ford, pass: MOVE.pass, bridge: MOVE.bridge || 0, boat: 1 });
+function navData() { return { W: NAV.W, H: NAV.H, SQ: NAV.SQ, SW: NAV.SW, SH: NAV.SH, N: NAV.N, cost: NAV.cost, fl: NAV.fl, ncx: NAV.ncx, ncy: NAV.ncy, ncost: NAV.ncost, nflag: NAV.nflag, off: NAV.off, tgt: NAV.tgt, sqFirst: NAV.sqFirst, kx: NAV.kx, ky: NAV.ky, gprov: GRID.prov, C: GRID.C, GW: GRID.GW }; }
+// синхронный поиск (ИИ, проверка приказа) с кэшем
+function navRoute(x0, y0, x1, y1, allow, akey, dbg) {
+  const key = Math.round(x0) + ',' + Math.round(y0) + '>' + Math.round(x1) + ',' + Math.round(y1) + ':' + akey;
+  let r = NAV.cache.get(key);
+  if (r === undefined || (dbg && r && !r.fine)) { if (!NAV.D) NAV.D = navData(); r = navSolve(NAV.D, x0, y0, x1, y1, allow, navMv(), dbg); NAV.plans++; NAV.ms += r.ms || 0; NAV.msMax = Math.max(NAV.msMax, r.ms || 0); if (r.fail) { NAV.fails++; (NAV.why = NAV.why || {})[r.fail] = (NAV.why[r.fail] || 0) + 1; r = null; }
+    if (NAV.cache.size > 300) NAV.cache.delete(NAV.cache.keys().next().value); NAV.cache.set(key, r); }
+  return r;
+}
+// Web Worker: точный поиск для приказов игрока (основной поток не замирает); ответ подменяет предварительный маршрут
+const NAVW = { w: null, id: 0, cb: new Map() };
+function navWorkerInit() {
+  if (HEADLESS || typeof Worker === 'undefined' || typeof Blob === 'undefined' || NAVW.w) return;
+  try {
+    const src = navSolve.toString() + '\nlet D=null;onmessage=e=>{const m=e.data;if(m.data){D=m.data;return;}const r=navSolve(D,m.x0,m.y0,m.x1,m.y1,m.allow,m.mv,m.dbg);postMessage({id:m.id,r});};';
+    NAVW.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    NAVW.w.postMessage({ data: navData() });
+    NAVW.w.onmessage = e => { const f = NAVW.cb.get(e.data.id); NAVW.cb.delete(e.data.id); if (f) f(e.data.r); };
+  } catch (e) { NAVW.w = null; }
+}
+function navAsync(x0, y0, x1, y1, allow, dbg) {
+  if (!NAVW.w) return Promise.resolve(null);
+  return new Promise(res => { const id = ++NAVW.id; NAVW.cb.set(id, res); NAVW.w.postMessage({ id, x0, y0, x1, y1, allow, mv: navMv(), dbg }); });
+}
+const navLift = (x, y) => {   // Z5: видимая высота (px карты) в точке, билинейно по 4 соседям
+  if (!NAV.ok) return 0; const W = NAV.W, x0 = Math.floor(x - 0.5), y0 = Math.floor(y - 0.5), fx = x - 0.5 - x0, fy = y - 0.5 - y0, L = NAV.lift;
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= W || y0 + 1 >= NAV.H) return 0; const i = y0 * W + x0;
+  return ((L[i] * (1 - fx) + L[i + 1] * fx) * (1 - fy) + (L[i + W] * (1 - fx) + L[i + W + 1] * fx) * fy) / 8;
+};
+
+// скрыть отладочные поля маршрута от сохранения (JSON)
+function navHide(r) { if (r) for (const k of ['fine', 'sqs', 'keep', 'ms', 'msCoarse', 'nodes', 'px', 'exp', 'R', 'coarse']) if (k in r) Object.defineProperty(r, k, { value: r[k], enumerable: false, writable: true, configurable: true }); return r; }
+// текущая дробная часть дня (часы интерфейса; в безголовом прогоне — 0)
+const navFrac = () => (typeof UI !== 'undefined' && UI.speed && typeof clockAcc !== 'undefined') ? Math.min(1, clockAcc) : 0;
+// Z4: склейка — уже пройденный за сегодня кусок старого маршрута (от a.rt до a.rt + fr) и новый маршрут из текущей точки
+function routeSplice(old, rt0, fr, nr) {
+  const X = [], Y = [], T = [], [x0, y0, lo] = routeAt(old, rt0), [x1, y1, lo1, hi1] = routeAt(old, rt0 + fr);
+  X.push(x0); Y.push(y0); T.push(0);
+  for (let i = lo + 1; i < old.t.length && old.t[i] < rt0 + fr; i++) { X.push(old.x[i]); Y.push(old.y[i]); T.push(old.t[i] - rt0); }
+  X.push(x1); Y.push(y1); T.push(fr);
+  if (nr) for (let i = 1; i < nr.t.length; i++) { X.push(nr.x[i]); Y.push(nr.y[i]); T.push(fr + nr.t[i]); }
+  const r = { x: X.map(v => Math.round(v * 100) / 100), y: Y.map(v => Math.round(v * 100) / 100), t: T.map(v => Math.round(v * 10000) / 10000) };
+  if (nr && nr.fine) { r.fine = nr.fine; r.sqs = nr.sqs; r.keep = nr.keep; } return navHide(r);
+}
+// «Стоять»: войско замирает ровно там, где оно в этот кадр; остаток дня доигрывает переходы границ до этой точки
+function armyStopNow(a) {
+  const r = a.route;
+  if (!NAV.ok || !r || !r.t) { a.path = []; return; }
+  a.route = routeSplice(r, a.rt || 0, navFrac(), null); a.rt = 0; a.stopping = true;
+  const n = a.route.x.length - 1; a.goalXY = [a.route.x[n], a.route.y[n]]; a.goal = cellAt(a.goalXY[0], a.goalXY[1]);
+}
+// приказ игрока: сразу — предварительный маршрут по графу, точный — из Worker (подменяет, если приказ не сменился)
+function navRefine(a, base) {
+  const prov = a.route, from = base.from;
+  navAsync(from[0], from[1], a.goalXY[0], a.goalXY[1], base.allow, true).then(r => {
+    if (a.route !== prov || !G.armies.includes(a)) return;
+    if (!r || r.fail) { NAV.fails++; return; }
+    NAV.plans++; NAV.ms += r.ms || 0; NAV.msMax = Math.max(NAV.msMax, r.ms || 0); NAV.last = r.ms;
+    if ((a.rt || 0) > 0) { const fr = navFrac(), p = routeAt(prov, a.rt + fr); a.route = routeSplice(prov, a.rt, fr, null); a.rt = 0; navRefine(a, { from: [p[0], p[1]], allow: base.allow }); return; }   // день прошёл — досчитать из новой точки
+    a.route = base.old ? routeSplice(base.old, base.rt0, base.fr, r) : navHide(r);
+    if (typeof scheduleVector === 'function') scheduleVector(); if (typeof renderSide === 'function' && UI.selArmy === a.id) renderSide();
+  });
 }
 
 /* ---------- 3. СОБЫТИЯ ---------- */
@@ -3011,6 +3249,8 @@ function applyView() {
   $('markers').classList.toggle('far', z * k < 0.5 && REGION_DEFS.length > 40);
   $('markers').classList.toggle('near', z * k >= 1.5);
   $('markers').classList.toggle('plates', z >= LADDER.plate);   // U6: войска в городе — внутри таблички
+  $('markers').classList.toggle('z3', z >= 3);   // Z6: табличка с номером войска у ног — с 3×
+  { const hs = clamp(12 * z, 32, 64), sc = z * clamp(1.2 / (z * k), 0.03, 2.2); $('markers').style.setProperty('--hh', (hs / sc).toFixed(1) + 'px'); $('markers').style.setProperty('--hw', (hs * 0.62 / sc).toFixed(1) + 'px'); }
   const tp = $('ptip'); if (tp) tp.classList.add('hidden');
   UI.lastMove = performance.now();
   if (typeof scheduleVector === 'function') scheduleVector();
@@ -3132,7 +3372,7 @@ function mapClick(e) {
   if (t) { if (t.dataset.army) clickArmy(+t.dataset.army); else if (t.dataset.reg) { UI.selProv = null; UI.clickCell = null; clickRegion(t.dataset.reg); } return; }   // щелчок по городу — цель «осада/вход»
   const r = $('mapwrap').getBoundingClientRect();
   const mx = (e.clientX - r.left - UI.view.x) / UI.view.z, my = (e.clientY - r.top - UI.view.y) / UI.view.z;
-  UI.clickCell = GRID.ok ? cellAt(mx, my) : null;   // сетка: войско идёт в эту клетку
+  UI.clickCell = GRID.ok ? cellAt(mx, my) : null; UI.clickXY = [mx, my];   // сетка: войско идёт в эту клетку (Z4: ровно в точку щелчка)
   let idx = -1, prov = null;
   if (PIX.ids) {
     const px = Math.floor(mx / PIX.s), py = Math.floor(my / PIX.s);
@@ -3151,13 +3391,13 @@ function clickRegion(id) {
   const tp = UI.selProv != null && provReg(UI.selProv) === RID(id) ? UI.selProv : null;
   if (a && a.owner === 'byz' && UI.addWay && tp != null && (a.path.length || a.leg)) {
     UI.addWay = false;
-    if (addWaypoint(a, id, tp, UI.clickCell)) { toast(`Маршрут продлён до «${MAPINFO.provs[tp][4]}» — всего ≈ ${pathDays(a)} дн.`); UI.selProv = null; renderAll(); }
+    if (addWaypoint(a, id, tp, UI.clickCell, UI.clickXY)) { toast(`Маршрут продлён до «${MAPINFO.provs[tp][4]}» — всего ≈ ${pathDays(a)} дн.`); UI.selProv = null; renderAll(); }
     else toast('Туда от последней точки маршрута не пройти.');
     return;
   }
   UI.addWay = false;
-  if (a && a.owner === 'byz' && (RID(id) !== RID(a.region) || (tp != null && tp !== armyProv(a)) || (GRID.ok && UI.clickCell != null && cellDist(UI.clickCell, armyCell(a)) > 1))) {
-    if (setArmyPath(a, id, tp, UI.clickCell)) { const last = a.path[a.path.length - 1]; toast(`${a.name}: поход в «${MAPINFO.provs[last][4]}» (${RNAME[provReg(last)]}) — около ${pathDays(a)} дн.${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); UI.selProv = null; renderAll(); return; }
+  if (a && a.owner === 'byz' && (RID(id) !== RID(a.region) || (tp != null && tp !== armyProv(a)) || (GRID.ok && UI.clickCell != null && (NAV.ok ? UI.clickXY && Math.hypot(UI.clickXY[0] - armyXY(a)[0], UI.clickXY[1] - armyXY(a)[1]) > 2 : cellDist(UI.clickCell, armyCell(a)) > 1)))) {
+    if (setArmyPath(a, id, tp, UI.clickCell, UI.clickXY)) { const last = a.path[a.path.length - 1]; toast(`${a.name}: поход в «${MAPINFO.provs[last][4]}» (${RNAME[provReg(last)]}) — около ${pathDays(a)} дн.${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); UI.selProv = null; renderAll(); return; }
     else toast(canEnter('byz', id) ? 'Туда не пройти (нужен флот или путь через чужие земли).' : `С державой «${fshort(R(id).owner)}» нет войны — войти нельзя.`);
   }
   UI.sel = id; UI.selArmy = null; renderAll();
@@ -3444,7 +3684,7 @@ function icoLoad() {
     for (let i = 0; i < nt; i++, o += 6) { const b = dv.getUint8(o + 5); put(tg, dv.getUint16(o, true) / 8, dv.getUint16(o + 2, true) / 8, { x: dv.getUint16(o, true) / 8, y: dv.getUint16(o + 2, true) / 8, r: dv.getUint8(o + 4) / 100, con: b & 1, idx: b >> 1, tone: TTN[i] != null ? parseInt(TTN[i], 16) : -1 }); }
     if (t) {
       const S = t.j.sets;
-      for (const [set, v, x, y, w, c, tone] of t.j.items) put(sg, x, y, { set, v, x, y, w, c, tone: tone == null ? -1 : tone, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) });
+      const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
       Object.assign(TSP, { st: 2, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
       for (const md of TSP.models) { md.img = new Image(); md.img.onload = () => scheduleVector(); md.img.src = md.file; }
@@ -4251,6 +4491,7 @@ function tintGet(key, make) {
   c = make(); TINT.c.set(key, c); if (TINT.c.size > 2500) TINT.c.delete(TINT.c.keys().next().value); return c;
 }
 function tintedSprite(set, v, tone) {
+  if (tone >= 16) return tintGet(set + ':' + v + ':' + tone, () => { const b = tintedSprite(set, v, tone & 15), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d'); x.drawImage(b, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(0,0,0,${0.09 * (tone >> 4)})`; x.fillRect(0, 0, c.width, c.height); return c; });   // AA3
   const S = TSP.sets[set], r = S.r[v], col = tone === 15 ? 'S' : TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
   return tintGet(set + ':' + v + ':' + tone, () => tintCanvas(TSP.atlas, r[0], r[1], r[2], r[3], col, S.anchor, S.tint, S.sat));
 }
@@ -4339,8 +4580,10 @@ function tchBuild(L, f, cx, cy) {   // построение куска в осн
 function tchWorkerMain() {
   let LSOFT = null, A = null, AD = null, S = null, TONES = null, G = null, CELL = 64, CW = 0, SEA = null, SEAK = 0.5; const T = new Map();
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-  function tint(set, v, tone) {
-    const key = set + ':' + v + ':' + tone; let c = T.get(key); if (c) return c;
+  function tint(set, v, tone0) {
+    const key = set + ':' + v + ':' + tone0; let c = T.get(key); if (c) return c;
+    if (tone0 >= 16) { const b = tint(set, v, tone0 & 15), r0 = S[set].r[v]; c = new OffscreenCanvas(r0[2], r0[3]); const x = c.getContext('2d'); x.drawImage(b, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(0,0,0,${0.09 * (tone0 >> 4)})`; x.fillRect(0, 0, r0[2], r0[3]); T.set(key, c); return c; }   // AA3: глубже в массиве — темнее
+    const tone = tone0;
     const st = S[set], r = st.r[v], sw = r[2], sh = r[3], col = tone === 15 ? 'S' : TONES && tone >= 0 ? TONES[tone] : null, tb = st.tint, T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6, an = st.anchor;
     c = new OffscreenCanvas(sw, sh); const x = c.getContext('2d');
     if (!col) { x.drawImage(A, r[0], r[1], sw, sh, 0, 0, sw, sh); T.set(key, c); return c; }
@@ -4688,6 +4931,15 @@ function paintVector() {
 const MCD = { on: false, st: 0, cv: null };
 const COVD = { on: false, im: null };   // N1: тепловая карта плотности объектов (coverage.png, mkterrain_sprites.py), клавиша K
 function mcLoad() {
+  if (NAV.ok && MCD.st !== 2) {   // Z7: растр nav.bin — непроходимое красным, перевалы жёлтым, броды синим, мосты белым, переправы голубым
+    const W = NAV.W, H = NAV.H, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), im = x.createImageData(W, H), d = im.data, C_ = NAV.cost, F = NAV.fl;
+    for (let i = 0; i < W * H; i++) { const v = C_[i], f = F[i], o = i * 4;
+      if (f & 32) { d[o] = 215; d[o + 1] = 25; d[o + 2] = 25; d[o + 3] = 225; continue; } if (!v) continue;
+      if (f & 4) { d[o] = 255; d[o + 1] = 222; d[o + 2] = 0; d[o + 3] = 240; continue; } if (f & 2) { d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; d[o + 3] = 255; continue; }
+      if (f & 24) { d[o] = 0; d[o + 1] = 200; d[o + 2] = 255; d[o + 3] = 200; continue; } if (f & 1) { d[o] = 40; d[o + 1] = 90; d[o + 2] = 255; d[o + 3] = 220; continue; }
+      const t = Math.min(1, Math.max(0, (v - 14) / 30)); d[o] = 40 + 160 * t; d[o + 1] = 190 - 120 * t; d[o + 2] = 50 - 20 * t; d[o + 3] = 150; }
+    x.putImageData(im, 0, 0); MCD.cv = c; MCD.st = 2; scheduleVector(); return;
+  }
   if (MCD.st || typeof DecompressionStream === 'undefined') return; MCD.st = 1;
   fetch('movecost.bin').then(r => r.arrayBuffer()).then(async buf => {
     const h = new DataView(buf), W = h.getUint32(4, true), H = h.getUint32(8, true);
@@ -4742,6 +4994,12 @@ function paintSelection(ctx, z) {
         }
       }
       const n = r.x.length - 1; ctx.beginPath(); ctx.arc(r.x[n], r.y[n], w(4), 0, 7); ctx.fillStyle = col; ctx.fill();
+      if (x === a && UI.navDbg && NAV.ok && r.fine) {   // Z7 (K): коридор поиска, точный путь, узлы после выпрямления
+        const W = NAV.W, SQ = NAV.SQ; ctx.lineWidth = w(1); ctx.strokeStyle = 'rgba(0,90,255,.5)';
+        for (const q of r.sqs) { const sx = q % NAV.SW, sy = (q - sx) / NAV.SW; ctx.strokeRect(sx * SQ, sy * SQ, SQ, SQ); }
+        ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.lineWidth = w(1.1); ctx.beginPath(); r.fine.forEach((i, k) => { const px = i % W + 0.5, py = (i - i % W) / W + 0.5; if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py); }); ctx.stroke();
+        ctx.fillStyle = '#ffe000'; for (const i of r.keep) { ctx.beginPath(); ctx.arc(i % W + 0.5, (i - i % W) / W + 0.5, w(2.6), 0, 7); ctx.fill(); }
+      }
       return;
     }
     if (!x.path.length && !x.leg) return; const col = x === a ? 'rgba(200,30,30,.95)' : 'rgba(150,60,170,.85)';
@@ -4830,12 +5088,19 @@ function armyXY(a) {
   const P = MAPINFO.provs;
   if (GRID.ok) {   // сетка: в пути — точка на сглаженном маршруте в текущий момент (каждый кадр); стоит — своя точка
     const r = a.route;
+    if (NAV.ok) { const [x, y] = armyGround(a); return [x + (a._ox || 0), y + (a._oy || 0)]; }   // Z4: точка на земле + мягкое расталкивание (без сдвига по клеткам)
     if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0)); a.head = routeHeading(r, i + 1); return [x, y - 4]; }
     const c = armyCell(a), q = a.pos && cellAt(a.pos[0], a.pos[1]) === c ? a.pos : cellXY(c), i = Math.max(0, G.armies.filter(x => !x.route && x.cell === c).indexOf(a));
     return [q[0] + i * 6, q[1] - 4 - i * 24];
   }
   const k = armyProv(a), i = Math.max(0, G.armies.filter(x => !x.leg && x.prov === k).indexOf(a));
   return [P[k][1] + i * 6, P[k][2] - 4 - i * 24];
+}
+// Z4: точка войска на земле в этот кадр (дробный день — по часам интерфейса)
+function armyGround(a) {
+  const r = a.route;
+  if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0)); a.head = routeHeading(r, i + 1); return [x, y]; }
+  if (a.pos) return a.pos; return cellXY(armyCell(a));
 }
 function moveMarkers() {
   const box = $('armymk'); if (!box) return;
@@ -4847,7 +5112,8 @@ function renderArmies() {
   box.innerHTML = G.armies.map(a => {
     const g = genOf(a), [x, y] = armyXY(a);
     const ic = !a.route && !a.leg && GRID.ok && armyCell(a) === cityCell(a.region);
-    return `<div class="ar ${ic ? 'incity' : ''} ${a.owner === 'byz' ? 'mine' : ''} ${UI.selArmy === a.id ? 'sela' : ''} ${a.leg ? 'moving' : ''}" data-army="${a.id}" title="${esc(a.name)}${g ? ' — ' + esc(g.name) : ''}" style="left:${x}px;top:${y}px;background:${FACTIONS[a.owner].color}">${g ? '⚑' : '⚐'} ${armyLabel(a)}${a.siege ? ' ⚔' + a.siege : ''}${a.route && GRID.ok ? ` <span class="dir" style="transform:rotate(${(a.head || 0).toFixed(3)}rad)">➤</span>` : a.path.length ? ' ➜' : ''}</div>`;   // в пути — стрелка-фигурка повёрнута по направлению движения
+    const num = (a.name.match(/\d+/) || [''])[0];
+    return `<div class="ar ${ic ? 'incity' : ''} ${a.owner === 'byz' ? 'mine' : ''} ${UI.selArmy === a.id ? 'sela' : ''} ${a.route || a.leg ? 'moving' : ''}" data-army="${a.id}" title="${esc(a.name)}${g ? ' — ' + esc(g.name) : ''} · ${armyLabel(a)}" style="left:${x}px;top:${y}px"><div class="hit"></div><div class="num" style="background:${FACTIONS[a.owner].color}">${num ? num + ' · ' : ''}${armyLabel(a)}${a.siege ? ' ⚔' + a.siege : ''}</div></div>`;   // Z6: фигура — всадник на холсте armycv; здесь — область щелчка и табличка у ног
   }).join('');
 }
 
@@ -4921,6 +5187,66 @@ function cloudFrame(now) {
   x.globalAlpha = 1;
 }
 if (!HEADLESS) requestAnimationFrame(cloudFrame);
+
+/* --- Z6: войско — всадник со знаменем (units/rider_sheet_160.webp: 4 кадра шага 112×160, ступни в (57, 159); units/rider_banner_160.png — маска знамени).
+   Знамя — цвет державы × яркость ткани исходника. Высота на экране — 12 px карты × масштаб, в пределах 32–64 px (48 на 4×). Смотрит вправо;
+   идёт влево — отражается с задержкой ~0,3 с. Шаг — с частотой по скорости (в лесу и в гору медленнее); стоит — кадр 0. Тень — в точке на земле,
+   фигура поднята на «видимую высоту» холма (Z5). Выбранное войско — кольцо под копытами. Порядок рисования — по y. Рядом стоящие — мягко расталкиваются (~8 px). --- */
+const RIDER = { img: null, mask: null, fw: 112, fh: 160, fx: 57, fy: 159, tint: new Map(), last: 0 };
+if (!HEADLESS && typeof Image !== 'undefined' && typeof location !== 'undefined' && location.protocol !== 'file:') {
+  const a = new Image(), b = new Image(); let n = 0; const ok = () => { if (++n === 2) { RIDER.img = a; RIDER.mask = b; } };
+  a.onload = ok; b.onload = ok; a.src = 'units/rider_sheet_160.webp'; b.src = 'units/rider_banner_160.png';
+}
+function riderSheet(col) {
+  let c = RIDER.tint.get(col); if (c) return c;
+  const W = RIDER.img.width, H = RIDER.img.height; c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(RIDER.img, 0, 0); const im = x.getImageData(0, 0, W, H), d = im.data;
+  const m = document.createElement('canvas'); m.width = W; m.height = H; const mx = m.getContext('2d', { willReadFrequently: true }); mx.drawImage(RIDER.mask, 0, 0); const md = mx.getImageData(0, 0, W, H).data;
+  mx.clearRect(0, 0, W, H); mx.fillStyle = col; mx.fillRect(0, 0, 1, 1); const rgb = mx.getImageData(0, 0, 1, 1).data;
+  for (let i = 0; i < W * H; i++) { const o = i * 4, k = md[o] / 255; if (!k || !d[o + 3]) continue;
+    const L = Math.min(1.12, (0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]) / 232);
+    for (let j = 0; j < 3; j++) d[o + j] = d[o + j] * (1 - k) + Math.min(255, rgb[j] * L) * k; }
+  x.putImageData(im, 0, 0); RIDER.tint.set(col, c); return c;
+}
+function armyFrame(now) {
+  requestAnimationFrame(armyFrame);
+  let cv = $('armycv');
+  if (!cv) { const w = $('mapwrap'); if (!w || !$('mapover')) return; cv = document.createElement('canvas'); cv.id = 'armycv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1'; w.insertBefore(cv, $('cloudcv')); }
+  const show = RIDER.img && G && UI.tab === 'map' && !$('app').classList.contains('hidden') && !document.hidden;
+  if (!show) { if (cv.width) cv.width = 0; RIDER.last = now; return; }
+  if (now - RIDER.last < 30) return;
+  const dt = Math.min(0.2, (now - RIDER.last) / 1000); RIDER.last = now;
+  const wrap = $('mapwrap'), dpr = Math.min(2, window.devicePixelRatio || 1), Wd = wrap.clientWidth, Hd = wrap.clientHeight;
+  if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(Hd * dpr)) { cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); cv.style.width = Wd + 'px'; cv.style.height = Hd + 'px'; }
+  const x = cv.getContext('2d'), v = UI.view, z = v.z; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
+  const L = G.armies.filter(a => a.units.length).map(a => { const g = NAV.ok ? armyGround(a) : armyXY(a); return { a, x: g[0], y: g[1] }; });
+  // мягкое расталкивание: цель — разнести центры до 8 px, сдвиг догоняет цель плавно
+  for (const p of L) { let tx = 0, ty = 0;
+    for (const q of L) { if (q === p) continue; let dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy); if (d >= 8) continue;
+      if (d < 0.01) { const an = (p.a.id * 2.399) % 6.283; dx = Math.cos(an); dy = Math.sin(an) * 0.6; d = 1; } const f = (8 - d) / 2 / d; tx += dx * f; ty += dy * f * 0.6; }
+    const a = p.a, k = Math.min(1, dt * 5); a._ox = (a._ox || 0) + (tx - (a._ox || 0)) * k; a._oy = (a._oy || 0) + (ty - (a._oy || 0)) * k; }
+  const Hs = clamp(12 * z, 32, 64), sc = Hs / RIDER.fh, plate = z >= LADDER.plate, box = $('armymk');
+  L.sort((p, q) => (p.y + (p.a._oy || 0)) - (q.y + (q.a._oy || 0)));
+  for (const p of L) {
+    const a = p.a, gx = p.x + (NAV.ok ? a._ox || 0 : 0), gy = p.y + (NAV.ok ? a._oy || 0 : 0), sel = UI.selArmy === a.id;
+    if (box && NAV.ok) { const el = box.querySelector(`[data-army="${a.id}"]`); if (el) { el.style.left = gx + 'px'; el.style.top = gy + 'px'; } }
+    if (plate && !sel && !a.route && !a.leg && GRID.ok && armyCell(a) === cityCell(a.region)) continue;   // в городе — внутри таблички поселения
+    const sx = (v.x + gx * z) * dpr, sy = (v.y + gy * z) * dpr;
+    if (sx < -100 || sy < -100 || sx > cv.width + 100 || sy > cv.height + 200) continue;
+    // скорость и направление в этот момент
+    let vpx = 0, head = a.head || 0;
+    if (a.route && a.route.t && UI.speed) { const t = (a.rt || 0) + Math.min(1, clockAcc), q1 = routeAt(a.route, t), q2 = routeAt(a.route, t + 0.04); vpx = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) / 0.04 * DAYS_PER_SEC[UI.speed]; if (vpx > 0.01) head = Math.atan2(q2[1] - q1[1], q2[0] - q1[0]); }
+    const want = Math.cos(head) < -0.15 ? -1 : Math.cos(head) > 0.15 ? 1 : (a._face || 1);
+    if (want !== (a._face || 1) && vpx > 0.01) { a._ft = (a._ft || 0) + dt; if (a._ft >= 0.3) { a._face = want; a._ft = 0; } } else a._ft = 0;
+    if (vpx > 0.01) a._ph = ((a._ph || 0) + dt * Math.min(12, vpx * z / 9)) % 4; else a._ph = 0;
+    const lift = NAV.ok ? navLift(gx, gy) * z * dpr : 0, S = sc * dpr, wpx = RIDER.fw * S;
+    x.fillStyle = 'rgba(25,18,8,.32)'; x.beginPath(); x.ellipse(sx, sy, wpx * 0.36, wpx * 0.11, 0, 0, 7); x.fill();
+    if (sel) { x.strokeStyle = 'rgba(255,236,150,.95)'; x.lineWidth = 2 * dpr; x.beginPath(); x.ellipse(sx, sy - lift, wpx * 0.5, wpx * 0.17, 0, 0, 7); x.stroke(); x.strokeStyle = 'rgba(60,30,0,.6)'; x.lineWidth = 1 * dpr; x.beginPath(); x.ellipse(sx, sy - lift, wpx * 0.5 + 2 * dpr, wpx * 0.17 + 2 * dpr, 0, 0, 7); x.stroke(); }
+    const fr = Math.floor(a._ph || 0) % 4, sh = riderSheet(FACTIONS[a.owner].color);
+    x.save(); x.translate(sx, sy - lift); x.scale((a._face || 1) * S, S); x.drawImage(sh, fr * RIDER.fw, 0, RIDER.fw, RIDER.fh, -RIDER.fx, -RIDER.fy, RIDER.fw, RIDER.fh); x.restore();
+  }
+}
+if (!HEADLESS) requestAnimationFrame(armyFrame);
 // рельеф, деревья и детализация земли грузятся сразу при открытии страницы (пока игрок на титуле), а не при первом приближении
 if (!HEADLESS) setTimeout(() => { try { icoLoad(); } catch (e) {} try { preloadAll(); } catch (e) {} }, 400);
 
@@ -5466,7 +5792,7 @@ function armyPanel(a) {
   h += `<div class="small muted">Провинция: ${esc(PN(armyProv(a)))}</div>`;
   if (a.leg) h += `<p class="small">${a.leg.back ? 'Возвращается в' : 'В пути в'} «${esc(PN(a.leg.to))}»: ещё ${a.leg.dur - a.leg.t} дн.</p>`;
   h += `<p class="small">${a.path.length ? `Поход в «${esc(PN(a.path[a.path.length - 1]))}» (${esc(RNAME[provReg(a.path[a.path.length - 1])] || '')}): ${a.path.length} пров., ≈ ${pathDays(a)} дн.` : a.leg ? '' : 'Стоит на месте. Нажмите на провинцию на карте, чтобы отдать приказ идти.'}</p>
-  <div class="btnrow">${a.path.length ? `<button id="bStop">${a.leg && !a.leg.back && !GRID.ok ? 'Повернуть назад' : 'Стоять'}</button>` : ''}
+  <div class="btnrow">${a.path.length && !a.stopping ? `<button id="bStop">${a.leg && !a.leg.back && !GRID.ok ? 'Повернуть назад' : 'Стоять'}</button>` : ''}
   ${atWar('byz', R(a.region).owner) && !a.stormed && nearCity(a, a.region) ? `<button class="main" id="bStorm">⚔ Штурмовать (${RNAME[a.region]})</button>` : ''}
   ${myArmies().filter(x => armiesTogether(a, x)).map(x => `<button data-merge="${x.id}" title="Всё войско «${esc(x.name)}» — сюда">Влить «${esc(x.name)}»</button><button data-xfer="${x.id}" title="Выбранные отряды (или перетащенный) — в «${esc(x.name)}»">Отряды → «${esc(x.name)}»</button>`).join('')}
   ${!a.leg && a.units.length > 1 ? '<button id="bSplit" title="Выбранные отряды — в новое войско здесь же">Отделить выбранные</button>' : ''}
@@ -5482,7 +5808,7 @@ function bindArmyPanel(a) {
   S.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => { if (!recruit(a, b.dataset.rec)) { toast('Нельзя нанять (деньги, люди или лимит отрядов).'); SFX.play('error'); } else SFX.play('coin'); renderAll(); });
   S.querySelectorAll('[data-dis]').forEach(b => b.onclick = () => { const u = a.units[+b.dataset.dis]; if (u.type !== 'merc' && R(a.region).owner === 'byz') R(a.region).pop += u.men / 2000; a.units.splice(+b.dataset.dis, 1); if (!a.units.length) { removeArmyQuiet(a); UI.selArmy = null; } renderAll(); });
   S.querySelectorAll('[data-merge]').forEach(b => b.onclick = () => { const o = G.armies.find(x => x.id === +b.dataset.merge); const room = 12 - a.units.length; a.units.push(...o.units.splice(0, room)); if (!o.units.length) removeArmyQuiet(o); renderAll(); });
-  if ($('bStop')) $('bStop').onclick = () => { a.path = []; renderAll(); };
+  if ($('bStop')) $('bStop').onclick = () => { if (NAV.ok) armyStopNow(a); else a.path = []; renderAll(); };   // Z4: замирает там, где стоит в этот кадр
   const selIdx = () => [...UI.selUnits.set].filter(i => i < a.units.length);
   S.querySelectorAll('[data-uc]').forEach(cb => cb.onchange = () => { const i = +cb.dataset.uc; if (cb.checked) UI.selUnits.set.add(i); else UI.selUnits.set.delete(i); });
   const xfer = (o, idx) => { if (!idx.length) { toast('Отметьте отряды галочками или перетащите строку на кнопку.'); return; } const n = transferUnits(a, o, idx); UI.selUnits = null; toast(n ? `Передано отрядов: ${n} → «${o.name}».` : 'В том войске нет места (не больше 12 отрядов).'); if (!G.armies.includes(a)) UI.selArmy = o.id; renderAll(); };
@@ -5891,8 +6217,9 @@ function boot() {
     if (!G || !$('modal').classList.contains('hidden') || !$('battle').classList.contains('hidden') || $('app').classList.contains('hidden')) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') setMapMode(UI.mapMode === 'geo' ? 'pol' : 'geo');
-    if (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л') { COVD.on = !COVD.on; toast(COVD.on ? 'Плотность объектов (окно 30 px): зелёный < 30 %, красный > 50 %' : 'Плотность объектов скрыта'); if (COVD.on && !COVD.im) { COVD.im = new Image(); COVD.im.onload = () => scheduleVector(); COVD.im.src = 'coverage.png'; } scheduleVector(); }
-    if (e.key === 'j' || e.key === 'J' || e.key === 'о' || e.key === 'О') { MCD.on = !MCD.on; toast(MCD.on ? 'Растр проходимости (movecost.bin): зелёный — быстро, бурый — медленно, красный — непроходимо' : 'Растр проходимости скрыт'); if (MCD.on) mcLoad(); scheduleVector(); }
+    if (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л') { UI.navDbg = !UI.navDbg; toast(UI.navDbg ? 'Путь выбранного войска: тонкая — точный путь по пикселям, точки — узлы после выпрямления, квадраты — коридор поиска' : 'Отладка пути выключена'); scheduleVector(); }
+    if (e.key === 'l' || e.key === 'L' || e.key === 'д' || e.key === 'Д') { COVD.on = !COVD.on; toast(COVD.on ? 'Плотность объектов (окно 30 px): зелёный < 30 %, красный > 50 %' : 'Плотность объектов скрыта'); if (COVD.on && !COVD.im) { COVD.im = new Image(); COVD.im.onload = () => scheduleVector(); COVD.im.src = 'coverage.png'; } scheduleVector(); }
+    if (e.key === 'j' || e.key === 'J' || e.key === 'о' || e.key === 'О') { MCD.on = !MCD.on; toast(MCD.on ? 'Проходимость: зелёный — быстро, бурый — медленно, красный — непроходимо, жёлтый — перевал, синий — брод, белый — мост, голубой — переправа на лодках' : 'Растр проходимости скрыт'); if (MCD.on) mcLoad(); scheduleVector(); }
     if ((e.key === 'g' || e.key === 'G' || e.key === 'п' || e.key === 'П') && GRID.ok) { UI.gridDbg = !UI.gridDbg; UI._lastToast = null; toast(UI.gridDbg ? 'Сетка перемещений: зелёный — быстро, охра — медленно (горы, лес, болото), красный — непроходимые хребты, серый — вне игры; точки — броды, синие — большие реки (G — скрыть).' : 'Сетка скрыта.'); scheduleVector(); }
     if (e.key === ' ') { e.preventDefault(); setSpeed(UI.speed ? 0 : (UI.lastSpeed || 1)); }
     if (['1', '2', '3', '4', '5'].includes(e.key)) setSpeed(+e.key);

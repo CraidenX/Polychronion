@@ -44,7 +44,10 @@ sh_ = np.tanh(-(gx_ * -0.7 + gy_ * -0.7) * 0.9)                          # ск�
 hsc = nd.gaussian_filter(HM, 7); cast_ = np.clip((nd.shift(hsc, (6, 6), order=1, mode='nearest') - hsc) / 30, 0, 1) * 0.18
 rim_ = np.exp(-nd.distance_transform_edt(L1m) / 8) * 0.18
 tint_ = np.array([0.86, 0.88, 0.82], np.float32) * (1 - hn_[..., None]) + np.array([1.14, 1.12, 1.10], np.float32) * hn_[..., None]
-RMUL = np.pad((((1 + 0.20 * sh_) * (1 - cast_) * (1 - rim_))[..., None] * tint_).astype(np.float32), ((0, T), (0, T), (0, 0)), mode='edge')
+import os as os_
+MS_ = nd.gaussian_filter(np.load(SP + 'umap/massif.npy').astype(np.float32), 2) if os_.path.exists(SP + 'umap/massif.npy') else np.zeros_like(sh_)   # AA3: тень полога
+cshd_ = 1 - 0.5 * MS_[..., None] * (1 - np.array([0.62, 0.72, 0.52], np.float32))
+RMUL = np.pad((((1 + 0.20 * sh_) * (1 - cast_) * (1 - rim_))[..., None] * tint_ * cshd_).astype(np.float32), ((0, T), (0, T), (0, 0)), mode='edge')
 del HM, hs_, Hn_, gy_, gx_, hsc
 for tx, ty in idx['tiles']:
     im = Image.open(f'{D}/{tx}_{ty}.jpg'); a = np.asarray(im.convert('RGB')).astype(np.float32) / 255; h, w = a.shape[:2]

@@ -460,7 +460,37 @@ def tadd(y, x, name, lo, hi_, size=None, grp=None):   # высокие (кипа
     items.append(t)
     if grp is not None: GRP[id(t)] = grp
 imp_b = impass > 0.5; mtn_b = passable > 0.5
-fz = (m['forest'] | m['conifer']) & land & ~imp_b & ~lm_block & (noise(5, 1, r=rt) > -0.25)
+# AA1: лесные массивы — маска леса без гор (+3 px) с отступом 2 px от берега; связные куски крупнее 2000 px карты — массивы, мелкие — рощи (как прежде)
+fall_ = (m['forest'] | m['conifer']) & land
+fmz = fall_ & ~nd.binary_dilation(imp_b | mtn_b | lm_block, iterations=3) & nd.binary_erosion(land, iterations=2)
+lab_, n_ = nd.label(fmz, structure=np.ones((3, 3))); szs_ = np.bincount(lab_.ravel()); bigc = szs_ > 2000; bigc[0] = False
+MASS0 = bigc[lab_]; del lab_
+# AA2: поляны — двухмасштабный шум (радиусы ~6 и ~18 px), под массив — доля MASS_KEEP маски; вырубка 12 px у поселений и их зоны застройки; просеки 3 px по дорогам
+MASS_KEEP = 0.5
+ra_ = np.random.default_rng(31)
+def nz_(r_):
+    a_ = nd.gaussian_filter(ra_.random((H, W)).astype(np.float32), r_); return (a_ - a_.mean()) / a_.std()
+comb_ = 0.6 * nz_(6) + 0.8 * nz_(18)
+THR_ = float(np.quantile(comb_[MASS0], 1 - MASS_KEEP))
+from PIL import ImageDraw as _ID
+clr_im = Image.new('L', (W, H), 0); dc_ = _ID.Draw(clr_im)
+for st_ in ST: dc_.ellipse((st_['x'] - 12, st_['y'] - 12, st_['x'] + 12, st_['y'] + 12), fill=255)
+if os.path.exists(OUT + '/roadnet.json'):
+    for sg in json.load(open(OUT + '/roadnet.json'))['seg']:
+        e_ = sg[2]; x_, y_ = e_[0] / 10, e_[1] / 10; pts_ = [(x_, y_)]
+        for i_ in range(2, len(e_), 2): x_ += e_[i_] / 10; y_ += e_[i_ + 1] / 10; pts_.append((x_, y_))
+        dc_.line(pts_, fill=255, width=3)
+CLR_F = (np.asarray(clr_im) > 0) | nd.binary_dilation(SZ, iterations=2); del clr_im
+MASS = MASS0 & (comb_ > THR_) & ~CLR_F
+MASS = nd.binary_opening(MASS, iterations=1); lab_, n_ = nd.label(MASS); szs_ = np.bincount(lab_.ravel()); okc = szs_ >= 60; okc[0] = False; MASS = okc[lab_]; del lab_, comb_
+depM = nd.distance_transform_edt(MASS); outM = nd.distance_transform_edt(~MASS)
+DKR = np.where(MASS & (depM > 12), 2, np.where(MASS & (depM > 6), 1, 0)).astype(np.uint8)   # AA3: глубже — темнее (1: −9 %, 2: −18 %)
+MZ = MASS | (outM <= 9)   # массив с опушкой и подлеском — вне бюджета плотности и прореживания
+np.save(SP + 'umap/massif.npy', MASS)   # AA3: тень полога (mkgrad.py), лес для движения — по нарисованным деревьям (mkmovecost.py)
+HGT_ = np.asarray(Image.open(SP + 'terrain/height.png')); FIRM = m['conifer'] & (HGT_ >= 114)   # хвойные — по маске conifer и выше ~800 м (height.png: 550 м ≈ 110, 1000 м ≈ 117)
+mixz = (nz_(40) > 0.2)   # дуб / смешанный — крупными пятнами
+print('AA1: массивов', int(bigc.sum()), 'маска', int(MASS0.sum()), 'px; после полян и вырубок', int(MASS.sum()), f'px ({MASS.sum() / max(1, MASS0.sum()):.0%})')
+fz = (m['forest'] | m['conifer']) & land & ~imp_b & ~lm_block & (noise(5, 1, r=rt) > -0.25) & ~nd.binary_dilation(MASS0, iterations=8)   # мелкие куски — рощи, как прежде
 fd = nd.distance_transform_edt(fz)
 south = np.arange(H)[:, None] > 870                         # южнее ~42° с. ш. — средиземноморская растительность
 nearmt = nd.binary_dilation(mtn_b | imp_b, iterations=6)
@@ -470,6 +500,25 @@ for y, x in sparse(fz & (fd > 6) & ~mtn_b, rs(), 14, 1.0):
     tadd(y, x, 'tree_can_fir' if nearmt[y, x] else ('tree_can_mix' if south[y, 0] else 'tree_can_oak'), 95, 130)
 for y, x in sparse(fz & (fd > 1.5) & (fd <= 7), rs(), 8, 1.0):
     tadd(y, x, 'tree_k_fir' if nearmt[y, x] else ('tree_k_olv' if south[y, 0] and rt.random() < 0.6 else 'tree_k_oak'), 40, 56)
+# AA3: массив — три яруса. Ядро (> 6 px от края) — полог сплошняком (сетка 11 × 8 px со сдвигом рядов), опушка (0–6 px) — купы с шагом ~6 px, рваный край;
+#      до 8 px за опушкой — одиночные деревья и группы по 2–10. Хвойные — FIRM, иначе дуб / смешанный
+na0 = len(items)
+def jgrid(mask, sx, sy, jit):
+    out_ = []
+    for gy in np.arange(0, H, sy):
+        off = sx / 2 if int(gy / sy) % 2 else 0
+        xs_ = np.arange(off, W, sx); ys_ = np.full(len(xs_), gy)
+        xs_ = xs_ + rt.uniform(-jit, jit, len(xs_)); ys_ = ys_ + rt.uniform(-jit * 0.8, jit * 0.8, len(xs_))
+        xi, yi = np.clip(xs_.astype(int), 0, W - 1), np.clip(ys_.astype(int), 0, H - 1); k_ = mask[yi, xi]
+        out_ += list(zip(yi[k_], xi[k_]))
+    return out_
+for y, x in jgrid(MASS & (depM > 6), 11, 8, 2.5):
+    tadd(y, x, 'tree_can_fir' if FIRM[y, x] else ('tree_can_mix' if mixz[y, x] or south[y, 0] else 'tree_can_oak'), 95, 130)
+nrag = nz_(3)
+for y, x in jgrid(MASS & (depM <= 6), 6, 5, 1.8):
+    if depM[y, x] < 2.5 and nrag[y, x] < -0.2: continue   # рваный край
+    tadd(y, x, 'tree_k_fir' if FIRM[y, x] else ('tree_k_olv' if south[y, 0] and rt.random() < 0.3 else 'tree_k_oak'), 40, 56)
+na1 = len(items)
 # J2: одиночные деревья и кусты — только группами по 3–7 (центр + разброс 2–5 px карты): опушки, берега малых рек (полоса ~4 px),
 #     холмы, окрестности поселений; в открытом поле — редкие группы (≈ одна на 60×60 px); одиночек в чистом поле нет
 okg = land & ~imp_b & ~lm_block & ~nd.binary_dilation(RVK(), iterations=2)   # не на русле (нарисованная река шире маски)
@@ -483,6 +532,12 @@ def group(y, x, name, lo=18, hi_=28, mx=12):   # grove() из lego_render2.py: 2
         if 0 <= yy < H and 0 <= xx < W and okg[yy, xx]: tadd(yy, xx, name if rt.random() < 0.8 else MIX.get(name, name), 0, 0, size=rt.uniform(18, 28) * (1.15 - 0.35 * i_ / max(n - 1, 1)), grp=NGRP[0])
 sp_ = lambda y, x: 'tree_s_pine' if nearmt[y, x] else ('tree_s_olv' if south[y, 0] else 'tree_s_oak')
 ng = {}
+okm = okg & ~MASS & (outM <= 8) & ~CLR_F
+for y, x in sparse(okm & (rs() < 0.35), rs(), 9, 1.0):   # AA3: за опушкой — одиночные и группы по 2–10
+    if rt.random() < 0.25: tadd(y, x, 'tree_s_pine' if FIRM[y, x] else 'tree_s_oak', 0, 0, size=rt.uniform(18, 28))
+    else: group(y, x, 'tree_s_pine' if FIRM[y, x] else 'tree_s_oak', mx=10)
+    ng['массивы'] = ng.get('массивы', 0) + 1
+print('AA3: полог', sum(1 for t in items[na0:na1] if t[1].startswith('tree_can')), 'купы', sum(1 for t in items[na0:na1] if t[1].startswith('tree_k')))
 edge = nd.binary_dilation(fz, iterations=3) & ~(fd > 1.5) & okg
 for y, x in sparse(edge & (rs() < 0.15), rs(), 13, 1.0):   # опушки: рощица на ~13 px (15 %), не больше 8
     group(y, x, sp_(y, x), mx=8); ng['опушки'] = ng.get('опушки', 0) + 1
@@ -547,6 +602,7 @@ GKEEP = {}
 def keep_(t):
     y, name, x = t[0], t[1], t[2]
     if name.startswith(('tree_', 'lego_hill', 'lego_rock')) and clr[y, x]: return False
+    if name.startswith('tree_') and MZ[y, x]: return True   # AA: массив — без прореживания
     if id(t) in GRP:   # рощица — целиком: остаётся или убирается вся
         g_ = GRP[id(t)]
         if g_ not in GKEEP: GKEEP[g_] = rv5.random() < 0.75
@@ -758,7 +814,7 @@ for t in sorted(items, key=lambda t: PRI[cat_of(t)]):
     a = amask(t); h_, w_ = a.shape; an = ANCHOR.get(t[1], 0.8)
     py, px = int(round(t[0] - h_ * an)), int(round(t[2] - w_ / 2))
     ys, xs = slice(max(0, py), min(H, py + h_)), slice(max(0, px), min(W, px + w_))
-    if c in CAPK and lw > 0:   # доля занятой суши в квадрате ±14 px — с учётом самого объекта (иначе крупный массив «перепрыгивает» порог)
+    if c in CAPK and lw > 0 and not (c.startswith('tree') and MZ[y, x]):   # доля занятой суши в квадрате ±14 px — с учётом самого объекта (иначе крупный массив «перепрыгивает» порог)
         nc = cov[y0:y1, x0:x1].copy()
         oy0, oy1, ox0, ox1 = max(ys.start, y0), min(ys.stop, y1), max(xs.start, x0), min(xs.stop, x1)
         if oy1 > oy0 and ox1 > ox0 and c != 'tree_c': nc[oy0 - y0:oy1 - y0, ox0 - x0:ox1 - x0] |= a[oy0 - py:oy1 - py, ox0 - px:ox1 - px]   # крупный бурый массив — с учётом себя; лес, холмы, скалы — по занятому до них
@@ -799,7 +855,7 @@ def foot_of(n):
     if n.startswith('lm_'): return 'landmark', [0.5, 0.31, 0]
     return 'other', [0.4, 0.15, 0]
 for n in sets: k_, f_ = foot_of(n); sets[n]['kind'] = k_; sets[n]['foot'] = f_
-json.dump({'band': [i for i, t in enumerate(items) if OD[t[0], t[2]] > 0], 'items': [[t[1], t[3], t[2], t[0] + (0.01 if t[1] in ('lego_summit', 'sum_low', 'sum_dry') else 0), t[4], t[5]] for t in items], 'sets': sets, 'landmarks': lms, 'models': models,
+json.dump({'band': [i for i, t in enumerate(items) if OD[t[0], t[2]] > 0], 'items': [[t[1], t[3], t[2], t[0] + (0.01 if t[1] in ('lego_summit', 'sum_low', 'sum_dry') else 0), t[4], t[5]] for t in items], 'dk': ''.join(str(int(DKR[t[0], t[2]])) if t[1].startswith(('tree_can', 'tree_k')) else '0' for t in items), 'sets': sets, 'landmarks': lms, 'models': models,
            'ischia': [round(v, 1) for v in topx(13.90, 40.73)]},
           open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 # ---------- деревья для ближнего уровня: без тех, что под уникальными горами и на непроходимых хребтах ----------

@@ -385,6 +385,8 @@ function applyView() {
   $('markers').classList.toggle('far', z * k < 0.5 && REGION_DEFS.length > 40);
   $('markers').classList.toggle('near', z * k >= 1.5);
   $('markers').classList.toggle('plates', z >= LADDER.plate);   // U6: войска в городе — внутри таблички
+  $('markers').classList.toggle('z3', z >= 3);   // Z6: табличка с номером войска у ног — с 3×
+  { const hs = clamp(12 * z, 32, 64), sc = z * clamp(1.2 / (z * k), 0.03, 2.2); $('markers').style.setProperty('--hh', (hs / sc).toFixed(1) + 'px'); $('markers').style.setProperty('--hw', (hs * 0.62 / sc).toFixed(1) + 'px'); }
   const tp = $('ptip'); if (tp) tp.classList.add('hidden');
   UI.lastMove = performance.now();
   if (typeof scheduleVector === 'function') scheduleVector();
@@ -506,7 +508,7 @@ function mapClick(e) {
   if (t) { if (t.dataset.army) clickArmy(+t.dataset.army); else if (t.dataset.reg) { UI.selProv = null; UI.clickCell = null; clickRegion(t.dataset.reg); } return; }   // щелчок по городу — цель «осада/вход»
   const r = $('mapwrap').getBoundingClientRect();
   const mx = (e.clientX - r.left - UI.view.x) / UI.view.z, my = (e.clientY - r.top - UI.view.y) / UI.view.z;
-  UI.clickCell = GRID.ok ? cellAt(mx, my) : null;   // сетка: войско идёт в эту клетку
+  UI.clickCell = GRID.ok ? cellAt(mx, my) : null; UI.clickXY = [mx, my];   // сетка: войско идёт в эту клетку (Z4: ровно в точку щелчка)
   let idx = -1, prov = null;
   if (PIX.ids) {
     const px = Math.floor(mx / PIX.s), py = Math.floor(my / PIX.s);
@@ -525,13 +527,13 @@ function clickRegion(id) {
   const tp = UI.selProv != null && provReg(UI.selProv) === RID(id) ? UI.selProv : null;
   if (a && a.owner === 'byz' && UI.addWay && tp != null && (a.path.length || a.leg)) {
     UI.addWay = false;
-    if (addWaypoint(a, id, tp, UI.clickCell)) { toast(`Маршрут продлён до «${MAPINFO.provs[tp][4]}» — всего ≈ ${pathDays(a)} дн.`); UI.selProv = null; renderAll(); }
+    if (addWaypoint(a, id, tp, UI.clickCell, UI.clickXY)) { toast(`Маршрут продлён до «${MAPINFO.provs[tp][4]}» — всего ≈ ${pathDays(a)} дн.`); UI.selProv = null; renderAll(); }
     else toast('Туда от последней точки маршрута не пройти.');
     return;
   }
   UI.addWay = false;
-  if (a && a.owner === 'byz' && (RID(id) !== RID(a.region) || (tp != null && tp !== armyProv(a)) || (GRID.ok && UI.clickCell != null && cellDist(UI.clickCell, armyCell(a)) > 1))) {
-    if (setArmyPath(a, id, tp, UI.clickCell)) { const last = a.path[a.path.length - 1]; toast(`${a.name}: поход в «${MAPINFO.provs[last][4]}» (${RNAME[provReg(last)]}) — около ${pathDays(a)} дн.${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); UI.selProv = null; renderAll(); return; }
+  if (a && a.owner === 'byz' && (RID(id) !== RID(a.region) || (tp != null && tp !== armyProv(a)) || (GRID.ok && UI.clickCell != null && (NAV.ok ? UI.clickXY && Math.hypot(UI.clickXY[0] - armyXY(a)[0], UI.clickXY[1] - armyXY(a)[1]) > 2 : cellDist(UI.clickCell, armyCell(a)) > 1)))) {
+    if (setArmyPath(a, id, tp, UI.clickCell, UI.clickXY)) { const last = a.path[a.path.length - 1]; toast(`${a.name}: поход в «${MAPINFO.provs[last][4]}» (${RNAME[provReg(last)]}) — около ${pathDays(a)} дн.${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); UI.selProv = null; renderAll(); return; }
     else toast(canEnter('byz', id) ? 'Туда не пройти (нужен флот или путь через чужие земли).' : `С державой «${fshort(R(id).owner)}» нет войны — войти нельзя.`);
   }
   UI.sel = id; UI.selArmy = null; renderAll();
@@ -818,7 +820,7 @@ function icoLoad() {
     for (let i = 0; i < nt; i++, o += 6) { const b = dv.getUint8(o + 5); put(tg, dv.getUint16(o, true) / 8, dv.getUint16(o + 2, true) / 8, { x: dv.getUint16(o, true) / 8, y: dv.getUint16(o + 2, true) / 8, r: dv.getUint8(o + 4) / 100, con: b & 1, idx: b >> 1, tone: TTN[i] != null ? parseInt(TTN[i], 16) : -1 }); }
     if (t) {
       const S = t.j.sets;
-      for (const [set, v, x, y, w, c, tone] of t.j.items) put(sg, x, y, { set, v, x, y, w, c, tone: tone == null ? -1 : tone, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) });
+      const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
       Object.assign(TSP, { st: 2, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
       for (const md of TSP.models) { md.img = new Image(); md.img.onload = () => scheduleVector(); md.img.src = md.file; }
@@ -1625,6 +1627,7 @@ function tintGet(key, make) {
   c = make(); TINT.c.set(key, c); if (TINT.c.size > 2500) TINT.c.delete(TINT.c.keys().next().value); return c;
 }
 function tintedSprite(set, v, tone) {
+  if (tone >= 16) return tintGet(set + ':' + v + ':' + tone, () => { const b = tintedSprite(set, v, tone & 15), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d'); x.drawImage(b, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(0,0,0,${0.09 * (tone >> 4)})`; x.fillRect(0, 0, c.width, c.height); return c; });   // AA3
   const S = TSP.sets[set], r = S.r[v], col = tone === 15 ? 'S' : TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
   return tintGet(set + ':' + v + ':' + tone, () => tintCanvas(TSP.atlas, r[0], r[1], r[2], r[3], col, S.anchor, S.tint, S.sat));
 }
@@ -1713,8 +1716,10 @@ function tchBuild(L, f, cx, cy) {   // построение куска в осн
 function tchWorkerMain() {
   let LSOFT = null, A = null, AD = null, S = null, TONES = null, G = null, CELL = 64, CW = 0, SEA = null, SEAK = 0.5; const T = new Map();
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-  function tint(set, v, tone) {
-    const key = set + ':' + v + ':' + tone; let c = T.get(key); if (c) return c;
+  function tint(set, v, tone0) {
+    const key = set + ':' + v + ':' + tone0; let c = T.get(key); if (c) return c;
+    if (tone0 >= 16) { const b = tint(set, v, tone0 & 15), r0 = S[set].r[v]; c = new OffscreenCanvas(r0[2], r0[3]); const x = c.getContext('2d'); x.drawImage(b, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(0,0,0,${0.09 * (tone0 >> 4)})`; x.fillRect(0, 0, r0[2], r0[3]); T.set(key, c); return c; }   // AA3: глубже в массиве — темнее
+    const tone = tone0;
     const st = S[set], r = st.r[v], sw = r[2], sh = r[3], col = tone === 15 ? 'S' : TONES && tone >= 0 ? TONES[tone] : null, tb = st.tint, T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6, an = st.anchor;
     c = new OffscreenCanvas(sw, sh); const x = c.getContext('2d');
     if (!col) { x.drawImage(A, r[0], r[1], sw, sh, 0, 0, sw, sh); T.set(key, c); return c; }
@@ -2062,6 +2067,15 @@ function paintVector() {
 const MCD = { on: false, st: 0, cv: null };
 const COVD = { on: false, im: null };   // N1: тепловая карта плотности объектов (coverage.png, mkterrain_sprites.py), клавиша K
 function mcLoad() {
+  if (NAV.ok && MCD.st !== 2) {   // Z7: растр nav.bin — непроходимое красным, перевалы жёлтым, броды синим, мосты белым, переправы голубым
+    const W = NAV.W, H = NAV.H, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), im = x.createImageData(W, H), d = im.data, C_ = NAV.cost, F = NAV.fl;
+    for (let i = 0; i < W * H; i++) { const v = C_[i], f = F[i], o = i * 4;
+      if (f & 32) { d[o] = 215; d[o + 1] = 25; d[o + 2] = 25; d[o + 3] = 225; continue; } if (!v) continue;
+      if (f & 4) { d[o] = 255; d[o + 1] = 222; d[o + 2] = 0; d[o + 3] = 240; continue; } if (f & 2) { d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; d[o + 3] = 255; continue; }
+      if (f & 24) { d[o] = 0; d[o + 1] = 200; d[o + 2] = 255; d[o + 3] = 200; continue; } if (f & 1) { d[o] = 40; d[o + 1] = 90; d[o + 2] = 255; d[o + 3] = 220; continue; }
+      const t = Math.min(1, Math.max(0, (v - 14) / 30)); d[o] = 40 + 160 * t; d[o + 1] = 190 - 120 * t; d[o + 2] = 50 - 20 * t; d[o + 3] = 150; }
+    x.putImageData(im, 0, 0); MCD.cv = c; MCD.st = 2; scheduleVector(); return;
+  }
   if (MCD.st || typeof DecompressionStream === 'undefined') return; MCD.st = 1;
   fetch('movecost.bin').then(r => r.arrayBuffer()).then(async buf => {
     const h = new DataView(buf), W = h.getUint32(4, true), H = h.getUint32(8, true);
@@ -2116,6 +2130,12 @@ function paintSelection(ctx, z) {
         }
       }
       const n = r.x.length - 1; ctx.beginPath(); ctx.arc(r.x[n], r.y[n], w(4), 0, 7); ctx.fillStyle = col; ctx.fill();
+      if (x === a && UI.navDbg && NAV.ok && r.fine) {   // Z7 (K): коридор поиска, точный путь, узлы после выпрямления
+        const W = NAV.W, SQ = NAV.SQ; ctx.lineWidth = w(1); ctx.strokeStyle = 'rgba(0,90,255,.5)';
+        for (const q of r.sqs) { const sx = q % NAV.SW, sy = (q - sx) / NAV.SW; ctx.strokeRect(sx * SQ, sy * SQ, SQ, SQ); }
+        ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.lineWidth = w(1.1); ctx.beginPath(); r.fine.forEach((i, k) => { const px = i % W + 0.5, py = (i - i % W) / W + 0.5; if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py); }); ctx.stroke();
+        ctx.fillStyle = '#ffe000'; for (const i of r.keep) { ctx.beginPath(); ctx.arc(i % W + 0.5, (i - i % W) / W + 0.5, w(2.6), 0, 7); ctx.fill(); }
+      }
       return;
     }
     if (!x.path.length && !x.leg) return; const col = x === a ? 'rgba(200,30,30,.95)' : 'rgba(150,60,170,.85)';
@@ -2204,12 +2224,19 @@ function armyXY(a) {
   const P = MAPINFO.provs;
   if (GRID.ok) {   // сетка: в пути — точка на сглаженном маршруте в текущий момент (каждый кадр); стоит — своя точка
     const r = a.route;
+    if (NAV.ok) { const [x, y] = armyGround(a); return [x + (a._ox || 0), y + (a._oy || 0)]; }   // Z4: точка на земле + мягкое расталкивание (без сдвига по клеткам)
     if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0)); a.head = routeHeading(r, i + 1); return [x, y - 4]; }
     const c = armyCell(a), q = a.pos && cellAt(a.pos[0], a.pos[1]) === c ? a.pos : cellXY(c), i = Math.max(0, G.armies.filter(x => !x.route && x.cell === c).indexOf(a));
     return [q[0] + i * 6, q[1] - 4 - i * 24];
   }
   const k = armyProv(a), i = Math.max(0, G.armies.filter(x => !x.leg && x.prov === k).indexOf(a));
   return [P[k][1] + i * 6, P[k][2] - 4 - i * 24];
+}
+// Z4: точка войска на земле в этот кадр (дробный день — по часам интерфейса)
+function armyGround(a) {
+  const r = a.route;
+  if (r && r.t) { const [x, y, i] = routeAt(r, (a.rt || 0) + (UI.speed ? Math.min(1, clockAcc) : 0)); a.head = routeHeading(r, i + 1); return [x, y]; }
+  if (a.pos) return a.pos; return cellXY(armyCell(a));
 }
 function moveMarkers() {
   const box = $('armymk'); if (!box) return;
@@ -2221,7 +2248,8 @@ function renderArmies() {
   box.innerHTML = G.armies.map(a => {
     const g = genOf(a), [x, y] = armyXY(a);
     const ic = !a.route && !a.leg && GRID.ok && armyCell(a) === cityCell(a.region);
-    return `<div class="ar ${ic ? 'incity' : ''} ${a.owner === 'byz' ? 'mine' : ''} ${UI.selArmy === a.id ? 'sela' : ''} ${a.leg ? 'moving' : ''}" data-army="${a.id}" title="${esc(a.name)}${g ? ' — ' + esc(g.name) : ''}" style="left:${x}px;top:${y}px;background:${FACTIONS[a.owner].color}">${g ? '⚑' : '⚐'} ${armyLabel(a)}${a.siege ? ' ⚔' + a.siege : ''}${a.route && GRID.ok ? ` <span class="dir" style="transform:rotate(${(a.head || 0).toFixed(3)}rad)">➤</span>` : a.path.length ? ' ➜' : ''}</div>`;   // в пути — стрелка-фигурка повёрнута по направлению движения
+    const num = (a.name.match(/\d+/) || [''])[0];
+    return `<div class="ar ${ic ? 'incity' : ''} ${a.owner === 'byz' ? 'mine' : ''} ${UI.selArmy === a.id ? 'sela' : ''} ${a.route || a.leg ? 'moving' : ''}" data-army="${a.id}" title="${esc(a.name)}${g ? ' — ' + esc(g.name) : ''} · ${armyLabel(a)}" style="left:${x}px;top:${y}px"><div class="hit"></div><div class="num" style="background:${FACTIONS[a.owner].color}">${num ? num + ' · ' : ''}${armyLabel(a)}${a.siege ? ' ⚔' + a.siege : ''}</div></div>`;   // Z6: фигура — всадник на холсте armycv; здесь — область щелчка и табличка у ног
   }).join('');
 }
 
@@ -2295,6 +2323,66 @@ function cloudFrame(now) {
   x.globalAlpha = 1;
 }
 if (!HEADLESS) requestAnimationFrame(cloudFrame);
+
+/* --- Z6: войско — всадник со знаменем (units/rider_sheet_160.webp: 4 кадра шага 112×160, ступни в (57, 159); units/rider_banner_160.png — маска знамени).
+   Знамя — цвет державы × яркость ткани исходника. Высота на экране — 12 px карты × масштаб, в пределах 32–64 px (48 на 4×). Смотрит вправо;
+   идёт влево — отражается с задержкой ~0,3 с. Шаг — с частотой по скорости (в лесу и в гору медленнее); стоит — кадр 0. Тень — в точке на земле,
+   фигура поднята на «видимую высоту» холма (Z5). Выбранное войско — кольцо под копытами. Порядок рисования — по y. Рядом стоящие — мягко расталкиваются (~8 px). --- */
+const RIDER = { img: null, mask: null, fw: 112, fh: 160, fx: 57, fy: 159, tint: new Map(), last: 0 };
+if (!HEADLESS && typeof Image !== 'undefined' && typeof location !== 'undefined' && location.protocol !== 'file:') {
+  const a = new Image(), b = new Image(); let n = 0; const ok = () => { if (++n === 2) { RIDER.img = a; RIDER.mask = b; } };
+  a.onload = ok; b.onload = ok; a.src = 'units/rider_sheet_160.webp'; b.src = 'units/rider_banner_160.png';
+}
+function riderSheet(col) {
+  let c = RIDER.tint.get(col); if (c) return c;
+  const W = RIDER.img.width, H = RIDER.img.height; c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(RIDER.img, 0, 0); const im = x.getImageData(0, 0, W, H), d = im.data;
+  const m = document.createElement('canvas'); m.width = W; m.height = H; const mx = m.getContext('2d', { willReadFrequently: true }); mx.drawImage(RIDER.mask, 0, 0); const md = mx.getImageData(0, 0, W, H).data;
+  mx.clearRect(0, 0, W, H); mx.fillStyle = col; mx.fillRect(0, 0, 1, 1); const rgb = mx.getImageData(0, 0, 1, 1).data;
+  for (let i = 0; i < W * H; i++) { const o = i * 4, k = md[o] / 255; if (!k || !d[o + 3]) continue;
+    const L = Math.min(1.12, (0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]) / 232);
+    for (let j = 0; j < 3; j++) d[o + j] = d[o + j] * (1 - k) + Math.min(255, rgb[j] * L) * k; }
+  x.putImageData(im, 0, 0); RIDER.tint.set(col, c); return c;
+}
+function armyFrame(now) {
+  requestAnimationFrame(armyFrame);
+  let cv = $('armycv');
+  if (!cv) { const w = $('mapwrap'); if (!w || !$('mapover')) return; cv = document.createElement('canvas'); cv.id = 'armycv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1'; w.insertBefore(cv, $('cloudcv')); }
+  const show = RIDER.img && G && UI.tab === 'map' && !$('app').classList.contains('hidden') && !document.hidden;
+  if (!show) { if (cv.width) cv.width = 0; RIDER.last = now; return; }
+  if (now - RIDER.last < 30) return;
+  const dt = Math.min(0.2, (now - RIDER.last) / 1000); RIDER.last = now;
+  const wrap = $('mapwrap'), dpr = Math.min(2, window.devicePixelRatio || 1), Wd = wrap.clientWidth, Hd = wrap.clientHeight;
+  if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(Hd * dpr)) { cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); cv.style.width = Wd + 'px'; cv.style.height = Hd + 'px'; }
+  const x = cv.getContext('2d'), v = UI.view, z = v.z; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
+  const L = G.armies.filter(a => a.units.length).map(a => { const g = NAV.ok ? armyGround(a) : armyXY(a); return { a, x: g[0], y: g[1] }; });
+  // мягкое расталкивание: цель — разнести центры до 8 px, сдвиг догоняет цель плавно
+  for (const p of L) { let tx = 0, ty = 0;
+    for (const q of L) { if (q === p) continue; let dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy); if (d >= 8) continue;
+      if (d < 0.01) { const an = (p.a.id * 2.399) % 6.283; dx = Math.cos(an); dy = Math.sin(an) * 0.6; d = 1; } const f = (8 - d) / 2 / d; tx += dx * f; ty += dy * f * 0.6; }
+    const a = p.a, k = Math.min(1, dt * 5); a._ox = (a._ox || 0) + (tx - (a._ox || 0)) * k; a._oy = (a._oy || 0) + (ty - (a._oy || 0)) * k; }
+  const Hs = clamp(12 * z, 32, 64), sc = Hs / RIDER.fh, plate = z >= LADDER.plate, box = $('armymk');
+  L.sort((p, q) => (p.y + (p.a._oy || 0)) - (q.y + (q.a._oy || 0)));
+  for (const p of L) {
+    const a = p.a, gx = p.x + (NAV.ok ? a._ox || 0 : 0), gy = p.y + (NAV.ok ? a._oy || 0 : 0), sel = UI.selArmy === a.id;
+    if (box && NAV.ok) { const el = box.querySelector(`[data-army="${a.id}"]`); if (el) { el.style.left = gx + 'px'; el.style.top = gy + 'px'; } }
+    if (plate && !sel && !a.route && !a.leg && GRID.ok && armyCell(a) === cityCell(a.region)) continue;   // в городе — внутри таблички поселения
+    const sx = (v.x + gx * z) * dpr, sy = (v.y + gy * z) * dpr;
+    if (sx < -100 || sy < -100 || sx > cv.width + 100 || sy > cv.height + 200) continue;
+    // скорость и направление в этот момент
+    let vpx = 0, head = a.head || 0;
+    if (a.route && a.route.t && UI.speed) { const t = (a.rt || 0) + Math.min(1, clockAcc), q1 = routeAt(a.route, t), q2 = routeAt(a.route, t + 0.04); vpx = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) / 0.04 * DAYS_PER_SEC[UI.speed]; if (vpx > 0.01) head = Math.atan2(q2[1] - q1[1], q2[0] - q1[0]); }
+    const want = Math.cos(head) < -0.15 ? -1 : Math.cos(head) > 0.15 ? 1 : (a._face || 1);
+    if (want !== (a._face || 1) && vpx > 0.01) { a._ft = (a._ft || 0) + dt; if (a._ft >= 0.3) { a._face = want; a._ft = 0; } } else a._ft = 0;
+    if (vpx > 0.01) a._ph = ((a._ph || 0) + dt * Math.min(12, vpx * z / 9)) % 4; else a._ph = 0;
+    const lift = NAV.ok ? navLift(gx, gy) * z * dpr : 0, S = sc * dpr, wpx = RIDER.fw * S;
+    x.fillStyle = 'rgba(25,18,8,.32)'; x.beginPath(); x.ellipse(sx, sy, wpx * 0.36, wpx * 0.11, 0, 0, 7); x.fill();
+    if (sel) { x.strokeStyle = 'rgba(255,236,150,.95)'; x.lineWidth = 2 * dpr; x.beginPath(); x.ellipse(sx, sy - lift, wpx * 0.5, wpx * 0.17, 0, 0, 7); x.stroke(); x.strokeStyle = 'rgba(60,30,0,.6)'; x.lineWidth = 1 * dpr; x.beginPath(); x.ellipse(sx, sy - lift, wpx * 0.5 + 2 * dpr, wpx * 0.17 + 2 * dpr, 0, 0, 7); x.stroke(); }
+    const fr = Math.floor(a._ph || 0) % 4, sh = riderSheet(FACTIONS[a.owner].color);
+    x.save(); x.translate(sx, sy - lift); x.scale((a._face || 1) * S, S); x.drawImage(sh, fr * RIDER.fw, 0, RIDER.fw, RIDER.fh, -RIDER.fx, -RIDER.fy, RIDER.fw, RIDER.fh); x.restore();
+  }
+}
+if (!HEADLESS) requestAnimationFrame(armyFrame);
 // рельеф, деревья и детализация земли грузятся сразу при открытии страницы (пока игрок на титуле), а не при первом приближении
 if (!HEADLESS) setTimeout(() => { try { icoLoad(); } catch (e) {} try { preloadAll(); } catch (e) {} }, 400);
 
@@ -2840,7 +2928,7 @@ function armyPanel(a) {
   h += `<div class="small muted">Провинция: ${esc(PN(armyProv(a)))}</div>`;
   if (a.leg) h += `<p class="small">${a.leg.back ? 'Возвращается в' : 'В пути в'} «${esc(PN(a.leg.to))}»: ещё ${a.leg.dur - a.leg.t} дн.</p>`;
   h += `<p class="small">${a.path.length ? `Поход в «${esc(PN(a.path[a.path.length - 1]))}» (${esc(RNAME[provReg(a.path[a.path.length - 1])] || '')}): ${a.path.length} пров., ≈ ${pathDays(a)} дн.` : a.leg ? '' : 'Стоит на месте. Нажмите на провинцию на карте, чтобы отдать приказ идти.'}</p>
-  <div class="btnrow">${a.path.length ? `<button id="bStop">${a.leg && !a.leg.back && !GRID.ok ? 'Повернуть назад' : 'Стоять'}</button>` : ''}
+  <div class="btnrow">${a.path.length && !a.stopping ? `<button id="bStop">${a.leg && !a.leg.back && !GRID.ok ? 'Повернуть назад' : 'Стоять'}</button>` : ''}
   ${atWar('byz', R(a.region).owner) && !a.stormed && nearCity(a, a.region) ? `<button class="main" id="bStorm">⚔ Штурмовать (${RNAME[a.region]})</button>` : ''}
   ${myArmies().filter(x => armiesTogether(a, x)).map(x => `<button data-merge="${x.id}" title="Всё войско «${esc(x.name)}» — сюда">Влить «${esc(x.name)}»</button><button data-xfer="${x.id}" title="Выбранные отряды (или перетащенный) — в «${esc(x.name)}»">Отряды → «${esc(x.name)}»</button>`).join('')}
   ${!a.leg && a.units.length > 1 ? '<button id="bSplit" title="Выбранные отряды — в новое войско здесь же">Отделить выбранные</button>' : ''}
@@ -2856,7 +2944,7 @@ function bindArmyPanel(a) {
   S.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => { if (!recruit(a, b.dataset.rec)) { toast('Нельзя нанять (деньги, люди или лимит отрядов).'); SFX.play('error'); } else SFX.play('coin'); renderAll(); });
   S.querySelectorAll('[data-dis]').forEach(b => b.onclick = () => { const u = a.units[+b.dataset.dis]; if (u.type !== 'merc' && R(a.region).owner === 'byz') R(a.region).pop += u.men / 2000; a.units.splice(+b.dataset.dis, 1); if (!a.units.length) { removeArmyQuiet(a); UI.selArmy = null; } renderAll(); });
   S.querySelectorAll('[data-merge]').forEach(b => b.onclick = () => { const o = G.armies.find(x => x.id === +b.dataset.merge); const room = 12 - a.units.length; a.units.push(...o.units.splice(0, room)); if (!o.units.length) removeArmyQuiet(o); renderAll(); });
-  if ($('bStop')) $('bStop').onclick = () => { a.path = []; renderAll(); };
+  if ($('bStop')) $('bStop').onclick = () => { if (NAV.ok) armyStopNow(a); else a.path = []; renderAll(); };   // Z4: замирает там, где стоит в этот кадр
   const selIdx = () => [...UI.selUnits.set].filter(i => i < a.units.length);
   S.querySelectorAll('[data-uc]').forEach(cb => cb.onchange = () => { const i = +cb.dataset.uc; if (cb.checked) UI.selUnits.set.add(i); else UI.selUnits.set.delete(i); });
   const xfer = (o, idx) => { if (!idx.length) { toast('Отметьте отряды галочками или перетащите строку на кнопку.'); return; } const n = transferUnits(a, o, idx); UI.selUnits = null; toast(n ? `Передано отрядов: ${n} → «${o.name}».` : 'В том войске нет места (не больше 12 отрядов).'); if (!G.armies.includes(a)) UI.selArmy = o.id; renderAll(); };
@@ -3265,8 +3353,9 @@ function boot() {
     if (!G || !$('modal').classList.contains('hidden') || !$('battle').classList.contains('hidden') || $('app').classList.contains('hidden')) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') setMapMode(UI.mapMode === 'geo' ? 'pol' : 'geo');
-    if (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л') { COVD.on = !COVD.on; toast(COVD.on ? 'Плотность объектов (окно 30 px): зелёный < 30 %, красный > 50 %' : 'Плотность объектов скрыта'); if (COVD.on && !COVD.im) { COVD.im = new Image(); COVD.im.onload = () => scheduleVector(); COVD.im.src = 'coverage.png'; } scheduleVector(); }
-    if (e.key === 'j' || e.key === 'J' || e.key === 'о' || e.key === 'О') { MCD.on = !MCD.on; toast(MCD.on ? 'Растр проходимости (movecost.bin): зелёный — быстро, бурый — медленно, красный — непроходимо' : 'Растр проходимости скрыт'); if (MCD.on) mcLoad(); scheduleVector(); }
+    if (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л') { UI.navDbg = !UI.navDbg; toast(UI.navDbg ? 'Путь выбранного войска: тонкая — точный путь по пикселям, точки — узлы после выпрямления, квадраты — коридор поиска' : 'Отладка пути выключена'); scheduleVector(); }
+    if (e.key === 'l' || e.key === 'L' || e.key === 'д' || e.key === 'Д') { COVD.on = !COVD.on; toast(COVD.on ? 'Плотность объектов (окно 30 px): зелёный < 30 %, красный > 50 %' : 'Плотность объектов скрыта'); if (COVD.on && !COVD.im) { COVD.im = new Image(); COVD.im.onload = () => scheduleVector(); COVD.im.src = 'coverage.png'; } scheduleVector(); }
+    if (e.key === 'j' || e.key === 'J' || e.key === 'о' || e.key === 'О') { MCD.on = !MCD.on; toast(MCD.on ? 'Проходимость: зелёный — быстро, бурый — медленно, красный — непроходимо, жёлтый — перевал, синий — брод, белый — мост, голубой — переправа на лодках' : 'Растр проходимости скрыт'); if (MCD.on) mcLoad(); scheduleVector(); }
     if ((e.key === 'g' || e.key === 'G' || e.key === 'п' || e.key === 'П') && GRID.ok) { UI.gridDbg = !UI.gridDbg; UI._lastToast = null; toast(UI.gridDbg ? 'Сетка перемещений: зелёный — быстро, охра — медленно (горы, лес, болото), красный — непроходимые хребты, серый — вне игры; точки — броды, синие — большие реки (G — скрыть).' : 'Сетка скрыта.'); scheduleVector(); }
     if (e.key === ' ') { e.preventDefault(); setSpeed(UI.speed ? 0 : (UI.lastSpeed || 1)); }
     if (['1', '2', '3', '4', '5'].includes(e.key)) setSpeed(+e.key);

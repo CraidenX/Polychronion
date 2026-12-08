@@ -48,7 +48,8 @@ def small_rivers(img, X0, Y0, X1, Y1, K):   # реки на плитке дал�
 # что рисуем: спрайты (без перевалов, они — тоже спрайты) и уникальные горы; деревья рощ
 items = []   # (y, kind, data)
 TONES = np.array(TSJ.get('tones', [[0.5, 0.45, 0.35]] * 8), np.float32)
-for it in TSJ['items']: set_, v, x, y, w, c = it[:6]; items.append((y, 's', (set_, v, x, y, w, c, None if len(it) > 6 and it[6] == 15 else np.array(it[7] if len(it) > 7 else TONES[it[6] if len(it) > 6 else 4], np.float32))))
+DKS = TSJ.get('dk', '')   # AA3: глубина в массиве (0–2) — темнее на 9 % за ступень
+for i_, it in enumerate(TSJ['items']): set_, v, x, y, w, c = it[:6]; items.append((y, 's', (set_, v, x, y, w, c, None if len(it) > 6 and it[6] == 15 else np.array(it[7] if len(it) > 7 else TONES[it[6] if len(it) > 6 else 4], np.float32), int(DKS[i_] if i_ < len(DKS) else 0))))
 for l in TSJ['landmarks']:
     if l.get('model'): continue          # модель (Афон) рисуется отдельно
     items.append((l['y'], 's', (l['set'], 0, l['x'], l['y'], l['w'], 0, np.array(l.get('col', TONES[4]), np.float32))))   # 2 — уникальная гора (подножие режется по берегу раньше)
@@ -119,8 +120,10 @@ for tx_, ty_ in idx['tiles']:
     seen.sort(key=lambda t: t[0])
     for y_, kind, d in seen:
         if kind == 's':
-            set_, v, x, y, w, coast, col = d; an = SETS[set_]['anchor']
-            sp = tint(sprite(set_, v, w * K), col, an, SETS[set_].get('tint', (0.15, 0.6)), SETS[set_].get('sat', 1.0)); px0 = int(round((x - X0) * K - sp.width / 2)); py0 = int(round((y - Y0) * K - sp.height * an))
+            set_, v, x, y, w, coast, col, *dk_ = d; an = SETS[set_]['anchor']
+            sp = tint(sprite(set_, v, w * K), col, an, SETS[set_].get('tint', (0.15, 0.6)), SETS[set_].get('sat', 1.0))
+            if dk_ and dk_[0]: a_ = np.asarray(sp).astype(np.float32); a_[..., :3] *= 1 - 0.09 * dk_[0]; sp = Image.fromarray(a_.astype(np.uint8), 'RGBA')   # AA3: глубже — темнее
+            px0 = int(round((x - X0) * K - sp.width / 2)); py0 = int(round((y - Y0) * K - sp.height * an))
             if px0 > tw or py0 > th or px0 + sp.width < 0 or py0 + sp.height < 0: continue
             if coast:   # подножие (62–80 % высоты и ниже) — только над сушей
                 a = np.asarray(sp).astype(np.float32); hh, ww = a.shape[:2]
