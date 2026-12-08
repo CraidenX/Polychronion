@@ -146,8 +146,9 @@ for i, p in enumerate(PASS):
     x, y = p[2], p[3]; d = np.array([p[6] - p[4], p[7] - p[5]], np.float64); d /= max(np.hypot(*d), 1e-6)
     nm = PMETA[i]['name'] if i < len(PMETA) else str(i)
     if P[int(y), int(x)] and not imp[max(0, int(y) - 3):int(y) + 4, max(0, int(x) - 3):int(x) + 4].any():
-        flags[max(0, int(y) - 4):int(y) + 5, max(0, int(x) - 4):int(x) + 5][P[max(0, int(y) - 4):int(y) + 5, max(0, int(x) - 4):int(x) + 5]] |= F_PASS
-        REP.append(f'перевал «{nm}» ({x:.0f}, {y:.0f}): гор рядом нет — только остановка'); continue
+        R_ = 15; ys_, xs_ = slice(max(0, int(y) - R_), int(y) + R_ + 1), slice(max(0, int(x) - R_), int(x) + R_ + 1)   # зона перевала — круг 15 px по проходимому (как в старой сетке), иначе путь её просто обходит
+        yy_, xx_ = np.mgrid[ys_, xs_]; flags[ys_, xs_][P[ys_, xs_] & ((xx_ - x) ** 2 + (yy_ - y) ** 2 <= R_ * R_)] |= F_PASS
+        REP.append(f'перевал «{nm}» ({x:.0f}, {y:.0f}): гор рядом нет — только остановка (круг 15 px)'); continue
     best = None
     for dd in (d, np.array([-d[1], d[0]])):
         a_ = first_free(x, y, -dd[0], -dd[1]); b_ = first_free(x, y, dd[0], dd[1])
