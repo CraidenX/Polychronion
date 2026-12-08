@@ -777,13 +777,14 @@ loc = nd.uniform_filter(tot.astype(np.float32), 30) / np.maximum(nd.uniform_filt
 hm = np.zeros((H, W, 4), np.uint8); t_ = np.clip((loc - 0.3) / 0.2, 0, 1)
 hm[..., 0] = (60 + 190 * np.clip(t_ * 2, 0, 1)).astype(np.uint8); hm[..., 1] = (190 - 160 * np.clip(t_ * 2 - 1, 0, 1)).astype(np.uint8); hm[..., 2] = 40; hm[..., 3] = np.where(land, 200, 0)
 Image.fromarray(hm, 'RGBA').resize((W // 2, H // 2), Image.BOX).save(OUT + '/coverage.png', optimize=True)
-TINTS = {'lego_hill': [0.25, 0.70], 'lego_hill_r': [0.25, 0.70], 'lego_rock': [0.25, 0.70]}   # U7: холмы и кочки под землю — у подножия 70 %, к вершине 25 %
+TINTS = {'lego_hill': [0.25, 0.80], 'lego_hill_r': [0.25, 0.80], 'lego_rock': [0.25, 0.80]}   # U7/V6: холмы и кочки под землю — у подножия 80 %, к вершине 25 %
 sets = {n: {'tint': [0.05, 0.25]} if n.startswith('tree_') else {'tint': TINTS[n]} if n in TINTS else {} for n in rects}
 sets = {n: {**sets[n], 'anchor': ANCHOR.get(n, next((l['anchor'] for l in lms if l['set'] == n), 0.78)) if not n.startswith('athos_') else 0.78, 'r': [rects[n][k] for k in range(NV[n])]} for n in rects}
 for n in ('lm_etna_active', 'lm_etna_erupt'): sets[n]['anchor'] = sets['lm_etna']['anchor']
 for n in sets:
     if n.startswith('massif_l') or n.startswith('massif_d') or n in ('sum_low', 'sum_dry'): sets[n]['tint'] = [0.1, 0.4]
     if n == 'lego_summit': sets[n]['tint'] = [0.05, 0.35]   # бесснежные массивы — под землю, как скалы
+    if n in TINTS: sets[n]['sat'] = 0.6   # V6: холмы и кочки — насыщенность картинки ×0,6 (до подкраски)
 # M2: у каждого набора — класс объекта и силуэт подножия (эллипс: полуоси в долях ширины спрайта, угол в градусах; центр — точка привязки)
 def foot_of(n):
     tilt = float(n.split('_')[-1]) if n.startswith('massif_') else 0.0

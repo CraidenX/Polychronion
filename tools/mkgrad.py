@@ -3,6 +3,7 @@
 #   охра (0,78 0,56 0,24) → выгоревшая трава (0,76 0,66 0,32) → олива (0,62 0,68 0,28) → луг (0,50 0,62 0,26) → сочный луг (0,42 0,58 0,24).
 # Яркость — от исходной земли (размытие 3 px плитки): светотень рельефа сохраняется. Фактура — только яркостью: lum(исходное) / lum(размытое),
 # без своего цвета (цвет текстур травы и степи пятнами не проступает). Море не трогается. Широкое поле считается по всей карте (без швов).
+# V4: крупная светотень суши (RMUL) — после перехода цвета.
 # Запуск после NOICONS=1 mkwater.py (и VAR=2) — по свежим плиткам: python3 -I mkgrad.py ..   [VAR=2]
 import os, sys, json
 import numpy as np
@@ -33,6 +34,18 @@ lum = lambda c: c[..., 0] * 0.3 + c[..., 1] * 0.59 + c[..., 2] * 0.11
 n = 0
 ODP = np.pad(np.load(SP + 'umap/outerD.npy').astype(np.float32), ((0, T), (0, T)), constant_values=200)   # U8: расстояние от игровой области
 BG = np.array([0.66, 0.60, 0.50], np.float32)   # однотонный фон за полосой
+# V4: крупная светотень суши (по height_proto.relief), поле множителей считается один раз по всей карте в 1× (без швов), в плитке — билинейно:
+#   склоны по высотам, сглаженным ~9 px плитки (4,5 px карты), свет с северо-запада, ±20 %; тень от хребтов на юго-восток до 18 %;
+#   высотная тонировка: низины ×(0,86 0,88 0,82), высоты ×(1,14 1,12 1,10); у берега суша темнее на ~18 %, затухание ~8 px карты.
+HM = np.asarray(Image.open(SP + 'terrain/height.png')).astype(np.float32); L1m = L1[:H, :W] > 0.5
+hs_ = nd.gaussian_filter(HM, 6); p2, p99 = np.percentile(hs_[L1m], [2, 99.5]); hn_ = np.clip((hs_ - p2) / max(p99 - p2, 1e-3), 0, 1)
+Hn_ = (HM - HM[L1m].min()) / max(float(np.ptp(HM[L1m])), 1.0); gy_, gx_ = np.gradient(nd.gaussian_filter(Hn_, 4.5) * 700)
+sh_ = np.tanh(-(gx_ * -0.7 + gy_ * -0.7) * 0.9)                          # склон к свету (северо-запад) +, от света −
+hsc = nd.gaussian_filter(HM, 7); cast_ = np.clip((nd.shift(hsc, (6, 6), order=1, mode='nearest') - hsc) / 30, 0, 1) * 0.18
+rim_ = np.exp(-nd.distance_transform_edt(L1m) / 8) * 0.18
+tint_ = np.array([0.86, 0.88, 0.82], np.float32) * (1 - hn_[..., None]) + np.array([1.14, 1.12, 1.10], np.float32) * hn_[..., None]
+RMUL = np.pad((((1 + 0.20 * sh_) * (1 - cast_) * (1 - rim_))[..., None] * tint_).astype(np.float32), ((0, T), (0, T), (0, 0)), mode='edge')
+del HM, hs_, Hn_, gy_, gx_, hsc
 for tx, ty in idx['tiles']:
     im = Image.open(f'{D}/{tx}_{ty}.jpg'); a = np.asarray(im.convert('RGB')).astype(np.float32) / 255; h, w = a.shape[:2]
     y0, x0 = ty * T, tx * T; h1, w1 = (h + 1) // 2, (w + 1) // 2
@@ -45,6 +58,7 @@ for tx, ty in idx['tiles']:
     detail = lum(a) / np.maximum(Lc, 1e-3)                                  # фактура — только яркостью
     res = np.clip(base * detail[..., None], 0, 1)
     m_ = nd.gaussian_filter(land2, 1.0)[..., None]
+    res = np.clip(res * up(RMUL), 0, 1)   # V4: светотень — после перехода цвета, до краёв карты; спрайты (mktone) подкрашиваются уже по ней
     out = a * (1 - m_) + res * m_
     od = np.asarray(Image.fromarray(np.ascontiguousarray(ODP[y0:y0 + h1, x0:x0 + w1])).resize((w, h), Image.BILINEAR))   # U8: края карты
     sp_ = np.clip(od / 8, 0, 1)[..., None]; fl = np.clip((od - 50) / 40, 0, 1)[..., None]; fl = fl * fl * (3 - 2 * fl)

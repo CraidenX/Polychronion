@@ -65,8 +65,9 @@ def sprite(set_, v, w):   # спрайт набора нужной ширины 
         if len(_cache) > 6000: _cache.clear()
     return _cache[key]
 # подкраска под землю с сохранением яркости: у подножия ~60 %, к вершине плавно до ~15 %; белое (снег) не трогаем
-def tint(im, col, an=0.78, tb=(0.15, 0.6)):
+def tint(im, col, an=0.78, tb=(0.15, 0.6), sat=1.0):
     a = np.asarray(im).astype(np.float32) / 255; rgb = a[..., :3]; h = a.shape[0]
+    if sat != 1.0: l0 = (rgb @ np.array([0.3, 0.59, 0.11], np.float32))[..., None]; rgb = np.clip(l0 + (rgb - l0) * sat, 0, 1); a[..., :3] = rgb   # V6
     if col is None:   # U8: полоса за краем карты — сепия (обесцвечивание 70 %, тёплый тон)
         l_ = rgb @ np.array([0.3, 0.59, 0.11], np.float32); sep = np.stack([l_ * 1.07 + 0.06, l_ * 0.95 + 0.03, l_ * 0.76], -1)
         a[..., :3] = np.clip(rgb * 0.3 + sep * 0.7, 0, 1); return Image.fromarray((a * 255).astype(np.uint8), 'RGBA')
@@ -109,7 +110,7 @@ for tx_, ty_ in idx['tiles']:
     for y_, kind, d in seen:
         if kind == 's':
             set_, v, x, y, w, coast, col = d; an = SETS[set_]['anchor']
-            sp = tint(sprite(set_, v, w * K), col, an, SETS[set_].get('tint', (0.15, 0.6))); px0 = int(round((x - X0) * K - sp.width / 2)); py0 = int(round((y - Y0) * K - sp.height * an))
+            sp = tint(sprite(set_, v, w * K), col, an, SETS[set_].get('tint', (0.15, 0.6)), SETS[set_].get('sat', 1.0)); px0 = int(round((x - X0) * K - sp.width / 2)); py0 = int(round((y - Y0) * K - sp.height * an))
             if px0 > tw or py0 > th or px0 + sp.width < 0 or py0 + sp.height < 0: continue
             if coast:   # подножие (62–80 % высоты и ниже) — только над сушей
                 a = np.asarray(sp).astype(np.float32); hh, ww = a.shape[:2]
