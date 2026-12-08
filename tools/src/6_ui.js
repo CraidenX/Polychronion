@@ -1066,6 +1066,24 @@ function polBorders(ctx, z, vx0, vy0, vx1, vy1, pa) {   // W3: граница д
   ctx.setLineDash([4 / z, 3 / z]); ctx.strokeStyle = 'rgba(40,30,25,.85)'; ctx.lineWidth = Math.max(1.3, lw * 0.6) / z; ctx.stroke(dash); ctx.setLineDash([]);
   ctx.restore();
 }
+// AD5: границы держав — готовый слой на вид с запасом ¼ экрана с каждой стороны. Сотни широких полупрозрачных контуров
+// строятся заново только при выходе за запас, смене владельцев или масштаба (во время приближения — растянутый старый слой)
+const POLB = { cv: null, X0: 0, Y0: 0, X1: 0, Y1: 0, z: 0, sig: '', dpr: 0 };
+function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) {
+  const sig = POLF.sig || (G.prov || []).join(','), moving = performance.now() - (UI.lastMove || 0) < 140, c = POLB;
+  const inside = c.cv && vx0 >= c.X0 && vy0 >= c.Y0 && vx1 <= c.X1 && vy1 <= c.Y1 && c.sig === sig && c.dpr === dpr;
+  const zOk = c.z === z || (moving && z / c.z > 0.7 && z / c.z < 1.4);
+  if (!(inside && zOk)) {
+    const mx = (vx1 - vx0) * 0.25, my = (vy1 - vy0) * 0.25, X0 = vx0 - mx, Y0 = vy0 - my, X1 = vx1 + mx, Y1 = vy1 + my;
+    const w = Math.ceil((X1 - X0) * z * dpr), h = Math.ceil((Y1 - Y0) * z * dpr);
+    const cv = c.cv || (c.cv = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h); x.setTransform(dpr * z, 0, 0, dpr * z, -X0 * z * dpr, -Y0 * z * dpr);
+    polBorders(x, z, X0, Y0, X1, Y1, 1); Object.assign(c, { X0, Y0, X1, Y1, z, sig, dpr });
+  } else if (c.z !== z) clearTimeout(c.t), c.t = setTimeout(scheduleVector, 160);   // после остановки — пересобрать в точном масштабе
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  const k = z * dpr; ctx.drawImage(c.cv, Math.round(dpr * v.x + c.X0 * k), Math.round(dpr * v.y + c.Y0 * k), c.cv.width * z / c.z, c.cv.height * z / c.z);
+  ctx.restore();
+}
 // Y5: политическая — горы без белого: светотень в тоне заливки (серая копия ×0,8, умножение, 50 %)
 function polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {   // Y5: модель Афона в политической — под заливкой (закрашена, как земля), горы — светотенью поверх
   const u = geoU(z); if (u <= 0 || ICO.st !== 2 || TSP.st !== 2) return; const k = dpr * z;
@@ -2156,7 +2174,8 @@ function paintVector() {
   passTowersDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // уникальные горы вблизи — поверх границ (границы под ними)
   if (G && G.prov && PIX.ids && !POLF.pre) { POLF.pre = 1; setTimeout(() => { try { polTex(); } catch (e) {} }, 300); setTimeout(() => { try { polBgImg(); } catch (e) {} }, 4000); }   // слой держав — заранее, до первого переключения
-  if (polNow) { ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); polBorders(ctx, z, vx0, vy0, vx1, vy1, 1); }   // W3: полоса и линия границы — поверх всего
+  if (polNow) polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1);   // W3: полоса и линия границы — поверх всего (AD5: из готового слоя)
+  PM('карта: границы держав');
   if (COVD.on && COVD.im && COVD.im.complete && COVD.im.naturalWidth) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; const c = COVD.im, k = c.naturalWidth / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (MCD.on && MCD.cv) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; ctx.imageSmoothingEnabled = z < 2; const c = MCD.cv, k = c.width / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (G && !(GRID.ok && NAV.ok)) paintSelection(ctx, z);   // AD1: с NAV выделение — отдельный слой (selFrame)
@@ -2487,7 +2506,7 @@ function routesDraw(x, v, z, dpr) {
 const SELL = { key: '' };
 function selFrame(now) {
   requestAnimationFrame(selFrame);
-  let cv = $('selcv'); if (!cv) { const vc = $('veccv'); if (!vc) return; cv = document.createElement('canvas'); cv.id = 'selcv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none'; vc.after(cv); }
+  let cv = $('selcv'); if (!cv) { const vc = $('veccv'); if (!vc) return; cv = document.createElement('canvas'); cv.id = 'selcv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1'; vc.after(cv); }
   const show = G && GRID.ok && NAV.ok && UI.tab === 'map' && !$('app').classList.contains('hidden') && !document.hidden;
   if (!show) { if (cv.width) { cv.width = 0; SELL.key = ''; } return; }
   const wrap = $('mapwrap'), dpr = Math.min(2, window.devicePixelRatio || 1), Wd = wrap.clientWidth, Hd = wrap.clientHeight, v = UI.view;
@@ -2498,6 +2517,8 @@ function selFrame(now) {
   if (UI.sel || UI.selProv != null || UI.selArmy) {
     x.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); x.lineJoin = 'round'; paintSelection(x, z);
     const h = UI.sel && (RIVS.hits || []).find(b => b.rid === UI.sel), hv = RIVS.hitsV;   // рамка таблички выбранного города (табличка — в слое карты)
+    if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const k = z / hv.z;   // таблички поселений (они в слое карты) — поверх выделения: их места вырезаются
+      for (const b of RIVS.hits) { const cx = v.x + ((b.x0 + b.x1) / 2 - hv.x) * k, cy = v.y + ((b.y0 + b.y1) / 2 - hv.y) * k, w = b.x1 - b.x0, hh = b.y1 - b.y0; x.clearRect(cx - w / 2, cy - hh / 2, w, hh); } }
     if (h && hv) { const k = z / hv.z, cx = (h.x0 + h.x1) / 2, cy = (h.y0 + h.y1) / 2, nx = v.x + (cx - hv.x) * k, ny = v.y + (cy - hv.y) * k, w = h.x1 - h.x0, hh = h.y1 - h.y0;
       x.setTransform(dpr, 0, 0, dpr, 0, 0); x.strokeStyle = '#ffe68a'; x.lineWidth = 1.6; x.beginPath(); x.roundRect ? x.roundRect(nx - w / 2, ny - hh / 2, w, hh, 4) : x.rect(nx - w / 2, ny - hh / 2, w, hh); x.stroke(); }
   }
