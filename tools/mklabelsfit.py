@@ -68,27 +68,39 @@ def smooth(pts, s):
     return np.c_[nd.gaussian_filter1d(pts[:, 0], s, mode='nearest'), nd.gaussian_filter1d(pts[:, 1], s, mode='nearest')]
 def inside(mask, px, py):
     return 0 <= int(py) < mask.shape[0] and 0 <= int(px) < mask.shape[1] and mask[int(py), int(px)]
+def lay(pts, seg, text, av, h, gap, mask):   # буквы по линии с центровкой; None — если какая-то вылезает из фигуры
+    total = av.sum() + gap * (len(text) - 1); s = (seg[-1] - total) / 2; glyphs = []
+    if s < 0: return None
+    for c, a_ in zip(text, av):
+        sc = s + a_ / 2; x = np.interp(sc, seg, pts[:, 0]); y = np.interp(sc, seg, pts[:, 1])
+        i = int(np.clip(np.searchsorted(seg, sc), 1, len(seg) - 1)); t = pts[i] - pts[i - 1]; ang = float(np.degrees(np.arctan2(t[1], t[0])))
+        ca, sa = np.cos(np.radians(ang)), np.sin(np.radians(ang))
+        if c != ' ':
+            for u in (-a_ / 2, 0, a_ / 2):
+                for v in (-h * 0.42, 0, h * 0.42):
+                    if not inside(mask, x + u * ca - v * sa, y + u * sa + v * ca): return None
+        glyphs.append((c, x, y, ang)); s += a_ + gap
+    return glyphs
+def offset(pts, d):   # линия, сдвинутая на d по нормали (d < 0 — «над» текстом)
+    t = np.gradient(pts, axis=0); t /= np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-9)[:, None]
+    return pts + d * np.c_[-t[:, 1], t[:, 0]]
 def fit_on(pts, mask, text, font, hmax, hmin, fill_frac, sp_max):
+    lines = text if isinstance(text, tuple) else (text,)   # Y4: кортеж из двух частей — подпись в две строки
     seg = np.r_[0, np.cumsum(np.hypot(*np.diff(pts, axis=0).T))]; Lp = seg[-1]
     if Lp < 6 or hmax < hmin: return None
-    n = len(text); a1 = np.array([adv(font, c) for c in text])
+    a1 = [np.array([adv(font, c) for c in t]) for t in lines]
     for h in np.geomspace(hmax, hmin, 22):
-        av = a1 * h; natural = av.sum(); span = Lp * fill_frac
-        if natural > span: continue
-        gap = min((span - natural) / max(n - 1, 1), h * sp_max)
-        total = natural + gap * (n - 1); s = (Lp - total) / 2; glyphs = []; ok = True
-        for c, a_ in zip(text, av):
-            sc = s + a_ / 2; x = np.interp(sc, seg, pts[:, 0]); y = np.interp(sc, seg, pts[:, 1])
-            i = int(np.clip(np.searchsorted(seg, sc), 1, len(seg) - 1)); t = pts[i] - pts[i - 1]; ang = float(np.degrees(np.arctan2(t[1], t[0])))
-            ca, sa = np.cos(np.radians(ang)), np.sin(np.radians(ang))
-            if c != ' ':
-                for u in (-a_ / 2, 0, a_ / 2):
-                    for v in (-h * 0.42, 0, h * 0.42):
-                        if not inside(mask, x + u * ca - v * sa, y + u * sa + v * ca): ok = False; break
-                    if not ok: break
-            if not ok: break
-            glyphs.append((c, x, y, ang)); s += a_ + gap
-        if ok: return dict(h=float(h), glyphs=glyphs, total=total)
+        av = [a * h for a in a1]; span = Lp * fill_frac
+        if max(a.sum() for a in av) > span: continue
+        gap = min(min((span - a.sum()) / max(len(t) - 1, 1) for a, t in zip(av, lines)), h * sp_max)   # разрядка — одна на обе строки
+        glyphs = []; lead = h * 1.12
+        for j, (t, a) in enumerate(zip(lines, av)):
+            pp = pts if len(lines) == 1 else offset(pts, (j - 0.5) * lead)
+            sg = np.r_[0, np.cumsum(np.hypot(*np.diff(pp, axis=0).T))]
+            g = lay(pp, sg, t, a, h, gap, mask)
+            if g is None: glyphs = None; break
+            glyphs += g
+        if glyphs: return dict(h=float(h), glyphs=glyphs, total=max(a.sum() for a in av) + gap * (max(len(t) for t in lines) - 1))
     return None
 def chord(mask, x, y, ang):
     ca, sa = np.cos(ang), np.sin(ang); ts = []
@@ -124,17 +136,21 @@ def fit_label(m, text, font, hmax, hmin, sp_max=0.6, fill_frac=0.85, max_tan=75)
     best = None
     for c, p in cands:
         thick = np.percentile(nd.map_coordinates(dt, [c[:, 1], c[:, 0]], order=1), 20)
-        r = fit_on(c, m, text, font, min(hmax, thick * 2.0), hmin, fill_frac, sp_max)
+        r = fit_on(c, m, text, font, min(hmax, thick * (2.0 if isinstance(text, str) else 1.0)), hmin, fill_frac, sp_max)
         if r: r['sc'] = r['h'] * (1 - p)
         if r and (best is None or r['sc'] > best['sc'] * 1.03 or (r['sc'] >= best['sc'] * 0.97 and r['total'] > best['total'])): best = r
     return best
 objs = nd.find_objects(PID + 1)
-def mask_of(lands, S):
+EXT = {'hungary': 110, 'templars': 34}   # Y3: держава, чья земля в зоне — обрывки: подпись может выходить за её границу на ничьё (за краем зоны или море) не дальше R px
+def mask_of(lands, S, R=0):
     sl = [objs[k] for k in lands if k < len(objs) and objs[k] is not None]
     if not sl: return None, None
-    y0 = min(s[0].start for s in sl); y1 = max(s[0].stop for s in sl); x0 = min(s[1].start for s in sl); x1 = max(s[1].stop for s in sl)
+    y0 = max(0, min(s[0].start for s in sl) - R); y1 = min(PID.shape[0], max(s[0].stop for s in sl) + R)
+    x0 = max(0, min(s[1].start for s in sl) - R); x1 = min(PID.shape[1], max(s[1].stop for s in sl) + R)
     y0 -= y0 % S; x0 -= x0 % S
-    return np.isin(PID[y0:y1, x0:x1], lands)[S // 2::S, S // 2::S], (x0, y0)
+    sub = PID[y0:y1, x0:x1][S // 2::S, S // 2::S]; m = np.isin(sub, lands)
+    if R: m |= (sub < 0) & (nd.distance_transform_edt(~m) * S <= R)
+    return m, (x0, y0)
 def pack(r, text, S, o):
     return {'t': text, 'h': round(r['h'] * S, 2), 'g': [[c, round(o[0] + (x) * S, 1), round(o[1] + (y) * S, 1), round(a, 1)] for c, x, y, a in r['glyphs']]}
 def sig(lands): return f'{len(lands)}:{sum((k + 1) * (k + 7) for k in lands)}'
@@ -148,18 +164,18 @@ for k, f in enumerate(O['prov']):
     if f and f not in ('free', 'rebel') and P[k] and P[k][0] >= 0: own.setdefault(f, []).append(k)
 S = 2; HST = 30   # X3: державы — до 30 px карты (было 22)
 for f, lands in sorted(own.items()):
-    m, o = mask_of(lands, S)
+    m, o = mask_of(lands, S, EXT.get(f, 0))
     if m is None: continue
     best = None; rs = []
     for txt in [O['fn'][f]] + ([SHORT[f]] if f in SHORT and SHORT[f] != O['fn'][f] else []):
         r = fit_label(m, txt.upper(), FB, HST / S, 3 / S, sp_max=0.6, fill_frac=0.9)
         if r: rs.append((r, txt))
-    if rs:   # X3: краткое название — если полное не влезло или мельче 8 px карты, а краткое даёт буквы в 1,5 раза крупнее
-        r, txt = rs[0] if len(rs) == 1 or rs[0][0]['h'] * S >= 8 or rs[0][0]['h'] * 1.5 >= rs[1][0]['h'] else rs[1]
+    if rs:   # X3: краткое название — если полное не влезло или мельче 11,5 px карты (Y3; было 8; Кипр с 11,9 px остаётся полным), а краткое даёт буквы в 1,5 раза крупнее
+        r, txt = rs[0] if len(rs) == 1 or rs[0][0]['h'] * S >= 11.5 or rs[0][0]['h'] * 1.5 >= rs[1][0]['h'] else rs[1]
         best = pack(r, txt.upper(), S, o)
     if best: best['sig'] = sig(lands); out['st'][f] = best
     print('держава', f, best and best['t'], best and best['h'])
-grp = {}
+grp = {}; HPV = 10.5; n2 = 0   # Y4: провинции — до 10,5 px карты (было 9; +17 %)
 for k, p in enumerate(P):
     if p and p[0] >= 0: grp.setdefault(p[0], []).append(k)
 for g, lands in sorted(grp.items()):
@@ -167,7 +183,13 @@ for g, lands in sorted(grp.items()):
     if not nm: continue
     m, o = mask_of(lands, 1)
     if m is None: continue
-    r = fit_label(m, nm.upper(), FR, 9, 3, sp_max=0.5)
-    if r: out['pv'][str(g)] = pack(r, nm.upper(), 1, o)
-print('держав', len(out['st']), 'из', len(own), '· провинций', len(out['pv']), 'из', len(grp))
+    T = nm.upper(); r = fit_label(m, T, FR, HPV, 3, sp_max=0.5)
+    w = T.split(' ')   # Y4: название из 2–3 слов (от 12 букв) — пробуем в две строки; берём, если буквы не мельче (−3 %) или заметно крупнее
+    r2 = None
+    for i in range(1, len(w)) if len(w) > 1 and len(T) >= 12 else []:
+        q = fit_label(m, (' '.join(w[:i]), ' '.join(w[i:])), FR, HPV, 3, sp_max=0.5)
+        if q and (r2 is None or q['h'] > r2['h']): r2 = q
+    if r2 and (r is None or r2['h'] >= r['h'] * 0.97): r = r2; r['two'] = 1
+    if r: out['pv'][str(g)] = pack(r, T, 1, o); n2 += bool(r.get('two'))
+print('держав', len(out['st']), 'из', len(own), '· провинций', len(out['pv']), 'из', len(grp), '· в две строки', n2)
 json.dump(out, open(SP + 'umap/labels_fit.json', 'w'), ensure_ascii=False, separators=(',', ':'))

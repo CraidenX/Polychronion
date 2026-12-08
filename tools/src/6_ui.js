@@ -1327,7 +1327,8 @@ function settleArmies() {
 const LADDER = { st: [0, 1.6], pv: [1.6, 5], plate: 3, detail: 5 };
 const smooth01 = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const fadeIn = (z, b) => b <= 0 ? 1 : smooth01((z - b * 0.9) / (b * 0.2)), fadeOut = (z, b) => 1 - fadeIn(z, b);
-const LBLR = { st: { font: '700', mn: 3, mx: 30 }, pv: { font: '400', mn: 3, mx: 9 } };   // X3: державы — до 30 px карты
+const LBLR = { st: { font: '700', mn: 3, mx: 30 }, pv: { font: '400', mn: 3, mx: 10.5, bold: 0.045 } };   // X3: державы — до 30 px карты; Y4: провинции — до 10,5 px (+17 %), чуть толще (обводка цветом букв 4,5 % кегля)
+const LBL_EXT = { hungary: 110, templars: 34 };   // Y3: как EXT в mklabelsfit.py — подпись может выходить на ничьё (за край зоны, море) не дальше R px карты
 const LBL_MIN_SCR = 7;   // буквы мельче 7 px экрана не рисуем (нечитаемо); держава при отдалении появится, когда буквы подрастут
 function provShare(k) {   // доля земли в регионе по площади
   const P = MAPINFO.provs; if (!PIX.rArea) { PIX.rArea = {}; P.forEach(p => { if (p && p[0] >= 0) PIX.rArea[p[0]] = (PIX.rArea[p[0]] || 0) + p[3]; }); }
@@ -1405,16 +1406,26 @@ function lfitCalc(m, W, H, text, font, hmax, hmin, spMax, fillF = 0.85) {   // m
 function lfitPen(a) { a = Math.abs(a); return a <= 35 ? 0 : 0.25 * (a - 35) / 55; }   // X2: наклон круче 35° — со штрафом (25 % при 90°)
 function lfitSig(lands) { let s = 0; for (const k of lands) s += (k + 1) * (k + 7); return lands.length + ':' + s; }
 function lfitState(f, lands, text) {   // держава по текущим землям: сетка 2 px карты (как в mklabelsfit.py), у крупных — 3–4 px
-  const bb = PIX.bb; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; const set = new Set(lands);
+  const bb = PIX.bb; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; const set = new Set(lands), R = LBL_EXT[f] || 0;
   for (const k of lands) { const o = (k + 1) * 4; if (bb[o + 2] < 0) continue; x0 = Math.min(x0, bb[o]); y0 = Math.min(y0, bb[o + 1]); x1 = Math.max(x1, bb[o + 2]); y1 = Math.max(y1, bb[o + 3]); }
   if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - R); y0 = Math.max(0, y0 - R); x1 = Math.min(PIX.w - 2, x1 + R); y1 = Math.min(PIX.h - 2, y1 + R);
   let S = 2; while ((x1 - x0) * (y1 - y0) / (S * S) > 90000) S++;   // крупная держава — сетка грубее (пересчёт ≲ 0,3 с)
   x0 -= x0 % S; y0 -= y0 % S;
   const W = Math.floor((x1 - x0) / S) + 1, H = Math.floor((y1 - y0) / S) + 1, m = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const gx = x0 + x * S + 1, gy = y0 + y * S + 1; if (gx >= PIX.w || gy >= PIX.h) continue; const v = PIX.ids[gy * PIX.w + gx]; if (v && set.has(v - 1)) m[y * W + x] = 1; }
+  if (R) {   // Y3: можно выйти на ничьё (за край зоны, море) не дальше R px карты — двухпроходная фаска (≈ евклидово)
+    const d = new Float32Array(W * H).fill(1e9), r = R / S;
+    for (let i = 0; i < W * H; i++) if (m[i]) d[i] = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; let v = d[i];
+      if (x) v = Math.min(v, d[i - 1] + 1); if (y) { v = Math.min(v, d[i - W] + 1); if (x) v = Math.min(v, d[i - W - 1] + 1.414); if (x < W - 1) v = Math.min(v, d[i - W + 1] + 1.414); } d[i] = v; }
+    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) { const i = y * W + x; let v = d[i];
+      if (x < W - 1) v = Math.min(v, d[i + 1] + 1); if (y < H - 1) { v = Math.min(v, d[i + W] + 1); if (x < W - 1) v = Math.min(v, d[i + W + 1] + 1.414); if (x) v = Math.min(v, d[i + W - 1] + 1.414); } d[i] = v; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (!m[i] && d[i] <= r && !PIX.ids[(y0 + y * S + 1) * PIX.w + x0 + x * S + 1]) m[i] = 1; }
+  }
   const rs = []; for (const t of text) { const r = lfitCalc(m, W, H, t.toUpperCase(), LBLR.st.font, LBLR.st.mx / S, LBLR.st.mn / S, 0.6, 0.9); if (r) rs.push([r, t]); }
-  if (!rs.length) return null;   // X3: краткое — если полное не влезло или мельче 8 px, а краткое в 1,5 раза крупнее
-  const [r, t] = rs.length === 1 || rs[0][0].h * S >= 8 || rs[0][0].h * 1.5 >= rs[1][0].h ? rs[0] : rs[1];
+  if (!rs.length) return null;   // X3, Y3: краткое — если полное не влезло или мельче 11,5 px, а краткое в 1,5 раза крупнее
+  const [r, t] = rs.length === 1 || rs[0][0].h * S >= 11.5 || rs[0][0].h * 1.5 >= rs[1][0].h ? rs[0] : rs[1];
   return { t: t.toUpperCase(), h: r.h * S, g: r.g.map(([c, x, y, a]) => [c, x0 + x * S, y0 + y * S, a]) };
 }
 function stateLabels() {   // подписи держав по текущим владениям: из сборки, если земли и название те же; иначе — пересчёт (только изменившиеся)
@@ -1457,11 +1468,12 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       const fs = fsC * dpr; let fill, halo;
       if (t.lv === 'st') { fill = stLabelCol(t.f); halo = 'rgba(248,240,220,0.88)'; }
       else { fill = UI.sel === t.id ? 'rgb(120,70,10)' : 'rgb(62,44,26)'; halo = 'rgba(245,235,210,0.62)'; }
-      ctx.globalAlpha = a; ctx.font = `${LBLR[t.lv].font} ${fs.toFixed(1)}px Georgia,serif`; ctx.lineWidth = Math.max(1.5 * dpr, fs / (t.lv === 'st' ? 5 : 7));
+      ctx.globalAlpha = a; ctx.font = `${LBLR[t.lv].font} ${fs.toFixed(1)}px Georgia,serif`; const lw = Math.max(1.5 * dpr, fs / (t.lv === 'st' ? 5 : 7)), bw = (LBLR[t.lv].bold || 0) * fs; ctx.lineWidth = lw;
       for (const [c, x, y, ang] of t.g) {
         if (c === ' ') continue;
         ctx.setTransform(1, 0, 0, 1, dpr * (v.x + x * z), dpr * (v.y + y * z)); ctx.rotate(ang * Math.PI / 180);
         ctx.strokeStyle = halo; ctx.strokeText(c, 0, 0); ctx.fillStyle = fill; ctx.fillText(c, 0, 0);
+        if (bw) { ctx.lineWidth = bw; ctx.strokeStyle = fill; ctx.strokeText(c, 0, 0); ctx.lineWidth = lw; }
       }
     }
   };
