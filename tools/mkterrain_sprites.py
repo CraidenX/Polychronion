@@ -517,7 +517,7 @@ for i_, p in enumerate(PASSES):   # картинка перевала (башн�
     add(y, x, 'pass_2' if diag else ('pass_1' if rng.random() < 0.5 else 'pass_1b'), 0.8)
     if seaD_[y, x] < items[-1][4] * 0.45: items.pop()   # у берега картинка заходила бы в море — без неё (значок и тропа остаются)
 # только игровая зона; под точкой привязки ≥60% суши в радиусе полуширины; прибрежные (у подножия есть вода) помечаются — игра подрежет подножие
-OD = np.load(SP + 'umap/outerD.npy').astype(np.float32)   # U8: расстояние от игровой области (mkouter.py)
+OD = np.load(SP + 'umap/outerD0.npy').astype(np.float32)   # U8: расстояние от игровой области (mkouter.py)
 zone = (nd.binary_dilation(m['zone'], iterations=2) | (OD <= 55)) & land   # U8: и полоса 55 px за краем (там всё — в сепии)
 landf = land.astype(np.float32); ii = landf.cumsum(0).cumsum(1)
 def land_frac(y, x, r):

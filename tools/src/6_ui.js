@@ -1267,17 +1267,19 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   const inCity = settleArmies(), PL = [];
   for (const [i, q, st] of plates) {
-    const [cx, cy] = q.c, X = ox + cx * k, Y = oy + (cy - Math.sqrt(q.area) * (big ? 0.95 : 0.2)) * k - (big ? 10 : 12) * dpr;
+    const [cx, cy] = q.c, X = ox + cx * k, Y = oy + (cy - Math.sqrt(q.area) * (big ? 0.95 : 0.2)) * k - (big ? 17 : 19) * dpr;
     const nm = st.name.replace(/,\s*земля\s*\d+$/, ''), rid = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0] >= 0 ? ID_BY_IDX[MAPINFO.provs[q.prov][0]] : null, r = rid ? R(rid) : null;
     const isSeat = seat.has(i) && r, own = isSeat ? r.owner : (G && G.prov ? G.prov[q.prov] : null), col = own && FACTIONS[own] ? FACTIONS[own].color : '#888';
-    const arm = isSeat ? inCity[rid] || [] : [], men = arm.reduce((t, a) => t + armyMen(a), 0), fs = (big ? 12 : 10.5) * dpr, fs2 = (big ? 10 : 9) * dpr;
-    const t1 = `${SICON[q.kind] || ''} ${nm}`, t2 = q.lname, t3 = isSeat ? ` ⚔${Math.round(r.garrison)}` : '', t4 = men ? ` ⚑${men.toLocaleString('ru')}` : '';
+    const arm = isSeat ? inCity[rid] || [] : [], men = arm.reduce((t, a) => t + armyMen(a), 0), fs = (big ? 12 : 10.5) * dpr, fs2 = (big ? 9.5 : 8.5) * dpr;
+    // Л4: две строки — 1) название; 2) ступень и показатели: население провинции (доля региона по площади), доход (свои), гарнизон и войска (главное поселение)
+    const sh = r ? provShare(q.prov) : 0, rr = r, mine = own === 'byz';
+    const t1 = `${SICON[q.kind] || ''} ${nm}`, t2 = q.lname + (rr && sh ? ` · ${fmtK(rr.pop * sh)} тыс.` : '') + (rr && mine && rr.owner === 'byz' ? ` · доход ${(regionIncome(rr) * sh).toFixed(1).replace('.', ',')}` : ''), t3 = isSeat ? ` · ⚔${Math.round(r.garrison)}` : '', t4 = men ? ` ⚑${men.toLocaleString('ru')}` : '';
     ctx.font = `${q.level >= 2 || q.kind !== 'город' || isSeat ? 600 : 400} ${Math.round(fs)}px Georgia,serif`; const w1 = ctx.measureText(t1).width;
-    ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; const w2 = ctx.measureText(' · ' + t2).width;
+    ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; const w2 = ctx.measureText(t2).width;
     ctx.font = `${Math.round(fs2)}px Georgia,serif`; const w3 = ctx.measureText(t3).width, w4 = ctx.measureText(t4).width;
-    const pad = 6 * dpr, fw = 5 * dpr, w = pad + fw + 4 * dpr + w1 + w2 + w3 + w4 + pad, h = (big ? 18 : 15) * dpr;
+    const pad = 6 * dpr, fw = 4 * dpr, w = pad + fw + 5 * dpr + Math.max(w1, w2 + w3 + w4) + pad, h = (big ? 30 : 26) * dpr;
     const sel = isSeat && UI.sel === rid, sieg = isSeat && G.armies.some(a => a.region === rid && atWar(a.owner, r.owner));
-    const Yb = oy + (cy + Math.sqrt(q.area) * (big ? 0.55 : 0.15)) * k + (big ? 10 : 12) * dpr;   // под поселением
+    const Yb = oy + (cy + Math.sqrt(q.area) * (big ? 0.55 : 0.15)) * k + (big ? 17 : 19) * dpr;   // под поселением
     PL.push({ i, q, st, X, Y, Yb, nm, rid, r, isSeat, col, arm, men, fs, fs2, t1, t2, t3, t4, w1, w2, w3, w4, pad, fw, w, h, sel, sieg,
       must: sel || sieg || men > 0, pri: (isSeat ? 1000 : 0) + (men ? 500 : 0) + (sel ? 3000 : 0) + q.level * 10 + (q.kind === 'город' ? 5 : 0) + Math.min(4, q.area / 400) });
   }
@@ -1294,15 +1296,15 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   }
   for (const p of PL.reverse()) {
     if (p.x0 == null) continue;
-    const { i, Y, rid, r, isSeat, col, arm, men, fs, fs2, t1, t2, t3, t4, w1, w2, w3, w4, pad, fw, w, h, sel, sieg, x0, y0, q } = p;
+    const { i, rid, r, isSeat, col, arm, men, fs, fs2, t1, t2, t3, t4, w1, w2, w3, w4, pad, fw, w, h, sel, sieg, x0, y0, q } = p;
     ctx.fillStyle = 'rgba(28,20,24,0.8)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x0, y0, w, h, 4 * dpr) : ctx.rect(x0, y0, w, h); ctx.fill();
     if (sel || sieg || rid === 'konst' && isSeat) { ctx.strokeStyle = sieg ? '#e0533a' : sel ? '#ffe68a' : 'rgba(255,230,138,0.55)'; ctx.lineWidth = (sel || sieg ? 1.6 : 1) * dpr; ctx.stroke(); }
     ctx.fillStyle = col; ctx.fillRect(x0 + pad, y0 + 3 * dpr, fw, h - 6 * dpr);   // флаг владельца
-    let tx = x0 + pad + fw + 4 * dpr;
-    ctx.font = `${q.level >= 2 || q.kind !== 'город' || isSeat ? 600 : 400} ${Math.round(fs)}px Georgia,serif`; ctx.fillStyle = '#f4ead2'; ctx.fillText(t1, tx, Y + 0.5 * dpr); tx += w1;
-    ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; ctx.fillStyle = '#c9b993'; ctx.fillText(' · ' + t2, tx, Y + 0.5 * dpr); tx += w2;
-    ctx.font = `${Math.round(fs2)}px Georgia,serif`; ctx.fillStyle = '#e6d8b4'; if (t3) ctx.fillText(t3, tx, Y + 0.5 * dpr); tx += w3;
-    if (t4) { const ac = FACTIONS[arm[0].owner] ? FACTIONS[arm[0].owner].color : '#ddd', fl = ' ⚑', wf = ctx.measureText(fl).width; ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(244,234,210,0.9)'; ctx.strokeText(fl, tx, Y + 0.5 * dpr); ctx.fillStyle = ac; ctx.fillText(fl, tx, Y + 0.5 * dpr); ctx.fillStyle = arm.some(a => a.owner === 'byz') ? '#ffd76a' : '#f4ead2'; ctx.fillText(t4.slice(2), tx + wf, Y + 0.5 * dpr); }
+    const tx0 = x0 + pad + fw + 5 * dpr, Y1 = y0 + h * 0.33, Y2 = y0 + h * 0.72; let tx = tx0;
+    ctx.font = `${q.level >= 2 || q.kind !== 'город' || isSeat ? 600 : 400} ${Math.round(fs)}px Georgia,serif`; ctx.fillStyle = '#f4ead2'; ctx.fillText(t1, tx, Y1 + 0.5 * dpr);
+    ctx.font = `italic ${Math.round(fs2)}px Georgia,serif`; ctx.fillStyle = '#c9b993'; ctx.fillText(t2, tx, Y2 + 0.5 * dpr); tx += w2;
+    ctx.font = `${Math.round(fs2)}px Georgia,serif`; ctx.fillStyle = '#e6d8b4'; if (t3) ctx.fillText(t3, tx, Y2 + 0.5 * dpr); tx += w3;
+    if (t4) { const ac = FACTIONS[arm[0].owner] ? FACTIONS[arm[0].owner].color : '#ddd', fl = ' ⚑', wf = ctx.measureText(fl).width; ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(244,234,210,0.9)'; ctx.strokeText(fl, tx, Y2 + 0.5 * dpr); ctx.fillStyle = ac; ctx.fillText(fl, tx, Y2 + 0.5 * dpr); ctx.fillStyle = arm.some(a => a.owner === 'byz') ? '#ffd76a' : '#f4ead2'; ctx.fillText(t4.slice(2), tx + wf, Y2 + 0.5 * dpr); }
     RIVS.hits.push({ x0: x0 / dpr, y0: y0 / dpr, x1: (x0 + w) / dpr, y1: (y0 + h) / dpr, ax: t4 ? tx / dpr : null, i, rid: isSeat ? rid : null, arm: arm.map(a => a.id) });
   }
   ctx.restore(); };
@@ -1313,25 +1315,85 @@ function settleArmies() {
   for (const a of G.armies) { if (a.route || a.leg) continue; if (armyCell(a) === cityCell(a.region)) (out[a.region] = out[a.region] || []).push(a); }
   return out;
 }
-// U6: при отдалении (< 2×) — название региона мелкими прописными по его площади: вдоль главной оси, кегль — по размеру
-function regionNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
-  if (z >= 2 || !MAPINFO.provs) return;
-  if (!PIX.rnm) {
-    const acc = {}; MAPINFO.provs.forEach(p => { if (p[0] < 0) return; const a = acc[p[0]] = acc[p[0]] || { w: 0, x: 0, y: 0, xx: 0, yy: 0, xy: 0 }, m = Math.max(1, p[3] || 1); a.w += m; a.x += m * p[1]; a.y += m * p[2]; a.xx += m * p[1] * p[1]; a.yy += m * p[2] * p[2]; a.xy += m * p[1] * p[2]; });
-    PIX.rnm = Object.entries(acc).map(([ri, a]) => { const cx = a.x / a.w, cy = a.y / a.w, sxx = a.xx / a.w - cx * cx + a.w / 6, syy = a.yy / a.w - cy * cy + a.w / 6, sxy = a.xy / a.w - cx * cy;
-      const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), L = 2 * Math.sqrt(Math.max(1, (sxx + syy) / 2 + Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy))); return { id: ID_BY_IDX[+ri], x: cx, y: cy, a: clamp(ang, -0.6, 0.6), L, area: a.w }; });
-  }
-  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const r of PIX.rnm) {
-    if (!r.id || r.x < vx0 - 60 || r.x > vx1 + 60 || r.y < vy0 - 60 || r.y > vy1 + 60) continue;
-    const pos = MAPINFO.pos && MAPINFO.pos[r.id], x = pos ? pos[0] : r.x, y = pos ? pos[1] : r.y, X = dpr * (v.x + x * z), Y = dpr * (v.y + y * z);
-    const fs = clamp(Math.sqrt(r.area) * 0.05 * z, 7.5, 15) * dpr, txt = (RNAME[r.id] || '').toUpperCase(); if (!txt) continue;
-    ctx.setTransform(1, 0, 0, 1, X, Y); ctx.rotate(r.a); ctx.font = `600 ${Math.round(fs)}px Georgia,serif`;
-    const span = Math.min(r.L * z * dpr * 0.7, ctx.measureText(txt).width * 1.9); ctx.letterSpacing = Math.max(0, (span - ctx.measureText(txt).width) / Math.max(1, txt.length - 1)) + 'px';
-    ctx.lineWidth = 2.6 * dpr; ctx.strokeStyle = 'rgba(244,234,210,0.55)'; ctx.strokeText(txt, 0, 0); ctx.fillStyle = UI.sel === r.id ? 'rgba(120,70,10,0.95)' : 'rgba(46,32,22,0.82)'; ctx.fillText(txt, 0, 0); ctx.letterSpacing = '0px';
-  }
-  ctx.restore();
+// Л1–Л4: уровни подписей по приближению (плавная смена):
+//   державы — с наибольшего отдаления до 0,6×; регионы — 0,45–1,35×; провинции — 1,1–2×; поселения (таблички settleDraw) — с 2×.
+//   Подписи — последним слоем (после границ), без наложений: старшие (крупные) ставятся первыми, остальные — если есть место.
+const LBL = { st: [-1, -1, 0.45, 0.6], rg: [0.45, 0.6, 1.1, 1.35], pv: [1.1, 1.35, 1.85, 2.0] };
+function lblA(r, z) { const [a, b, c, d] = r; if (z <= a || z >= d) return 0; const t = z < b ? (z - a) / (b - a) : z > c ? (d - z) / (d - c) : 1; return t * t * (3 - 2 * t); }
+function provShare(k) {   // доля провинции в регионе по площади
+  const P = MAPINFO.provs; if (!PIX.rArea) { PIX.rArea = {}; P.forEach(p => { if (p[0] >= 0) PIX.rArea[p[0]] = (PIX.rArea[p[0]] || 0) + p[3]; }); }
+  const p = P[k]; return p && p[0] >= 0 ? p[3] / (PIX.rArea[p[0]] || 1) : 0;
 }
+const fmtK = n => n < 10 ? n.toFixed(1).replace('.', ',') : String(Math.round(n));
+function inkOf(hex, t) {   // цвет державы, затемнённый до «чернил»
+  const n = parseInt((hex || '#555').slice(1), 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => Math.round(v * (1 - t) + 30 * t));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function momentsLabel(list, P) {   // список провинций → центр, ось и длина (по моментам площади)
+  let w = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+  for (const k of list) { const p = P[k], m = Math.max(1, p[3] || 1); w += m; x += m * p[1]; y += m * p[2]; xx += m * p[1] * p[1]; yy += m * p[2] * p[2]; xy += m * p[1] * p[2]; }
+  const cx = x / w, cy = y / w, sxx = xx / w - cx * cx + w / 6 / list.length, syy = yy / w - cy * cy + w / 6 / list.length, sxy = xy / w - cx * cy;
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), L = 2 * Math.sqrt(Math.max(1, (sxx + syy) / 2 + Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy)));
+  let bx = cx, by = cy, bd = 1e18; for (const k of list) { const d = (P[k][1] - cx) ** 2 + (P[k][2] - cy) ** 2; if (d < bd) { bd = d; bx = P[k][1]; by = P[k][2]; } }   // центр — в ближайшей провинции (не в море у подковы)
+  const f = Math.min(1, 2 * Math.sqrt(Math.max(1, w / list.length)) / Math.max(1, Math.sqrt(bd)));
+  return { x: cx + (bx - cx) * (1 - f * 0.5), y: cy + (by - cy) * (1 - f * 0.5), a: clamp(ang, -0.6, 0.6), L, area: w };
+}
+function stateParts() {   // державы: связные по суше куски их провинций; подписываются крупные куски
+  const P = MAPINFO.provs, sig = G.prov.join('|'); if (PIX.snm && PIX.snm.sig === sig) return PIX.snm.list;
+  if (!PIX.padjL) { PIX.padjL = P.map(() => []); for (const [a, b, t] of (MAPINFO.padj || [])) if (t === 'land') { PIX.padjL[a].push(b); PIX.padjL[b].push(a); } }
+  const seen = new Uint8Array(P.length), parts = {}, tot = {};
+  for (let k = 0; k < P.length; k++) {
+    const f = G.prov[k]; if (seen[k] || !f || f === 'free' || f === 'rebel' || !FACTIONS[f] || P[k][0] < 0) continue;
+    const list = [k]; seen[k] = 1; for (let i = 0; i < list.length; i++) for (const n of PIX.padjL[list[i]]) if (!seen[n] && G.prov[n] === f && P[n][0] >= 0) { seen[n] = 1; list.push(n); }
+    (parts[f] = parts[f] || []).push(list); tot[f] = (tot[f] || 0) + list.length;
+  }
+  const out = [];
+  for (const f in parts) {
+    const ps = parts[f].sort((a, b) => b.length - a.length), n = tot[f];
+    ps.forEach((list, j) => { if (j && (list.length < 4 || list.length < 0.35 * ps[0].length)) return; out.push(Object.assign(momentsLabel(list, P), { f, n, part: list.length })); });
+  }
+  PIX.snm = { sig, list: out }; return out;
+}
+function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (!MAPINFO.provs || !G || !G.prov) return;
+  const aS = lblA(LBL.st, z), aR = lblA(LBL.rg, z), aP = lblA(LBL.pv, z); if (!aS && !aR && !aP) return;
+  const put = [], items = [], P = MAPINFO.provs;
+  const free = (x0, y0, x1, y1) => !put.some(o => x0 < o[2] && x1 > o[0] && y0 < o[3] && y1 > o[1]);
+  const inView = (x, y, m) => x > vx0 - m && x < vx1 + m && y > vy0 - m && y < vy1 + m;
+  if (aS) for (const s of stateParts()) {   // Л1: державы — кегль по числу провинций: крупные заметнее, мелкие — мельче и бледнее
+    if (!inView(s.x, s.y, 200)) continue;
+    const big = s.n >= 8, txt = (big ? fname(s.f) : fshort(s.f)).toUpperCase();
+    const fs = clamp(5 + 2.5 * Math.sqrt(s.n), 8.5, 34) * Math.pow(clamp(z / 0.35, 0.7, 1.6), 0.35) * (s.part < s.n ? Math.max(0.75, Math.sqrt(s.part / s.n)) : 1);
+    items.push({ x: s.x, y: s.y, a: s.a, L: s.L, txt, fs, wt: 700, sp: 1.6, al: aS * clamp(0.5 + 0.06 * Math.sqrt(s.n) * 2, 0.55, 0.95), ink: inkOf(FACTIONS[s.f].color, 0.55), halo: 'rgba(246,238,218,0.7)', pri: 1e6 + s.part, must: s.n >= 20 && s.part === Math.max(s.part, s.n * 0.5) });
+  }
+  if (aR) {   // Л2: регионы — сумма провинций
+    if (!PIX.rnm) { const acc = {}; P.forEach((p, k) => { if (p[0] >= 0) (acc[p[0]] = acc[p[0]] || []).push(k); }); PIX.rnm = Object.entries(acc).map(([ri, list]) => Object.assign(momentsLabel(list, P), { id: ID_BY_IDX[+ri] })); }
+    for (const r of PIX.rnm) {
+      if (!r.id || !inView(r.x, r.y, 60)) continue; const txt = (RNAME[r.id] || '').toUpperCase(); if (!txt) continue;
+      const pos = MAPINFO.pos && MAPINFO.pos[r.id];
+      items.push({ x: pos ? pos[0] : r.x, y: pos ? pos[1] : r.y, a: r.a, L: r.L, txt, fs: clamp(Math.sqrt(r.area) * 0.075 * Math.sqrt(z), 9.5, 17), wt: 600, sp: 1.9, al: aR * 0.95, ink: UI.sel === r.id ? 'rgba(120,70,10,0.95)' : 'rgba(46,32,22,0.85)', halo: 'rgba(244,234,210,0.7)', pri: 1e5 + r.area + (UI.sel === r.id ? 1e6 : 0) });
+    }
+  }
+  if (aP) P.forEach((p, k) => {   // Л3: провинции; безымянные («Регион, земля 3») — «Регион III», мельче и бледнее
+    if (p[0] < 0 || !inView(p[1], p[2], 40)) return;
+    const m = /^(.*), земля (\d+)$/.exec(p[4]), gen = !!m, txt = gen ? `${m[1]} ${ROMAN[+m[2]] || m[2]}` : p[4];
+    items.push({ x: p[1], y: p[2], a: 0, L: 1e9, txt, fs: clamp(Math.sqrt(p[3]) * 0.06 * z, 9.5, 13) * (gen ? 0.95 : 1.08), wt: gen ? 400 : 700, it: gen, sp: 1, al: aP * (gen ? 0.85 : 1), ink: UI.selProv === k ? 'rgba(120,70,10,0.95)' : 'rgba(40,28,20,0.9)', halo: 'rgba(244,234,210,0.75)', pri: (gen ? 0 : 1e4) + p[3] + (UI.selProv === k ? 1e6 : 0) });
+  });
+  items.sort((a, b) => b.pri - a.pri);
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const t of items) {
+    const X = dpr * (v.x + t.x * z), Y = dpr * (v.y + t.y * z), fs = t.fs * dpr;
+    ctx.font = `${t.it ? 'italic ' : ''}${t.wt} ${Math.round(fs)}px Georgia,serif`;
+    const w0 = ctx.measureText(t.txt).width, span = Math.max(w0, Math.min(t.L * z * dpr * 0.7, w0 * t.sp)), ls = (span - w0) / Math.max(1, t.txt.length - 1);
+    const ca = Math.abs(Math.cos(t.a)), sa = Math.abs(Math.sin(t.a)), hw = (span * ca + fs * sa) / 2 + 3 * dpr, hh = (span * sa + fs * ca) / 2 + 2 * dpr;
+    if (!free(X - hw, Y - hh, X + hw, Y + hh) && !t.must) continue;
+    put.push([X - hw, Y - hh, X + hw, Y + hh]);
+    ctx.setTransform(1, 0, 0, 1, X, Y); ctx.rotate(t.a); ctx.letterSpacing = ls + 'px'; ctx.globalAlpha = t.al;
+    ctx.lineWidth = 2.6 * dpr; ctx.strokeStyle = t.halo; ctx.strokeText(t.txt, 0, 0); ctx.fillStyle = t.ink; ctx.fillText(t.txt, 0, 0);
+  }
+  ctx.letterSpacing = '0px'; ctx.globalAlpha = 1; ctx.restore();
+}
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
 // T5: окно поселения — по щелчку по провинции
 function settleCard(prov, cx, cy) {
   let el = document.getElementById('scard'); if (el) el.remove();
@@ -1775,7 +1837,6 @@ function paintVector() {
   terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: мосты через большие реки
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // K5: временные значки поселений
-  regionNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // U6: подписи регионов при отдалении
   // (тонировка G6 заменена заливкой I4 — polFill поверх итоговой картинки)   // политическая карта: тонировка цветом державы (плавно при переключении)   // «Местность»: рельеф и рощи — каждый кадр, с коротким переходом
   if (TSP.st === 2 && z * dpr >= 1.2 && !(geoU(z) > 0)) { ctx.save(); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); modelsDraw(ctx, vx0, vy0, vx1, vy1, false); ctx.restore(); }   // монастыри Афона — и издали, и на политической карте (модель уже запечена в плитки)
   ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y);
@@ -1803,7 +1864,7 @@ function paintVector() {
     const CO = VEC.coast || C.c;   // берег — по видимому контуру суши (coast.json), до загрузки — по политической карте
     stroke(CO, 'rgba(150,170,190,.28)', 3.2);
     stroke(CO, 'rgba(30,40,45,0.65)', 2.0);   // P4: береговая линия поверх объектов (#1e282d, 65 %, 2 px)
-    if (!far) stroke(C.p, pa > 0.5 ? 'rgba(255,250,240,.28)' : 'rgba(255,255,255,.42)', pa > 0.5 ? 0.6 : 0.8);
+    if (!far) { ctx.globalAlpha = 0.3 + 0.7 * clamp((z - 0.8) / 0.5, 0, 1); stroke(C.p, pa > 0.5 ? 'rgba(255,250,240,.28)' : 'rgba(255,255,255,.42)', pa > 0.5 ? 0.6 : 0.8); ctx.globalAlpha = 1; }   // Л3: границы провинций — в полную силу с уровня провинций
     stroke(C.r, pa > 0.5 ? 'rgba(40,28,40,.38)' : 'rgba(40,28,40,.75)', pa > 0.5 ? 1.0 : 1.4);
     stroke(C.e, 'rgba(18,12,18,.95)', 2.2);
     if (pa < 1 && SBORDER[UI.sborder]) { ctx.globalAlpha = 1 - pa; stroke(C.s, SBORDER[UI.sborder], 2.6); ctx.globalAlpha = 1; }
@@ -1817,6 +1878,7 @@ function paintVector() {
   if (COVD.on && COVD.im && COVD.im.complete && COVD.im.naturalWidth) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; const c = COVD.im, k = c.naturalWidth / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (MCD.on && MCD.cv) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.6; ctx.imageSmoothingEnabled = z < 2; const c = MCD.cv, k = c.width / MAPINFO.W; ctx.drawImage(c, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dpr * (v.x + vx0 * z), dpr * (v.y + vy0 * z), (vx1 - vx0) * z * dpr, (vy1 - vy0) * z * dpr); ctx.restore(); }
   if (G) paintSelection(ctx, z);
+  labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // Л1–Л3: державы, регионы, провинции — по уровню приближения, поверх границ
   if (RIVS.platesFn) { const f = RIVS.platesFn; RIVS.platesFn = null; f(); }   // U6: таблички поселений — поверх всего
 }
 // M3: отладка — растр проходимости (movecost.bin, mkmovecost.py) поверх карты, клавиша J; для движения пока не используется

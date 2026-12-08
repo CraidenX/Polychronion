@@ -3,7 +3,7 @@
 # Узкая вода — то, что не переживает «открытия» кругом радиуса 3 (широкие водоёмы восстанавливаются), и лежит в пределах 4 px от суши.
 # Меняет (из нетронутых копий *_orig, повторный запуск безопасен): umap/masks.npz (land, water, cleanwater), umap/rivers.npy (река по узкой воде),
 # ../ids.png (провинция — ближайшая), пишет umap/riverland.npy (что стало сушей; читает mkseamask.py — это не море).
-# Запуск первым в цепочке рек: python3 -I mkriverland.py ..
+# Запуск первым в цепочке рек: python3 -I mkriverland.py .. (затем mkseamask.py и mkborderclip.py)
 import os, sys, shutil
 import numpy as np
 from PIL import Image
@@ -38,6 +38,9 @@ for nm_, (x0, y0, x1, y1, r_) in STR.items():
     w_ = wat[y0:y1, x0:x1]; nar = w_ & ~nd.binary_opening(w_, structure=np.hypot(*np.mgrid[-r_:r_ + 1, -r_:r_ + 1]) <= r_ + 0.01)
     lb_, n_ = nd.label(nar, structure=np.ones((3, 3))); sz_ = nd.sum(nar, lb_, range(1, n_ + 1)); nar = np.isin(lb_, [i + 1 for i, v in enumerate(sz_) if v >= 20])   # сам пролив, не лужицы
     strait[y0:y1, x0:x1] = nd.binary_dilation(nar, structure=dk) & M['land'][y0:y1, x0:x1]
+if os.path.exists(SP + 'umap/channels.npz'):   # П5: проливы между островами и устья заливов (mkchannels.py)
+    yx = np.load(SP + 'umap/channels.npz')['yx']; ch = np.zeros_like(land); ch[yx[:, 0], yx[:, 1]] = True
+    ch &= M['land']; print('проливы у островов и устья заливов: px суши → вода', int(ch.sum())); strait |= ch
 M['land'] &= ~strait; thin &= ~strait
 for k in ('water', 'cleanwater'):
     if k in M: M[k] = M[k] | strait

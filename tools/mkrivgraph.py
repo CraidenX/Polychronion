@@ -191,7 +191,7 @@ isbig = {e: np.mean([bigm[y, x] for x, y in p]) > 0.5 for e, (a, b, p) in enumer
 dmaxc = {}
 for e, (a, b, p) in enumerate(edges):
     if isbig[e]: u_ = down[e][0]; dmaxc[comp[u_]] = max(dmaxc.get(comp[u_], 0), dist[u_] if np.isfinite(dist[u_]) else 0)
-OD_ = np.load(SP + 'umap/outerD.npy') if os.path.exists(SP + 'umap/outerD.npy') else None
+OD_ = np.load(SP + 'umap/outerD0.npy') if os.path.exists(SP + 'umap/outerD0.npy') else None
 out = []; ras = Image.new('L', (W, H), 0); dr2 = ImageDraw.Draw(ras)
 for e, (a, b, p) in enumerate(edges):
     if e in dropE: continue

@@ -130,7 +130,7 @@ MP = dict(x=mx, y=my, h=mh, s=ms, wk=mwk,
           pk=r2.uniform(-0.3, 0.2, n), bumps=nd.gaussian_filter1d(r2.normal(0, 1, (n, 25)), 1.5, axis=1),
           vx=r2.uniform(0.08, 0.25, n), vm=r2.uniform(-0.04, 0.04, n), vy=r2.uniform(0.35, 0.55, n))
 # деревья: лиственные — кроны-кружки, хвойные — ёлки
-OD_ = np.load(SP + 'umap/outerD.npy') if os.path.exists(SP + 'umap/outerD.npy') else np.zeros(land.shape, np.float16)   # U8: леса — в зоне и полосе 55 px
+OD_ = np.load(SP + 'umap/outerD0.npy') if os.path.exists(SP + 'umap/outerD0.npy') else np.zeros(land.shape, np.float16)   # U8: леса — в зоне и полосе 55 px
 tx, ty = pick(forest & land & (dland >= 3.5) & (OD_ <= 55), 5 if VAR != '2' else 4, 0.85 if VAR != '2' else 0.9, r2)   # реже и не на самом берегу
 TP = dict(x=tx, y=ty, con=conifer[np.clip(ty.astype(int), 0, H - 1), np.clip(tx.astype(int), 0, W - 1)], r=r2.uniform(1.7, 2.5, len(tx)) * (1 if VAR != '2' else 0.72), j=r2.uniform(-0.06, 0.06, len(tx)))
 # штрихи волн в открытом море
