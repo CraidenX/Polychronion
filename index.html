@@ -173,7 +173,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 147, "date": "09.12.2026 08:52"};
+const GAME_VERSION = {"v": 148, "date": "09.12.2026 08:59"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -4036,7 +4036,7 @@ function icoLoad() {
   if (ICO.st || !ISWC || HEADLESS || location.protocol === 'file:') return; ICO.st = 1;
   const img = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
   const bin = f => fetch(f).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); });
-  const terrain = Promise.all([fetch('terrain_sprites.json').then(r => { if (!r.ok) throw 0; return r.json(); }), img('terrain_atlas.webp')]).then(([j, at]) => j.wf ? img(j.wf).then(wf => ({ j, at, wf }), () => { j.landmarks = j.landmarks.filter(l => !l.wf); return { j, at }; }) : { j, at }).catch(() => null);   // AE: водопады — свой атлас
+  const terrain = Promise.all([fetch('terrain_sprites.json').then(r => { if (!r.ok) throw 0; return r.json(); }), img('terrain_atlas.webp')]).then(([j, at]) => j.wf ? Promise.all([img(j.wf), j.wfm ? img(j.wfm).catch(() => null) : null]).then(([wf, wfm]) => ({ j, at, wf, wfm }), () => { j.landmarks = j.landmarks.filter(l => !l.wf); return { j, at }; }) : { j, at }).catch(() => null);   // AE: водопады — свой атлас
   terrain.then(t => Promise.all([t ? bin(`icons_t${WCV}.bin`).catch(() => bin(`icons${WCV}.bin`)) : bin(`icons${WCV}.bin`), img('trees.png'), t])).then(([buf, im, t]) => {
     const dv = new DataView(buf), nm = dv.getUint32(0, true), nt = dv.getUint32(4, true); let o = 8;
     const rgb = q => `rgb(${dv.getUint8(q)},${dv.getUint8(q + 1)},${dv.getUint8(q + 2)})`, CELL = 64, cw = Math.ceil(MAPINFO.W / CELL) + 1;
@@ -4053,7 +4053,7 @@ function icoLoad() {
       const S = t.j.sets;
       const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
-      Object.assign(TSP, { st: 2, wf: t.wf || null, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
+      Object.assign(TSP, { st: 2, wf: t.wf || null, wfm: t.wfm || null, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
       for (const md of TSP.models) { md.img = new Image(); md.img.onload = () => scheduleVector(); md.img.src = md.file; }
     }
     Object.assign(ICO, { st: 2, mg, tg, sg, CELL, cw, atlas: im, N: im.width / 10 });
@@ -4227,7 +4227,7 @@ function polBorders(ctx, z, vx0, vy0, vx1, vy1, pa) {   // W3: граница д
   ctx.globalAlpha = 0.4 * pa; ctx.lineWidth = bw / z; for (const [o, p] of band) { ctx.strokeStyle = FACTIONS[o].color || '#888'; ctx.stroke(p); }
   ctx.globalAlpha = pa; ctx.strokeStyle = 'rgba(30,22,26,0.9)'; ctx.lineWidth = lw / z; ctx.stroke(line);
   ctx.setLineDash([4 / z, 3 / z]); ctx.strokeStyle = 'rgba(40,30,25,.85)'; ctx.lineWidth = Math.max(1.3, lw * 0.6) / z; ctx.stroke(dash); ctx.setLineDash([]);
-  ctx.restore();
+  ctx.restore(); wfGap(ctx);
 }
 // AD6: берег и границы — тем же стилем, что и раньше вживую; рисуются только в готовый слой (viewLayer)
 function borStrokes(ctx, z, vx0, vy0, vx1, vy1) {
@@ -4254,6 +4254,13 @@ function borStrokes(ctx, z, vx0, vy0, vx1, vy1) {
     if (pa < 1 && SBORDER[UI.sborder]) { ctx.globalAlpha = 1 - pa; stroke(C.s, SBORDER[UI.sborder], 2.6); ctx.globalAlpha = 1; }
    // политическая: граница — линия в цвете каждой державы (затемнённом), без чёрного контура
     // U4: перевал — сторожевая башня у дороги (passTowersDraw), пунктир и щит убраны (сведения — в подсказке)
+    wfGap(ctx);
+}
+// AF2: граница, идущая по реке через водопад, — с разрывом по маске воды (струя ∪ ручей, канал A атласа масок; раскладка — как у атласа водопадов)
+function wfGap(x) {
+  if (TSP.st !== 2 || !TSP.wfm) return; x.save(); x.globalCompositeOperation = 'destination-out'; x.globalAlpha = 1;
+  for (const m of TSP.lms) { if (!m.wf || !m.r) continue; const r = m.r, w = m.w, h = w * r[3] / r[2]; x.drawImage(TSP.wfm, r[0], r[1], r[2], r[3], m.x - w / 2, m.y - h * m.an, w, h); }
+  x.restore();
 }
 // AD5: границы держав — готовый слой на вид с запасом ¼ экрана с каждой стороны. Сотни широких полупрозрачных контуров
 // строятся заново только при выходе за запас, смене владельцев или масштаба (во время приближения — растянутый старый слой)
@@ -4283,7 +4290,7 @@ function viewLayer(c, sig, ctx, z, dpr, v, vx0, vy0, vx1, vy1, draw) {
   ctx.drawImage(c.cv, Math.round(dpr * v.x + c.X0 * k), Math.round(dpr * v.y + c.Y0 * k), c.cv.width * z / c.z, c.cv.height * z / c.z);
   ctx.restore();
 }
-function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) { viewLayer(POLB, POLF.sig || (G.prov || []).join(','), ctx, z, dpr, v, vx0, vy0, vx1, vy1, (x, z, X0, Y0, X1, Y1) => polBorders(x, z, X0, Y0, X1, Y1, 1)); }
+function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) { viewLayer(POLB, (POLF.sig || (G.prov || []).join(',')) + (TSP.wfm ? '|w' : ''), ctx, z, dpr, v, vx0, vy0, vx1, vy1, (x, z, X0, Y0, X1, Y1) => polBorders(x, z, X0, Y0, X1, Y1, 1)); }
 // Y5: политическая — горы без белого: светотень в тоне заливки (серая копия ×0,8, умножение, 50 %)
 function polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {   // Y5: модель Афона в политической — под заливкой (закрашена, как земля), горы — светотенью поверх
   const u = geoU(z); if (u <= 0 || ICO.st !== 2 || TSP.st !== 2) return; const k = dpr * z;
@@ -4569,6 +4576,23 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {   // AD6: контур
   settleDraw0(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 2);
 }
 const SETL = {};
+// AF1: места таблички у контура зоны (px экрана): точки контура через ~5 px от верхней (над значком) в обе стороны; табличка ставится снаружи
+// по нормали так, что точка лежит на её краю (касание ≤ 2 px). Контур — самое длинное кольцо зоны.
+function plateSlots(L, k, ox, oy, w, h) {
+  let a = L[0], best = 0; for (const r of L) { let l = 0; for (let i = 2; i < r.length; i += 2) l += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]); if (l > best) { best = l; a = r; } }
+  const P = []; let cx = 0, cy = 0; const n = a.length / 2;
+  for (let i = 0; i < n; i++) { const x0 = ox + a[i * 2] * k, y0 = oy + a[i * 2 + 1] * k, j = (i + 1) % n, x1 = ox + a[j * 2] * k, y1 = oy + a[j * 2 + 1] * k, s = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 5));
+    for (let t = 0; t < s; t++) P.push([x0 + (x1 - x0) * t / s, y0 + (y1 - y0) * t / s]); cx += x0; cy += y0; }
+  cx /= n; cy /= n; let top = 0; for (let i = 1; i < P.length; i++) if (P[i][1] < P[top][1] - 0.5 || (Math.abs(P[i][1] - P[top][1]) <= 0.5 && Math.abs(P[i][0] - cx) < Math.abs(P[top][0] - cx))) top = i;
+  const out = [], m = P.length, at = ([px, py]) => {
+    let nx = px - cx, ny = py - cy; const L_ = Math.hypot(nx, ny) || 1; nx /= L_; ny /= L_;
+    const sd = Math.min(Math.abs(nx) > 1e-3 ? w / 2 / Math.abs(nx) : 1e9, Math.abs(ny) > 1e-3 ? h / 2 / Math.abs(ny) : 1e9);   // центр — снаружи по нормали; точка — на краю таблички
+    return [px + nx * sd - w / 2, py + ny * sd - h / 2];
+  };
+  out.push((() => { const [px, py] = P[top]; return [px - w / 2, py - h]; })());   // по умолчанию — над значком, нижний край на контуре
+  for (let d = 1; d <= m / 2; d++) { out.push(at(P[(top + d) % m])); out.push(at(P[(top - d + m) % m])); }
+  return out;
+}
 function settleDraw0(ctx, vx0, vy0, vx1, vy1, z, dpr, v, pass) {   // pass 1 — только рисунок (в слой), 2 — только таблички
   const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, A = TSP.atlas, Sm = TSP.sets.athos_monasteries, Sk = TSP.sets.athos_karyes, seat = settleSeat();
   ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -4629,14 +4653,16 @@ function settleDraw0(ctx, vx0, vy0, vx1, vy1, z, dpr, v, pass) {   // pass 1 —
   }
   // раскладка без наложений: по старшинству; места — над поселением, под ним, сдвиг влево/вправо; не нашлось — табличка скрыта (видна при большем приближении)
   PL.sort((a, b) => b.pri - a.pri); const put = [], gx = 3 * dpr, gy = 1.5 * dpr;
+  const free = (x0, y0, p) => !put.some(o => x0 < o[2] + gx && x0 + p.w > o[0] - gx && y0 < o[3] + gy && y0 + p.h > o[1] - gy);
   for (const p of PL) {
-    const cand = [[0, p.Y], [0, p.Yb], [-p.w * 0.55, p.Y], [p.w * 0.55, p.Y], [-p.w * 0.55, p.Yb], [p.w * 0.55, p.Yb]];
-    for (const [dx, Yc] of cand) {
-      const x0 = p.X + dx - p.w / 2, y0 = Yc - p.h / 2;
-      if (!put.some(o => x0 < o[2] + gx && x0 + p.w > o[0] - gx && y0 < o[3] + gy && y0 + p.h > o[1] - gy)) { p.x0 = x0; p.y0 = y0; p.Y = Yc; break; }
+    const C = HZ.poly && HZ.poly[p.i] ? plateSlots(HZ.poly[p.i], k, ox, oy, p.w, p.h) : null;   // AF1: табличка касается контура своей зоны: по умолчанию — над значком, при наложении — скользит вдоль контура
+    if (C) { for (const [x0, y0] of C) if (free(x0, y0, p)) { p.x0 = x0; p.y0 = y0; break; } if (p.x0 == null && p.must) [p.x0, p.y0] = C[0]; }
+    else {
+      const cand = [[0, p.Y], [0, p.Yb], [-p.w * 0.55, p.Y], [p.w * 0.55, p.Y], [-p.w * 0.55, p.Yb], [p.w * 0.55, p.Yb]];
+      for (const [dx, Yc] of cand) { const x0 = p.X + dx - p.w / 2, y0 = Yc - p.h / 2; if (free(x0, y0, p)) { p.x0 = x0; p.y0 = y0; break; } }
+      if (p.x0 == null && p.must) { p.x0 = p.X - p.w / 2; p.y0 = p.Y - p.h / 2; }
     }
-    if (p.x0 == null && p.must) { p.x0 = p.X - p.w / 2; p.y0 = p.Y - p.h / 2; }
-    if (p.x0 != null) put.push([p.x0, p.y0, p.x0 + p.w, p.y0 + p.h]);
+    if (p.x0 != null) put.push([p.x0, p.y0, p.x0 + p.w, p.y0 + p.h]);   // места нет — табличка меньшего владения скрыта (видна при большем приближении)
   }
   for (const p of PL.reverse()) {
     if (p.x0 == null) continue;
@@ -5435,7 +5461,7 @@ function paintVector() {
   if (TSP.st === 2 && z * dpr >= 1.2 && !(geoU(z) > 0)) { ctx.save(); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); modelsDraw(ctx, vx0, vy0, vx1, vy1, false); ctx.restore(); }   // монастыри Афона — и издали, и на политической карте (модель уже запечена в плитки)
   ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y);
   ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
-  if (VEC.cls) viewLayer(BORL, VEC.key + '|' + UI.mapMode + '|' + UI.sborder + '|' + (VEC.coast ? 1 : 0) + '|' + (PIX.outer ? 1 : 0), ctx, z, dpr, v, vx0, vy0, vx1, vy1, borStrokes);   // AD6: берег и границы — один готовый слой в точном стиле (не подменяется при движении)
+  if (VEC.cls) viewLayer(BORL, VEC.key + '|' + UI.mapMode + '|' + UI.sborder + '|' + (VEC.coast ? 1 : 0) + '|' + (PIX.outer ? 1 : 0) + (TSP.wfm ? '|w' : ''), ctx, z, dpr, v, vx0, vy0, vx1, vy1, borStrokes);   // AD6: берег и границы — один готовый слой в точном стиле (не подменяется при движении)
   PM('карта: берег, границы');
   passTowersDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // уникальные горы вблизи — поверх границ (границы под ними)
@@ -5786,7 +5812,7 @@ function selFrame(now) {
     if (hs != null) { const o = holdOwner(hs), F = o && FACTIONS[o]; x.globalAlpha = 0.2; x.fillStyle = F ? F.color : '#ccc'; x.fill(HZ.P[hs]); x.globalAlpha = 1;   // AC2: зона выбранного владения — цвет хозяина 0,2 и светлый контур 4 px
       x.strokeStyle = 'rgba(255,246,214,0.95)'; x.lineWidth = 4 / z; x.stroke(HZ.P[hs]); }
     if (hh_ != null) { x.strokeStyle = 'rgba(255,246,214,0.75)'; x.lineWidth = 3 / z; x.stroke(HZ.P[hh_]); }   // наведение — 3 px
-    const h = UI.sel && (RIVS.hits || []).find(b => b.rid === UI.sel), hv = RIVS.hitsV;   // рамка таблички выбранного города (табличка — в слое карты)
+    const h = (hs != null && (RIVS.hits || []).find(b => b.i === hs)) || UI.sel && (RIVS.hits || []).find(b => b.rid === UI.sel), hv = RIVS.hitsV;   // AF1: выбранное владение — рамка его таблички   // рамка таблички выбранного города (табличка — в слое карты)
     if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const k = z / hv.z;   // таблички поселений (они в слое карты) — поверх выделения: их места вырезаются
       for (const b of RIVS.hits) { const cx = v.x + ((b.x0 + b.x1) / 2 - hv.x) * k, cy = v.y + ((b.y0 + b.y1) / 2 - hv.y) * k, w = b.x1 - b.x0, hh = b.y1 - b.y0; x.clearRect(cx - w / 2, cy - hh / 2, w, hh); } }
     if (h && hv) { const k = z / hv.z, cx = (h.x0 + h.x1) / 2, cy = (h.y0 + h.y1) / 2, nx = v.x + (cx - hv.x) * k, ny = v.y + (cy - hv.y) * k, w = h.x1 - h.x0, hh = h.y1 - h.y0;

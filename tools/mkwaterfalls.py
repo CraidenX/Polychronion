@@ -5,7 +5,8 @@
 # Вид (AE3): ширина 20 px (Крка 28, Эдесса 26); подкраска под тон земли — как у уникальных гор (tintCanvas в игре); белое в воде ×0,87.
 # Особые места: Эдесса — по городу (терраса под значком, струи на 10–15 px южнее), Крка — на реке среди равнины, рядом 3 холма.
 # Входы: ../terrain_sprites.json, ../rivers.json, umap/tclass.npy, куски водопадов (каталог в аргументе, по умолчанию terrain_art/waterfalls)
-# Выходы: ../waterfalls.webp (атлас кусков, 8 точек на px карты), ../terrain_sprites.json (sets wf_*, landmarks с wf: 1, убранные горы — wfRemoved)
+# Маски воды (AH1): <каталог>/masks/<кусок>_wmask.png — того же размера, что кусок (R струя, G чаша/ручей, B пена)
+# Выходы: ../waterfalls.webp (атлас кусков, 8 точек на px карты), ../waterfalls_mask.webp (маски той же раскладкой; A — разрыв границы), ../terrain_sprites.json (sets wf_*, landmarks с wf: 1, убранные горы — wfRemoved)
 # Запуск: python3 -I mkwaterfalls.py [каталог с wf_*.png]
 import os, sys, json
 import numpy as np
@@ -62,8 +63,10 @@ def downstream(ei, s, L=12.0):   # направление реки вниз по
 
 def sprite(name, w, flip):   # кусок: зеркало, приглушить белое в воде, масштаб; сток (доля ширины и высоты)
     im = Image.open(f'{SRC}/{name}.png').convert('RGBA')
-    if flip: im = im.transpose(Image.FLIP_LEFT_RIGHT)
-    bb = im.getchannel('A').point(lambda v: 255 if v > 20 else 0).getbbox(); im = im.crop(bb)
+    mp = f'{SRC}/masks/{name}_wmask.png'; mk = Image.open(mp).convert('RGB') if os.path.exists(mp) else None   # AH1: маска воды R струя, G чаша/ручей, B пена
+    if mk is not None and mk.size != im.size: mk = mk.resize(im.size, Image.NEAREST)
+    if flip: im = im.transpose(Image.FLIP_LEFT_RIGHT); mk = mk.transpose(Image.FLIP_LEFT_RIGHT) if mk is not None else None
+    bb = im.getchannel('A').point(lambda v: 255 if v > 20 else 0).getbbox(); im = im.crop(bb); mk = mk.crop(bb) if mk is not None else None
     a = np.asarray(im).astype(np.float32); rgb = a[..., :3] / 255; al = a[..., 3] / 255
     lum = rgb @ np.array([0.3, 0.59, 0.11]); mx, mn = rgb.max(-1), rgb.min(-1); sat = (mx - mn) / (mx + 1e-4)
     water = (lum > 0.6) & (sat < 0.28) & (rgb[..., 2] >= rgb[..., 0] - 0.03) & (al > 0.5)
@@ -74,8 +77,13 @@ def sprite(name, w, flip):   # кусок: зеркало, приглушить 
         lo = ys >= np.percentile(ys, 90); ex, ey = xs[lo].mean() / a.shape[1], np.percentile(ys[lo], 70) / h_
     else: ex, ey = 0.5, 0.9
     out = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGBA')
-    W_ = int(round(w * K)); out = out.resize((W_, int(round(out.height * W_ / out.width))), Image.LANCZOS)
-    return out, float(ex), float(ey)
+    W_ = int(round(w * K)); sz = (W_, int(round(out.height * W_ / out.width))); out = out.resize(sz, Image.LANCZOS)
+    if mk is not None:   # маска тем же кадром и масштабом; A — разрыв границы по воде (струя, ручей, пена; +~1 px карты, мягкий край)
+        m = np.asarray(mk.resize(sz, Image.BILINEAR)).astype(np.float32)
+        g = nd.grey_dilation(m.max(-1), size=(17, 17)); g = nd.gaussian_filter(g, 2.5)   # вода (струя, ручей, пена) +~1 px карты
+        mk = Image.fromarray(np.dstack([m, g]).clip(0, 255).astype(np.uint8), 'RGBA')
+    else: mk = Image.new('RGBA', sz, (0, 0, 0, 0))
+    return out, mk, float(ex), float(ey)
 
 def tone_near(x, y, pref=MTN):
     c = [(np.hypot(it[2] - x, it[3] - y), it) for it in items if it[0].startswith(pref)] or [(np.hypot(it[2] - x, it[3] - y), it) for it in items]
@@ -113,7 +121,7 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
     if vdir[1] < 0 and abs(vdir[1]) > abs(vdir[0]):
         rep.append((nm, 'не поставлен', f'река уходит вверх по экрану (направление {vdir[0]:+.2f}, {vdir[1]:+.2f}); {how}')); continue
     flip = (np.sign(vdir[0]) or sdir) != sdir
-    im, ex, ey = sprite(spr, w, flip)
+    im, mk, ex, ey = sprite(spr, w, flip)
     h = im.height / K; x0 = foot[0] - ex * w; mx_, my_ = x0 + w / 2, foot[1]
     tone = items[rem][6] & 15 if rem is not None and len(items[rem]) > 6 and items[rem][6] is not None else tone_near(*foot)
     if rem is not None: removed.append(rem)
@@ -121,7 +129,7 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
     for i, it in enumerate(items):
         if i in removed: continue
         if it[0].startswith(('tree_', 'lego_rock')) and x0 + w * 0.1 < it[2] < x0 + w * 0.9 and foot[1] - h * ey * 0.9 < it[3] < foot[1] + h * (1 - ey) * 0.6: removed.append(i)
-    sheet.append((key, im, ey, flip))
+    sheet.append((key, im, ey, flip, mk))
     tcl = TC[int(foot[1]) - 6:int(foot[1]) + 1, int(x0):int(x0 + w)]; imp = float(((tcl & 12) > 0).mean())
     J['landmarks'].append({'set': 'wf_' + key, 'name': nm, 'x': round(float(mx_), 1), 'y': round(float(my_), 1), 'w': float(w), 'anchor': round(ey, 3), 'info': info, 'obj': None, 'tone': int(tone), 'wf': 1, 'flip': int(flip)})
     if key == 'krka':   # 3 холма вокруг: подножие справа и слева, третий позади
@@ -130,11 +138,12 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
             added.append(['lego_hill', hl[1], round(float(hx), 1), round(float(hy), 1), round(14.0 * s, 1), hl[5], int(tone)])
     rep.append((nm, 'поставлен', f'{how}; сток {"зеркально" if flip else "как в куске"} (река {vdir[0]:+.2f}, {vdir[1]:+.2f}); ширина {w} px; тон {tone}; заменено гор: {1 if rem is not None and items[rem][0].startswith(MTN) else 0}; под стоком непроходимо/горы: {imp:.0%}'))
 # атлас
-Wa = max(im.width for _, im, _, _ in sheet) if sheet else 1; Ha = sum(im.height + 2 for _, im, _, _ in sheet) if sheet else 1
-AT = Image.new('RGBA', (Wa, Ha), (0, 0, 0, 0)); y = 0
-for key, im, ey, flip in sheet:
-    AT.paste(im, (0, y)); J['sets']['wf_' + key] = {'anchor': round(ey, 3), 'r': [[0, y, im.width, im.height]], 'kind': 'landmark', 'src': 'wf', 'tint': [0.15, 0.6]}; y += im.height + 2
+Wa = max(t[1].width for t in sheet) if sheet else 1; Ha = sum(t[1].height + 2 for t in sheet) if sheet else 1
+AT = Image.new('RGBA', (Wa, Ha), (0, 0, 0, 0)); AM = Image.new('RGBA', (Wa, Ha), (0, 0, 0, 0)); y = 0
+for key, im, ey, flip, mk in sheet:
+    AT.paste(im, (0, y)); AM.paste(mk, (0, y)); J['sets']['wf_' + key] = {'anchor': round(ey, 3), 'r': [[0, y, im.width, im.height]], 'kind': 'landmark', 'src': 'wf', 'tint': [0.15, 0.6]}; y += im.height + 2
 AT.save(OUT + '/waterfalls.webp', lossless=True, quality=100, method=6); J['wf'] = 'waterfalls.webp'
+AM.save(OUT + '/waterfalls_mask.webp', lossless=True, quality=100, method=6); J['wfm'] = 'waterfalls_mask.webp'   # та же раскладка, что у атласа
 # убрать горы и деревья (с dk); добавить холмы
 removed = sorted(set(removed)); J['wfRemoved'] = [[i, items[i], dk[i] if i < len(dk) else '0'] for i in removed]
 for i in reversed(removed): items.pop(i); dk = dk[:i] + dk[i + 1:]
