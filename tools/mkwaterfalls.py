@@ -15,6 +15,9 @@ SP = os.path.dirname(os.path.abspath(__file__)) + '/'
 OUT = SP + '..'
 SRC = sys.argv[1] if len(sys.argv) > 1 else SP + 'terrain_art/waterfalls'
 K = 8   # точек атласа на px карты
+# AF/19: проходимость (mknav.py берёт «подошву» набора): Эдесса, Афка, Баниас — кусок вместо горы, подошва как у горы (непроходимо, обход);
+#   Крка и Манавгат — непроходим только уступ (узкая полоса по низу каскада): сверху, по террасам, зайти можно, снизу на уступ — нет
+FOOT = {'edessa': [0.34, 0.1, 0], 'krka': [0.32, 0.05, 0], 'afka': [0.4, 0.13, 0], 'banias': [0.4, 0.13, 0], 'tortum': [0.4, 0.13, 0], 'manavgat': [0.32, 0.05, 0]}
 PLACES = [   # ключ, имя, точка, кусок, ширина, куда течёт сток в куске (−1 влево, +1 вправо), справка
     ('edessa', 'Водопады Эдессы', (1432, 1029), 'wf_edessa_plateau', 26, -1, 'Город на уступе плато: вода реки Эдессы срывается вниз несколькими струями.'),
     ('krka', 'Водопады Крки', (610, 623), 'wf_krka', 28, -1, 'Травертиновые ступени реки Крки у Скрадина.'),
@@ -34,7 +37,7 @@ for it in J.get('wfAdded', []):
     if it in items: i = items.index(it); items.pop(i); dk = dk[:i] + dk[i + 1:]
 J['landmarks'] = [l for l in J['landmarks'] if not l.get('wf')]
 J['sets'] = {k: v for k, v in J['sets'].items() if not k.startswith('wf_')}
-E = json.load(open(OUT + '/rivers.json'))['edges']
+RJ = json.load(open(OUT + '/rivers.json')); RJ['edges'] = [e for e in RJ['edges'] if not e.get('wf')]; E = RJ['edges']   # повторный запуск: снять прежний ручей
 ENDS = {(round(e['p'][-2], 1), round(e['p'][-1], 1)) for e in E}
 TC = np.load(SP + 'umap/tclass.npy')
 from scipy import ndimage as nd
@@ -96,7 +99,7 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
     foot, rem, how, vdir = None, None, '', None
     if key == 'edessa':   # по городу: терраса под значком, струи южнее; сток — к реке на востоке
         RE = RP[RP[:, 0] > px]; rd = RE[np.argmin(np.hypot(RE[:, 0] - px, RE[:, 1] - py))]; v = np.array([rd[0] - px, max(0.0, rd[1] - py)]); vdir = v / np.hypot(*v)   # ТЗ: вода — к реке на востоке
-        foot = (px, py + 13); how = f'по городу (+13 px к югу); ближайшая нарисованная река — {np.hypot(rd[0]-px, rd[1]-py):.0f} px к {"востоку" if v[0] > 0 else "западу"}'
+        foot = (px, py + 13); STREAM = (rd[0], rd[1]); how = f'по городу (+13 px к югу); ближайшая нарисованная река — {np.hypot(rd[0]-px, rd[1]-py):.0f} px к {"востоку" if v[0] > 0 else "западу"}'
         m2 = [(np.hypot(it[2] - foot[0], it[3] - foot[1]), i) for i, it in mt]; rem = min(m2)[1] if m2 and min(m2)[0] < 14 else None
     elif key == 'krka':   # равнина: на реке, ближайшая к точке
         if len(near):
@@ -137,11 +140,23 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
         for hx, hy, s in ((foot[0] - 0.6 * w, foot[1] - 3, 1.0), (foot[0] + 0.6 * w, foot[1] - 2, 1.1), (foot[0] + 0.15 * w, foot[1] - h * ey * 0.85, 0.9)):
             added.append(['lego_hill', hl[1], round(float(hx), 1), round(float(hy), 1), round(14.0 * s, 1), hl[5], int(tone)])
     rep.append((nm, 'поставлен', f'{how}; сток {"зеркально" if flip else "как в куске"} (река {vdir[0]:+.2f}, {vdir[1]:+.2f}); ширина {w} px; тон {tone}; заменено гор: {1 if rem is not None and items[rem][0].startswith(MTN) else 0}; под стоком непроходимо/горы: {imp:.0%}'))
+# ручей Эдессы (ответ автора: «как лучше для ручья»): от чаши под водопадом — к реке на востоке, плавной дугой с лёгкими изгибами (только рисунок;
+#   на проходимость не влияет — mknav берёт реки из графа umap/rivgraph.npy)
+ed = next((l for l in J['landmarks'] if l['set'] == 'wf_edessa'), None)
+if ed is not None and 'STREAM' in globals():
+    a = np.array([ed['x'] + 2.0, ed['y'] + 1.5]); b = np.array(STREAM, float); L = np.hypot(*(b - a)); t_ = (b - a) / L; nrm = np.array([-t_[1], t_[0]])
+    if nrm[1] < 0: nrm = -nrm   # дуга провисает к югу (вниз по склону)
+    pts = []
+    for i in range(int(L / 2) + 1):
+        u = i / int(L / 2); q = a + (b - a) * u + nrm * (np.sin(np.pi * u) * L * 0.12 + np.sin(u * np.pi * 5) * 1.2 * np.sin(np.pi * u))
+        pts += [round(float(q[0]), 1), round(float(q[1]), 1)]
+    RJ['edges'].append({'o': 1, 'b': 0, 'w': 1.1, 'wf': 1, 'p': pts}); rep.append(('Ручей Эдессы', 'проведён', f'{L:.0f} px к реке на востоке, {len(pts) // 2} точек'))
+    json.dump(RJ, open(OUT + '/rivers.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 # атлас
 Wa = max(t[1].width for t in sheet) if sheet else 1; Ha = sum(t[1].height + 2 for t in sheet) if sheet else 1
 AT = Image.new('RGBA', (Wa, Ha), (0, 0, 0, 0)); AM = Image.new('RGBA', (Wa, Ha), (0, 0, 0, 0)); y = 0
 for key, im, ey, flip, mk in sheet:
-    AT.paste(im, (0, y)); AM.paste(mk, (0, y)); J['sets']['wf_' + key] = {'anchor': round(ey, 3), 'r': [[0, y, im.width, im.height]], 'kind': 'landmark', 'src': 'wf', 'tint': [0.15, 0.6]}; y += im.height + 2
+    AT.paste(im, (0, y)); AM.paste(mk, (0, y)); J['sets']['wf_' + key] = {'anchor': round(ey, 3), 'r': [[0, y, im.width, im.height]], 'kind': 'landmark', 'src': 'wf', 'tint': [0.15, 0.6], 'foot': FOOT[key]}; y += im.height + 2
 AT.save(OUT + '/waterfalls.webp', lossless=True, quality=100, method=6); J['wf'] = 'waterfalls.webp'
 AM.save(OUT + '/waterfalls_mask.webp', lossless=True, quality=100, method=6); J['wfm'] = 'waterfalls_mask.webp'   # та же раскладка, что у атласа
 # убрать горы и деревья (с dk); добавить холмы
