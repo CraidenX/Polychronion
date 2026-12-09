@@ -173,7 +173,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 143, "date": "09.12.2026 06:12"};
+const GAME_VERSION = {"v": 144, "date": "09.12.2026 07:43"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -2972,7 +2972,7 @@ function bar(v, max = 100, col) { return `<div class="bar"><i style="width:${cla
 function sign(n) { n = Math.round(n); return (n >= 0 ? '+' : '') + n; }
 function moodCol(m) { return m > 60 ? 'var(--good)' : m > 35 ? 'var(--warn)' : 'var(--bad)'; }
 
-function renderAll() { if (!G) return; const tR = performance.now(); renderAll0(); PERF.ui.push(performance.now() - tR); }
+function renderAll() { if (!G) return; const tR = performance.now(); renderAll0(); const d = performance.now() - tR; PERF.ui.push(d); perfLay('интерфейс', d); }
 function renderAll0() { syncProv(); applyNames(); renderTop(); renderTabs(); if (UI.tab === 'map') { const sg = ownSig() + '|' + UI.ridgeA + '|' + UI.mapMode; if (sg !== UI.ownSigR || !PIX.pCol) { UI.ownSigR = sg; drawOverlay(); drawVector(); } else scheduleVector(); SELP.key = ''; renderMarkers(); renderSide(); } if (UI.tab === 'court') renderCourt(); if (UI.tab === 'state') renderState(); if (UI.tab === 'log') renderLog(); }
 
 function renderTop() {
@@ -3301,7 +3301,7 @@ function initMap() {
         for (let k = 0; k < ids.length; k++) { ids[k] = (d[k * 4] << 8) | d[k * 4 + 1]; const b = d[k * 4 + 2]; mtn[k] = b > 200 ? 1 : b >= 170 && b <= 190 ? 2 : b >= 162 && b <= 168 ? 3 : 0; if (b >= 100 && b < 160) outer[k] = b - 99; }   // 1 — горы, 2 — река
         PIX.mtn = mtn; PIX.outer = outer;
         if (ISWC) {   // акварель: прозрачнее цвет державы ровно там, где нарисованы горы, леса и реки
-          const rm = new Image(); rm.onload = () => { try { const c2 = document.createElement('canvas'); c2.width = rm.width; c2.height = rm.height; const x2 = c2.getContext('2d'); x2.drawImage(rm, 0, 0); const q = x2.getImageData(0, 0, rm.width, rm.height).data; for (let k2 = 0; k2 < mtn.length; k2++) { const b = q[k2 * 4]; mtn[k2] = b > 200 ? 1 : b >= 170 && b <= 190 ? 2 : b >= 162 && b <= 168 ? 3 : 0; } if (G) { drawOverlay(); PIX.vtKey = ''; scheduleVector(); } } catch (e) { } }; rm.src = `relief_wc${WCV}.png`;
+          const rm = new Image(); rm.onload = () => { try { const c2 = document.createElement('canvas'); c2.width = rm.width; c2.height = rm.height; const x2 = c2.getContext('2d'); x2.drawImage(rm, 0, 0); const q = x2.getImageData(0, 0, rm.width, rm.height).data; for (let k2 = 0; k2 < mtn.length; k2++) { const b = q[k2 * 4]; mtn[k2] = b > 200 ? 1 : b >= 170 && b <= 190 ? 2 : b >= 162 && b <= 168 ? 3 : 0; } POLF.tx = null; if (G) { drawOverlay(); PIX.vtKey = ''; scheduleVector(); } } catch (e) { } }; rm.src = `relief_wc${WCV}.png`;
         }
         PIX.ids = ids; PIX.w = im.width; PIX.h = im.height; PIX.s = M.idsScale || 2;
         const np = M.provs.length + 1, bb = new Int32Array(np * 4);
@@ -3487,7 +3487,7 @@ function selChanged() {
   const box = $('markers');
   if (box) { box.querySelectorAll('.selr').forEach(e => e.classList.remove('selr')); if (UI.sel) { const e = box.querySelector(`.rm[data-reg="${UI.sel}"]`); if (e) e.classList.add('selr'); }
     box.querySelectorAll('.ar.sela').forEach(e => e.classList.remove('sela')); if (UI.selArmy) { const e = box.querySelector(`.ar[data-army="${UI.selArmy}"]`); if (e) e.classList.add('sela'); } }
-  renderSide(); PERF.sel.push(performance.now() - t);
+  renderSide(); PERF.sel.push(performance.now() - t); perfLay("интерфейс", performance.now() - t);
 }
 // AB2: правая кнопка — приказ выбранному своему войску: в точку; по городу — к нему; по вражескому войску (война) — преследовать. Shift — точка маршрута
 function mapOrder(e) {
@@ -4139,7 +4139,10 @@ function polTex() {
   const tx = { sig: POLF.sig,
     // AD2: один слой обычного наложения вместо трёх («насыщенность» 0,65 → «экран» 0,19 → цвет 0,46): итог прежней тройки
     // 0,10 + 0,44·земля + 0,46·цвет ≈ 0,4·земля + 0,6·(0,17 + 0,77·цвет). Отличие: земля под заливкой не обесцвечивается (оттенок рельефа чуть виднее)
-    col: mk((d, q, o) => { const c = cols[o]; d[q] = Math.min(255, 43 + 0.772 * c[0]); d[q + 1] = Math.min(255, 43 + 0.772 * c[1]); d[q + 2] = Math.min(255, 43 + 0.772 * c[2]); d[q + 3] = 153; }) };
+    // AD2: маска рек вшита при сборке: доля речных пикселей карты провинций в клетке 2×2 убирает заливку (реки остаются видны и под цветом державы)
+    col: mk((d, q, o, i) => { const c = cols[o]; d[q] = Math.min(255, 43 + 0.772 * c[0]); d[q + 1] = Math.min(255, 43 + 0.772 * c[1]); d[q + 2] = Math.min(255, 43 + 0.772 * c[2]);
+      let rv = 0; const mt = PIX.mtn; if (mt) { const x = i % W, y = (i / W) | 0, W0 = PIX.w, H0 = PIX.h; for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { const xx = Math.min(W0 - 1, x * 2 + dx), yy = Math.min(H0 - 1, y * 2 + dy); if (mt[yy * W0 + xx] === 2) rv++; } }
+      d[q + 3] = 153 * (1 - rv / 4); }) };
   if (typeof createImageBitmap === 'function') createImageBitmap(tx.col).then(bm => { if (POLF.tx === tx) { tx.col = bm; scheduleVector(); } }).catch(() => {});   // AD6: готовая текстура в видеопамяти
   return POLF.tx = tx;
 }
@@ -5150,12 +5153,12 @@ function paintVector() {
     const [sx0, sy0] = toS(X0, Y0), [sx1, sy1] = toS(X1, Y1);
     ctx.drawImage(PIX.vt, sx0, sy0, sx1 - sx0, sy1 - sy0);
   } else if (PIX.tint) { const t = PIX.tint, k = t.width / M.W; ctx.drawImage(t, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dx0, dy0, dx1 - dx0, dy1 - dy0); }
-  PM('карта: фон');
+  PM('подложка, плитки');
   if (false) drawSharp();   // переход и края: чёткий слой поверх быстрого
   const polNow = polA() > 0 && G && G.prov && PIX.ids;
-  if (polNow) { PM('карта: фон'); polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: горы-тень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
+  if (polNow) { PM('подложка, плитки'); polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('горы-светотень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
   riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
-  if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: рельеф'); }
+  if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('деревья, рельеф'); }
   if (UI.roadsOn) roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: дороги');   // AD7: опыт — дороги выключены (UI.roadsOn = true — вернуть)   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: поселения');   // K5: временные значки поселений
   // (тонировка G6 заменена заливкой I4 — polFill поверх итоговой картинки)   // политическая карта: тонировка цветом державы (плавно при переключении)   // «Местность»: рельеф и рощи — каждый кадр, с коротким переходом
@@ -6032,7 +6035,7 @@ function perfPanel() {
   let p = $('perfp'); if (!PERF.on) { if (p) p.remove(); return; }
   if (!p) { p = document.createElement('div'); p.id = 'perfp'; p.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:60;background:rgba(15,12,8,.88);color:#e8e0c8;font:12px/1.45 monospace;padding:6px 10px;border-radius:6px;pointer-events:none;white-space:pre'; document.body.appendChild(p); }
   const s = perfStats(), pad = (t, n) => (t + ' '.repeat(n)).slice(0, n);
-  const L = Object.entries(s.lay).sort((a, b) => b[1].avg - a[1].avg).map(([k, q]) => `  ${pad(k, 13)} ${pad(q.avg.toFixed(1), 5)} ${q.max.toFixed(1)}`).join('\n');
+  const L = Object.entries(s.lay).sort((a, b) => b[1].avg - a[1].avg).map(([k, q]) => `  ${pad(k, 22)} ${pad(q.avg.toFixed(1), 5)} ${q.max.toFixed(1)}`).join('\n');
   p.textContent = `кадров/с        ${s.fps}  (кадр ср ${s.avgFrame} мс)\nдолгий кадр 10с ${s.maxFrame} мс\nигровой день    ${s.dayMs} мс (макс ${s.dayMax})\nщелчок (выбор)  ${s.selMs} мс (макс ${s.selMax})\nперерисовка UI  ${s.uiMs} мс\nсохранение      ${s.save} мс\nпамять JS       ${s.memMB == null ? '—' : s.memMB + ' МБ'}\nдеревьев в кадре ${s.trees}\nслои за 10 с, мс/кадр: ср  худш.\n${L || '  —'}`;
 }
 if (!HEADLESS) requestAnimationFrame(perfFrame);
@@ -6063,7 +6066,7 @@ function dayRedraw() {
   renderTop(); renderTabs();
   if (UI.tab === 'map') { if (sig !== UI.ownSig) { UI.ownSig = sig; UI.ownSigR = ''; applyNames(); drawOverlay(); SELP.key = ''; drawVector(); PERF.fills++; } renderMarkers(); renderSide(); }
   else if (UI.tab === 'court') renderCourt(); else if (UI.tab === 'state') renderState(); else if (UI.tab === 'log') renderLog();
-  PERF.ui.push(performance.now() - tR); PERF.partial++;
+  PERF.ui.push(performance.now() - tR); perfLay('интерфейс', performance.now() - tR); PERF.partial++;
 }
 // сохранение — не чаще раза в 3 с (и при паузе / уходе со страницы)
 function saveSoon() { if (UI.saveT) return; UI.saveT = setTimeout(() => { UI.saveT = 0; save(); }, 3000); }
