@@ -401,7 +401,7 @@ function zoomAt(f, cx, cy) {
   if (!ZA.raf) { ZA.t = performance.now(); ZA.raf = requestAnimationFrame(zoomTick); }
 }
 function zoomStep(dt) {
-  const v = UI.view, k = 1 - Math.exp(-dt / 55), lz = Math.log(v.z) + (Math.log(ZA.zt) - Math.log(v.z)) * k, done = Math.abs(Math.log(ZA.zt) - lz) < 0.003;
+  const v = UI.view, k = 1 - Math.exp(-dt / 45), lz = Math.log(v.z) + (Math.log(ZA.zt) - Math.log(v.z)) * k, done = Math.abs(Math.log(ZA.zt) - lz) < 0.003;
   const nz = done ? ZA.zt : Math.exp(lz); v.x = ZA.cx - ZA.mx * nz; v.y = ZA.cy - ZA.my * nz; v.z = nz; clampView(); applyView(); return done;
 }
 function zoomTick(now) { const dt = Math.min(50, now - ZA.t); ZA.t = now; if (zoomStep(dt)) { ZA.raf = 0; return; } ZA.raf = requestAnimationFrame(zoomTick); }
@@ -794,7 +794,7 @@ function gdWorker() {   // K: слой резкой фактуры земли с
   };
   try {
     const w = new Worker(URL.createObjectURL(new Blob(['(' + src.toString() + ')()'], { type: 'text/javascript' })));
-    w.onmessage = e => { const d = e.data; GD.busy = 0; const old = GD.c && GD.c.cv; GD.c = { cv: d.bm, X0: d.X0, Y0: d.Y0, X1: d.X1, Y1: d.Y1, kz: d.kz }; if (old && old.close && old !== d.bm) old.close(); scheduleVector(); };
+    w.onmessage = e => { const d = e.data; GD.busy = 0; if (GD.old && GD.old.cv.close) GD.old.cv.close(); GD.old = GD.c; GD.ft = performance.now(); GD.c = { cv: d.bm, X0: d.X0, Y0: d.Y0, X1: d.X1, Y1: d.Y1, kz: d.kz }; scheduleVector(); };   // AG2: прежний слой уходит за 200 мс
     w.onerror = () => { GD.wst = -1; GD.busy = 0; };
     Promise.all(GD.K.flatMap(k => [createImageBitmap(GD.img[k]), createImageBitmap(GD.w[k])])).then(bms => {
       const img = {}, wi = {}; GD.K.forEach((k, i) => { img[k] = bms[i * 2]; wi[k] = bms[i * 2 + 1]; });
@@ -816,6 +816,9 @@ function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     else if (!moving || !c) detailBuild(vx0, vy0, vx1, vy1, kb); else { clearTimeout(GD.t); GD.t = setTimeout(scheduleVector, 180); } }
   const g = GD.c; if (!g) return;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true;
+  const ft = GD.old ? (performance.now() - GD.ft) / 200 : 1, w8 = ft >= 1 ? 1 : ft * ft * (3 - 2 * ft);
+  if (ft < 1) { const o = GD.old; ctx.globalAlpha = a * (1 - w8); ctx.drawImage(o.cv, dpr * v.x + o.X0 * kz, dpr * v.y + o.Y0 * kz, (o.X1 - o.X0) * kz, (o.Y1 - o.Y0) * kz); ctx.globalAlpha = a * w8; scheduleVector(); }
+  else if (GD.old) { if (GD.old.cv.close) GD.old.cv.close(); GD.old = null; }
   ctx.drawImage(g.cv, dpr * v.x + g.X0 * kz, dpr * v.y + g.Y0 * kz, (g.X1 - g.X0) * kz, (g.Y1 - g.Y0) * kz);   // во время приближения — растянутый прежний слой
   ctx.restore();
 }
@@ -1117,13 +1120,18 @@ function viewLayer(c, sig, ctx, z, dpr, v, vx0, vy0, vx1, vy1, draw) {
     if (M.W * z * dpr <= 4096 && M.H * z * dpr <= 4096) { X0 = 0; Y0 = 0; X1 = M.W; Y1 = M.H; }
     else { const mx = (vx1 - vx0) * 0.25, my = (vy1 - vy0) * 0.25; X0 = vx0 - mx; Y0 = vy0 - my; X1 = vx1 + mx; Y1 = vy1 + my; }
     const w = Math.ceil((X1 - X0) * z * dpr), h = Math.ceil((Y1 - Y0) * z * dpr);
+    if (c.cv && c.z !== z && c.sig === sig) { const o = c.cv; c.cv = c.spare || document.createElement('canvas'); c.spare = null; c.old = { cv: o, X0: c.X0, Y0: c.Y0, z: c.z }; c.ft = performance.now(); }   // AG2: смена масштаба — новый слой проявляется поверх растянутого старого за 200 мс
+    else if (c.old) { c.spare = c.old.cv; c.old = null; }
     const cv = c.cv || (c.cv = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h); x.setTransform(dpr * z, 0, 0, dpr * z, -X0 * z * dpr, -Y0 * z * dpr);
     x.lineJoin = 'round'; x.lineCap = 'butt'; x.globalAlpha = 1;
     draw(x, z, X0, Y0, X1, Y1); Object.assign(c, { X0, Y0, X1, Y1, z, sig, dpr }); c.nb = (c.nb || 0) + 1;
   } else if (c.z !== z) clearTimeout(c.t), c.t = setTimeout(scheduleVector, 160);   // после остановки — пересобрать в точном масштабе
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  const k = z * dpr; ctx.drawImage(c.cv, Math.round(dpr * v.x + c.X0 * k), Math.round(dpr * v.y + c.Y0 * k), c.cv.width * z / c.z, c.cv.height * z / c.z);
+  const k = z * dpr, ft = c.old ? (performance.now() - c.ft) / 200 : 1;
+  if (ft < 1) { const w8 = ft * ft * (3 - 2 * ft), o = c.old; ctx.globalAlpha = 1 - w8; ctx.drawImage(o.cv, Math.round(dpr * v.x + o.X0 * k), Math.round(dpr * v.y + o.Y0 * k), o.cv.width * z / o.z, o.cv.height * z / o.z); ctx.globalAlpha = w8; scheduleVector(); }
+  else if (c.old) { c.spare = c.old.cv; c.old = null; }
+  ctx.drawImage(c.cv, Math.round(dpr * v.x + c.X0 * k), Math.round(dpr * v.y + c.Y0 * k), c.cv.width * z / c.z, c.cv.height * z / c.z);
   ctx.restore();
 }
 function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) { viewLayer(POLB, POLF.sig || (G.prov || []).join(','), ctx, z, dpr, v, vx0, vy0, vx1, vy1, (x, z, X0, Y0, X1, Y1) => polBorders(x, z, X0, Y0, X1, Y1, 1)); }
@@ -1844,7 +1852,27 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: тол
 // за кадр, остальные — в очереди по удалённости от центра экрана; заранее готовятся соседние ступени (ближе и дальше) и кольцо у краёв экрана.
 // Пока куска нужной ступени нет — растянутые куски соседних ступеней (сколько есть), а если нет ничего — живая отрисовка: пустых квадратов нет.
 // Без Worker/OffscreenCanvas — построение в основном потоке в паузах между кадрами. Отсев мелочи: купы — от 3×, одиночные деревья и кусты — от 5×.
-const TCH = { vis: new Set(), m: new Map(), use: 0, MAX: 640, P: 256, LV: [3, 6, 12], pend: new Set(), q: [], w: null, wst: 0, pre: 0, preN: 0 };
+const TCH = { vis: new Set(), m: new Map(), use: 0, MAX: 640, P: 256, LV: [3, 6, 12], pend: new Set(), q: [], w: null, wst: 0, pre: 0, preN: 0,
+  FBL: 0.5, fb: new Map(), fbCv: null, lvT: 0, lastL: 0, FADE: 250, sub: 0, empty: 0 };
+// AG1: запасной слой светотени гор (политическая) на всю карту в половинном разрешении: куски ступени 0,5 из фонового потока, собранные в один холст.
+// Готовится на титуле; рисуется под точными кусками на любом приближении — горы видны с первого кадра и одинаковы на всех ступенях
+function fbCompose() {
+  const CS = TCH.P / TCH.FBL, CW = Math.ceil(MAPINFO.W / CS), CH = Math.ceil(MAPINFO.H / CS);
+  if (TCH.fb.size < CW * CH) return;
+  const c = document.createElement('canvas'); c.width = Math.ceil(MAPINFO.W * TCH.FBL); c.height = Math.ceil(MAPINFO.H * TCH.FBL); const x = c.getContext('2d');
+  for (const [k, bm] of TCH.fb) { const [, , cx, cy] = k.split(':').map(Number); x.drawImage(bm, 1, 1, TCH.P, TCH.P, cx * TCH.P, cy * TCH.P, TCH.P, TCH.P); }
+  TCH.fbCv = c; scheduleVector();
+}
+function fbReq() {   // заказать недостающие куски запасного слоя (по 6 за раз)
+  if (TCH.fbCv || TCH.wst !== 2 || !TCH.lsReady) return false; const CS = TCH.P / TCH.FBL, CW = Math.ceil(MAPINFO.W / CS), CH = Math.ceil(MAPINFO.H / CS); let n = 0;
+  for (let cy = 0; cy < CH; cy++) for (let cx = 0; cx < CW; cx++) { const key = TCH.FBL + ':' + FSH + ':' + cx + ':' + cy; if (TCH.fb.has(key) || TCH.pend.has(key)) continue; if (n >= 6 || TCH.pend.size > 8) return true; TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L: TCH.FBL, f: FSH, cx, cy, P: TCH.P }); n++; }
+  return true;
+}
+function fbDraw(ctx, dpr, v, z, clip, a) {   // запасной слой (весь или в прямоугольнике экрана clip)
+  const c = TCH.fbCv; if (!c) return false; const k = dpr * z / TCH.FBL;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true; if (clip) { ctx.beginPath(); ctx.rect(clip[0], clip[1], clip[2], clip[3]); ctx.clip(); }
+  ctx.drawImage(c, dpr * v.x, dpr * v.y, c.width * k, c.height * k); ctx.restore(); return true;
+}
 // W1/W3: что рисуется вблизи. kd 0 — в обоих режимах (снежные хребты, их вершины); 1 — только «Местность» (рощи, деревья, холмы, бурые горы, перевалы);
 //   2 — мелкие детали «Местности» с 5× (кусты, кочки). f — 0 политическая, 1 «Местность» до 5×, 2 — с 5×
 const spriteKind = set => /^(massif_[345s]|lego_summit|lm_|athos_)/.test(set) ? 0 : (set === 'tree_s_bush' || set === 'lego_rock') ? 2 : 1;
@@ -1961,7 +1989,8 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
   try {
     const url = URL.createObjectURL(new Blob(['(' + tchWorkerMain.toString() + ')()'], { type: 'text/javascript' })), w = new Worker(url);
     w.onmessage = e => { const d = e.data;
-      if (d.t === 'done') { TCH.pend.delete(d.key); TCH.m.set(d.key, { cv: d.bm, use: ++TCH.use }); if (TCH.vis.has(d.key)) scheduleVector(); }
+      if (d.t === 'done') { TCH.pend.delete(d.key); if (d.key.startsWith(TCH.FBL + ':')) { TCH.fb.set(d.key, d.bm); fbCompose(); return; }   // AG1: запасной слой светотени
+        const vis = TCH.vis.has(d.key); TCH.m.set(d.key, { cv: d.bm, use: ++TCH.use, t0: vis ? performance.now() : 0 }); if (vis) scheduleVector(); }
       else if (d.t === 'fail') { TCH.pend.delete(d.key); TCH.wst = -1; }
       else if (d.t === 'pre') { TCH.pre = d.i; TCH.preN = d.n; } };
     w.onerror = () => { TCH.wst = -1; };
@@ -1987,35 +2016,65 @@ function tchPump() {   // очередь заказов: не больше 4 н�
 function tchIdle() {
   setTimeout(tchIdle, 200);
   if (TCH.wst === 2) tchSea();
+  if (TCH.wst === 2 && TCH.lsReady && ICO.st === 2 && TSP.st === 2 && !document.hidden && fbReq()) return;   // AG1: сначала запасной слой
   if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.6 || document.hidden) return;
   const inGame = G && !$('app').classList.contains('hidden'), v = UI.view, w = $('mapwrap');
   let cx, cy, L = 3, f = 1;
   if (inGame && w && w.clientWidth) { cx = (w.clientWidth / 2 - v.x) / v.z; cy = (w.clientHeight / 2 - v.y) / v.z; const k = Math.min(2, devicePixelRatio || 1) * v.z; if (geoU(v.z) > 0) L = k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12; f = UI.mapMode === 'pol' ? FSH : 1; }
   else { const p = MAPINFO.pos && MAPINFO.pos.konst, tl = document.getElementById('tload'); if (!p || !tl || !tl.classList.contains('done')) return;   // титул: только когда он готов (не мешать запуску)
-    cx = p[0]; cy = p[1]; if (TCH.m.size >= 60) return; }   // титул: ~60 кусков вокруг Города
+    // AG3: стартовый вид (Город) — все три ступени и оба режима: экран вокруг Города в масштабе каждой ступени
+    const dp = Math.min(2, devicePixelRatio || 1), Wd = innerWidth, Hd = innerHeight; let n = 0;
+    for (const f2 of [1, FSH]) for (const L2 of TCH.LV) { const zz = L2 / dp, CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.2, hh = Hd / 2 / zz * 1.2;
+      for (let Y = Math.floor((p[1] - hh) / CS2); Y <= Math.floor((p[1] + hh) / CS2); Y++) for (let X = Math.floor((p[0] - hw) / CS2); X <= Math.floor((p[0] + hw) / CS2); X++) {
+        const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 3 || TCH.m.size >= TCH.MAX * 0.6) return;
+        TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L: L2, f: f2, cx: X, cy: Y, P: TCH.P }); TCH.idleN = (TCH.idleN || 0) + 1; n++; } }
+    return; }
+  // AG3: в игре — сначала экран вокруг камеры на всех трёх ступенях (ближайшая к текущей — первой): приближение к центру застаёт куски готовыми
+  if (inGame) { const dp = Math.min(2, devicePixelRatio || 1), Wd = w.clientWidth, Hd = w.clientHeight; let n = 0;
+    for (const L2 of [...TCH.LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { const zz = Math.max(v.z, L2 / dp / 1.41), CS2 = TCH.P / L2, hw = Wd / 2 / zz, hh = Hd / 2 / zz;
+      for (const f2 of f === 1 && L2 * 1.41 / dp >= LADDER.detail - 0.5 ? [1, 2] : [f])   // «Местность»: с 5× — и слой мелких деталей
+      for (let Y = Math.floor((cy - hh) / CS2); Y <= Math.floor((cy + hh) / CS2); Y++) for (let X = Math.floor((cx - hw) / CS2); X <= Math.floor((cx + hw) / CS2); X++) {
+        const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 6) return;
+        TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L: L2, f: f2, cx: X, cy: Y, P: TCH.P }); TCH.idleN = (TCH.idleN || 0) + 1; n++; } }
+    if (n) return; }
   const CS = TCH.P / L, c0 = Math.floor(cx / CS), r0 = Math.floor(cy / CS), CW = Math.ceil(MAPINFO.W / CS), CH = Math.ceil(MAPINFO.H / CS); let n = 0;
   for (let R = 0; R < 40 && n < 3; R++) for (let dy = -R; dy <= R && n < 3; dy++) for (let dx = -R; dx <= R && n < 3; dx++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== R) continue;
     const X = c0 + dx, Y = r0 + dy; if (X < 0 || Y < 0 || X >= CW || Y >= CH) continue; const key = L + ':' + f + ':' + X + ':' + Y;
     if (TCH.m.has(key) || TCH.pend.has(key)) continue; TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L, f, cx: X, cy: Y, P: TCH.P }); TCH.idleN = (TCH.idleN || 0) + 1; n++; }
 }
-if (!HEADLESS) setTimeout(tchIdle, 1500);
+if (!HEADLESS) setTimeout(tchIdle, 1500);   // каждые 200 мс
 function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (PERF.on && ICO.sg && geoU(z) > 0) { let n = 0; const g = ICO.sg;   // AB4: деревьев в кадре (для панели F9)
     for (let gy = Math.floor(vy0 / ICO.CELL); gy <= Math.floor(vy1 / ICO.CELL); gy++) for (let gx = Math.floor(vx0 / ICO.CELL); gx <= Math.floor(vx1 / ICO.CELL); gx++) { const a = g.get(gy * ICO.cw + gx); if (a) for (const o of a) if (o.set.charCodeAt(0) === 116 && o.set.startsWith('tree_') && o.x >= vx0 && o.x <= vx1 && o.y >= vy0 && o.y <= vy1 && (UI.mapMode !== 'pol' || !o.kd)) n++; }
     PERF.trees = n; } else if (PERF.on) PERF.trees = 0;
-  if (UI.mapMode === 'pol') return terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, FSH, 1, true);   // Y5: снежные хребты и уникальные горы — только светотень   // W3: только снежные хребты
+  if (geoU(z) <= 0) TCH.q.length = 0;   // ступени кусков не видны: старая очередь (прежнего вида) не должна держать сборку в простое
+  tchTarget(vx0, vy0, vx1, vy1, z, dpr);   // AG3: куски для приближения, к которому идёт камера
+  if (UI.mapMode === 'pol') { const a = Math.min(1, geoU(z) * 8); if (a < 1) fbDraw(ctx, dpr, v, z, null, 1 - a); return terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, FSH, 1, true); }   // AG1: запасная светотень — на любом приближении   // Y5: снежные хребты и уникальные горы — только светотень   // W3: только снежные хребты
   const aD = fadeIn(z, LADDER.detail);   // W1: с 5× — мелкие детали (переход 4,5–5,5×: поверх куска без них)
   if (aD < 0.99) terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 1, 1);
   if (aD > 0.01) terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 2, aD);
 }
+// AG3: при вращении колеса — куски для целевого приближения (вид после шага: точка под курсором стоит на месте), сразу после видимых
+const tchLv = k => k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12;
+function tchTarget(vx0, vy0, vx1, vy1, z, dpr) {
+  TCH.tq = null; if (TCH.wst !== 2 || !ZA.raf || Math.abs(Math.log(ZA.zt / z)) < 0.01 || geoU(ZA.zt) <= 0) return;
+  const zt = ZA.zt, Wd = (vx1 - vx0) * z, Hd = (vy1 - vy0) * z, X0 = ZA.mx - ZA.cx / zt, Y0 = ZA.my - ZA.cy / zt, X1 = X0 + Wd / zt, Y1 = Y0 + Hd / zt;
+  TCH.tq = { L: tchLv(dpr * zt), f: UI.mapMode === 'pol' ? FSH : 1, f2: UI.mapMode !== 'pol' && fadeIn(zt, LADDER.detail) > 0.01, X0, Y0, X1, Y1 };
+  if (geoU(z) <= 0) { TCH.q.length = 0; tchWantT(); tchPump(); }   // ещё дальше порога: terrainLiveF не идёт — заказать здесь
+}
+function tchWantT() { const t = TCH.tq; if (!t) return; const CS = TCH.P / t.L, mx = (t.X0 + t.X1) / 2, my = (t.Y0 + t.Y1) / 2;
+  for (const f of t.f2 ? [t.f, 2] : [t.f])
+  for (let cy = Math.floor(t.Y0 / CS); cy <= Math.floor(t.Y1 / CS); cy++) for (let cx = Math.floor(t.X0 / CS); cx <= Math.floor(t.X1 / CS); cx++) { const key = t.L + ':' + f + ':' + cx + ':' + cy; if (!TCH.m.has(key) && !TCH.pend.has(key) && !TCH.q.some(q => q[5] === key)) TCH.q.push([5e4 + Math.hypot((cx + 0.5) * CS - mx, (cy + 0.5) * CS - my), t.L, f, cx, cy, key]); } }
 function terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, f, alpha, shade) {
   const u = geoU(z); if (u <= 0 || ICO.st !== 2 || TSP.st !== 2) return;
   tchSea();
-  const k = dpr * z, P = TCH.P, LV = TCH.LV,   /* отсев мелочи по масштабу отключён: деревья и кусты не появляются и не исчезают при приближении */ L = k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12, W2 = TCH.wst === 2;
+  const k = dpr * z, P = TCH.P, LV = TCH.LV,   /* отсев мелочи по масштабу отключён: деревья и кусты не появляются и не исчезают при приближении */ L = tchLv(k), W2 = TCH.wst === 2;
+  const now = performance.now(); if (f === 1 || shade) { if (TCH.lastL && TCH.lastL !== L) TCH.lvT = now; TCH.lastL = L; TCH.sub = 0; TCH.empty = 0; }   // AG2: смена ступени — новая проявляется за 250 мс
   ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.globalAlpha = Math.min(1, u * 8) * alpha;
   if (!shade) modelsDraw(ctx, vx0, vy0, vx1, vy1);   // модели (Афон) — земля под спрайтами, живьём (монастыри меняются по ходу игры)
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   const t0 = performance.now(), mx = (vx0 + vx1) / 2, my = (vy0 + vy1) / 2;
+  const ga = ctx.globalAlpha; let fading = false;
   const put = (Lq, fq, cx, cy, clip) => {   // вывести кусок ступени Lq; clip — прямоугольник экрана (подмена с другой ступени)
     const e = TCH.m.get(Lq + ':' + fq + ':' + cx + ':' + cy); if (!e) return false; e.use = ++TCH.use;
     const CS = P / Lq, sx = dpr * v.x + cx * CS * k, sy = dpr * v.y + cy * CS * k, sz = CS * k;
@@ -2033,30 +2092,36 @@ function terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, f, alpha, shade) {
       if (W2) want(L, f, cx, cy, d);
       else if (performance.now() - t0 < 12 || !TCH.m.size) TCH.m.set(key, tchBuild(L, f, cx, cy));
     }
-    if (put(L, f, cx, cy)) continue;
-    pending = true;
+    const e0 = TCH.m.get(key), fa = e0 ? (now - Math.max(e0.t0 || 0, TCH.lvT)) / TCH.FADE : 0;   // AG2: свежий кусок (или новая ступень) — поверх подмены, проявляясь
+    if (e0 && fa >= 1) { put(L, f, cx, cy); continue; }
+    if (!e0) pending = true; else fading = true;
     const sx = dpr * v.x + cx * CS * k, sy = dpr * v.y + cy * CS * k, clip = [Math.round(sx), Math.round(sy), Math.round(sx + CS * k) - Math.round(sx), Math.round(sy + CS * k) - Math.round(sy)];
+    const fw = e0 ? Math.max(0, fa * fa * (3 - 2 * fa)) : 0; ctx.globalAlpha = ga * (1 - fw);   // AG2: подмена уходит, кусок проявляется (без двойной светотени)
     let any = false;   // подмена: куски соседних ступеней (ближайшая первой), сколько есть
     for (const L2 of [...LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { if (L2 === L) continue;
       const C2 = P / L2, ya = Math.floor(cy * CS / C2), yb = Math.floor(((cy + 1) * CS - 1e-6) / C2), xa = Math.floor(cx * CS / C2), xb = Math.floor(((cx + 1) * CS - 1e-6) / C2);
       for (const f2 of [f]) { let got = 0; for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (put(L2, f2, x, y, clip)) got++; if (got) { any = true; break; } }
       if (any) break; }
-    if (!any && !shade) {   // нет ничего (AD2: в политической — ждём готовый серый кусок, без живой отрисовки) — участок дальней плитки (там рельеф и деревья уже впечатаны): одна копия вместо живой отрисовки
+    if (!any && shade) any = fbDraw(ctx, dpr, v, z, clip, ctx.globalAlpha);   // AG1: запасной слой светотени
+    if (!any && !shade) { any = true;   // нет ничего (AD2: в политической — ждём готовый серый кусок, без живой отрисовки) — участок дальней плитки (там рельеф и деревья уже впечатаны): одна копия вместо живой отрисовки
       const X0 = cx * CS, Y0 = cy * CS; if (true) {   // живьём — так же, как будет выглядеть готовый кусок (дальняя плитка давала «мигание» другой земли)
         ctx.save(); ctx.beginPath(); ctx.rect(clip[0], clip[1], clip[2], clip[3]); ctx.clip(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y);   // и плитки нет — живьём
         const g = ICO.sg, q = [];
         for (let gy = Math.floor((Y0 - 30) / ICO.CELL); gy <= Math.floor((Y0 + CS + 150) / ICO.CELL); gy++) for (let gx = Math.floor((X0 - 150) / ICO.CELL); gx <= Math.floor((X0 + CS + 150) / ICO.CELL); gx++) { const a = g.get(gy * ICO.cw + gx); if (a) for (const o of a) if (!o.lm && tchShow(o, f)) q.push(o); }
         q.sort((a, b) => a.y - b.y); for (const m of q) spriteDraw(ctx, m, k, X0, Y0, X0 + CS, Y0 + CS); ctx.restore(); }
     }
+    if (any) TCH.sub++; else TCH.empty++;
+    if (e0) { ctx.globalAlpha = ga * fw; put(L, f, cx, cy); } ctx.globalAlpha = ga;
   }
-  if (W2) {   // заранее: кольцо у краёв экрана и соседние ступени (на шаг ближе и дальше) для того же вида
+  if (W2) {   // заранее: целевое приближение (колесо), кольцо у краёв экрана и соседние ступени (на шаг ближе и дальше) для того же вида
+    if (TCH.tq && (TCH.tq.f === f || f === 2)) tchWantT();
     for (let cy = cy0 - 1; cy <= cy1 + 1; cy++) for (let cx = cx0 - 1; cx <= cx1 + 1; cx++) if (cy < cy0 || cy > cy1 || cx < cx0 || cx > cx1) want(L, f, cx, cy, 1e5 + Math.hypot((cx + 0.5) * CS - mx, (cy + 0.5) * CS - my));
     for (const L2 of LV) { if (L2 === L || Math.abs(Math.log2(L2 / L)) > 1.01) continue; const C2 = P / L2, f2 = f;
       for (let cy = Math.floor(vy0 / C2); cy <= Math.floor(vy1 / C2); cy++) for (let cx = Math.floor(vx0 / C2); cx <= Math.floor(vx1 / C2); cx++) want(L2, f2, cx, cy, 2e5 + Math.hypot((cx + 0.5) * C2 - mx, (cy + 0.5) * C2 - my)); }
     tchPump();   // AD3: очередь и заготовки не держат карту в перерисовке — только недостающие видимые куски
   }
   ctx.restore();
-  if (pending) scheduleVector();
+  if (pending || fading) scheduleVector();
   if (TCH.m.size > TCH.MAX) { const old = [...TCH.m.entries()].sort((a, b) => a[1].use - b[1].use).slice(0, TCH.m.size - TCH.MAX); for (const [kk, e] of old) { if (e.cv.close) e.cv.close(); TCH.m.delete(kk); } }
 }
 // Гладкая заливка держав вблизи: участок карты [X0..X1)×[Y0..Y1) в S раз подробнее. Для каждой «категории» (суша державы,
@@ -3096,7 +3161,7 @@ function perfPanel() {
   if (!p) { p = document.createElement('div'); p.id = 'perfp'; p.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:60;background:rgba(15,12,8,.88);color:#e8e0c8;font:12px/1.45 monospace;padding:6px 10px;border-radius:6px;pointer-events:none;white-space:pre'; document.body.appendChild(p); }
   const s = perfStats(), pad = (t, n) => (t + ' '.repeat(n)).slice(0, n);
   const L = Object.entries(s.lay).sort((a, b) => b[1].avg - a[1].avg).map(([k, q]) => `  ${pad(k, 22)} ${pad(q.avg.toFixed(1), 5)} ${q.max.toFixed(1)}`).join('\n');
-  p.textContent = `кадров/с        ${s.fps}  (кадр ср ${s.avgFrame} мс)\nдолгий кадр 10с ${s.maxFrame} мс\nигровой день    ${s.dayMs} мс (макс ${s.dayMax})\nщелчок (выбор)  ${s.selMs} мс (макс ${s.selMax})\nперерисовка UI  ${s.uiMs} мс\nсохранение      ${s.save} мс\nпамять JS       ${s.memMB == null ? '—' : s.memMB + ' МБ'}\nдеревьев в кадре ${s.trees}\nслои за 10 с, мс/кадр: ср  худш.\n${L || '  —'}`;
+  p.textContent = `кадров/с        ${s.fps}  (кадр ср ${s.avgFrame} мс)\nдолгий кадр 10с ${s.maxFrame} мс\nигровой день    ${s.dayMs} мс (макс ${s.dayMax})\nщелчок (выбор)  ${s.selMs} мс (макс ${s.selMax})\nперерисовка UI  ${s.uiMs} мс\nсохранение      ${s.save} мс\nпамять JS       ${s.memMB == null ? '—' : s.memMB + ' МБ'}\nдеревьев в кадре ${s.trees}\nкусков ждёт     ${TCH.q.length + TCH.pend.size}\nпоказано подменой ${TCH.sub}\nпусто           ${TCH.empty}\nслои за 10 с, мс/кадр: ср  худш.\n${L || '  —'}`;
 }
 if (!HEADLESS) requestAnimationFrame(perfFrame);
 UI.speed = 0; UI.autoPause = true;
