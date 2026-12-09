@@ -1066,24 +1066,56 @@ function polBorders(ctx, z, vx0, vy0, vx1, vy1, pa) {   // W3: граница д
   ctx.setLineDash([4 / z, 3 / z]); ctx.strokeStyle = 'rgba(40,30,25,.85)'; ctx.lineWidth = Math.max(1.3, lw * 0.6) / z; ctx.stroke(dash); ctx.setLineDash([]);
   ctx.restore();
 }
+// AD6: берег и границы — тем же стилем, что и раньше вживую; рисуются только в готовый слой (viewLayer)
+function borStrokes(ctx, z, vx0, vy0, vx1, vy1) {
+    const M = MAPINFO;
+    const far = z * M.W / 4000 < 0.55;
+    const stroke = (list, color, px) => {
+      ctx.beginPath();
+      for (const g of list) {
+        if (g.x1 < vx0 || g.x0 > vx1 || g.y1 < vy0 || g.y0 > vy1) continue;
+        const q = g.pts; ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]);
+      }
+      ctx.strokeStyle = color; ctx.lineWidth = px / z; ctx.stroke();
+    };
+    const C = VEC.cls, pa = polA();
+    const CO = coastLines() || C.c;   // берег — по видимому контуру суши (coast.json), до загрузки — по политической карте
+    if (pa > 0.5) stroke(CO, 'rgba(18,52,82,0.85)', 1);   // Y4: политическая — берег и озёра 1 px, тёмный тон воды (жирная тёмная — только граница держав)
+    else { stroke(CO, 'rgba(150,170,190,.28)', 3.2); stroke(CO, 'rgba(30,40,45,0.65)', 2.0); }   // P4: береговая линия поверх объектов (#1e282d, 65 %, 2 px)
+    if (pa > 0.5) { stroke(C.r.concat(C.rr || []), 'rgba(255,250,240,.35)', 1); }   // W3: политическая — границы провинций 1 px, светлые, 35 %; земли — без границ
+    else {
+      if (!far) { ctx.globalAlpha = 0.3 + 0.7 * clamp((z - 0.8) / 0.5, 0, 1); stroke(C.p, 'rgba(255,255,255,.42)', 0.8); ctx.globalAlpha = 1; }   // Л3: границы земель — в полную силу с уровня провинций
+      stroke(C.r, 'rgba(40,28,40,.75)', 1.4);
+    }
+    stroke(pa > 0.5 ? C.e.filter(edgeIsZone) : C.e, 'rgba(18,12,18,.95)', 2.2);   // Y4: в политической береговые куски -2 не рисуем (берег — тонкой линией)
+    if (pa < 1 && SBORDER[UI.sborder]) { ctx.globalAlpha = 1 - pa; stroke(C.s, SBORDER[UI.sborder], 2.6); ctx.globalAlpha = 1; }
+   // политическая: граница — линия в цвете каждой державы (затемнённом), без чёрного контура
+    // U4: перевал — сторожевая башня у дороги (passTowersDraw), пунктир и щит убраны (сведения — в подсказке)
+}
 // AD5: границы держав — готовый слой на вид с запасом ¼ экрана с каждой стороны. Сотни широких полупрозрачных контуров
 // строятся заново только при выходе за запас, смене владельцев или масштаба (во время приближения — растянутый старый слой)
-const POLB = { cv: null, X0: 0, Y0: 0, X1: 0, Y1: 0, z: 0, sig: '', dpr: 0 };
-function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) {
-  const sig = POLF.sig || (G.prov || []).join(','), moving = performance.now() - (UI.lastMove || 0) < 140, c = POLB;
+const POLB = {}, BORL = {};
+// готовый слой поверх карты: на вид с запасом ¼ экрана с каждой стороны или, если вся карта в этом масштабе не больше 4096 px, — на всю карту.
+// Пересборка — при выходе за запас, смене подписи (владельцы, режим) или масштаба; во время приближения — растянутый старый слой, точный — после остановки
+function viewLayer(c, sig, ctx, z, dpr, v, vx0, vy0, vx1, vy1, draw) {
+  const M = MAPINFO, moving = performance.now() - (UI.lastMove || 0) < 140;
   const inside = c.cv && vx0 >= c.X0 && vy0 >= c.Y0 && vx1 <= c.X1 && vy1 <= c.Y1 && c.sig === sig && c.dpr === dpr;
   const zOk = c.z === z || (moving && z / c.z > 0.7 && z / c.z < 1.4);
   if (!(inside && zOk)) {
-    const mx = (vx1 - vx0) * 0.25, my = (vy1 - vy0) * 0.25, X0 = vx0 - mx, Y0 = vy0 - my, X1 = vx1 + mx, Y1 = vy1 + my;
+    let X0, Y0, X1, Y1;
+    if (M.W * z * dpr <= 4096 && M.H * z * dpr <= 4096) { X0 = 0; Y0 = 0; X1 = M.W; Y1 = M.H; }
+    else { const mx = (vx1 - vx0) * 0.25, my = (vy1 - vy0) * 0.25; X0 = vx0 - mx; Y0 = vy0 - my; X1 = vx1 + mx; Y1 = vy1 + my; }
     const w = Math.ceil((X1 - X0) * z * dpr), h = Math.ceil((Y1 - Y0) * z * dpr);
     const cv = c.cv || (c.cv = document.createElement('canvas')); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h); x.setTransform(dpr * z, 0, 0, dpr * z, -X0 * z * dpr, -Y0 * z * dpr);
-    polBorders(x, z, X0, Y0, X1, Y1, 1); Object.assign(c, { X0, Y0, X1, Y1, z, sig, dpr });
+    x.lineJoin = 'round'; x.lineCap = 'butt'; x.globalAlpha = 1;
+    draw(x, z, X0, Y0, X1, Y1); Object.assign(c, { X0, Y0, X1, Y1, z, sig, dpr }); c.nb = (c.nb || 0) + 1;
   } else if (c.z !== z) clearTimeout(c.t), c.t = setTimeout(scheduleVector, 160);   // после остановки — пересобрать в точном масштабе
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   const k = z * dpr; ctx.drawImage(c.cv, Math.round(dpr * v.x + c.X0 * k), Math.round(dpr * v.y + c.Y0 * k), c.cv.width * z / c.z, c.cv.height * z / c.z);
   ctx.restore();
 }
+function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) { viewLayer(POLB, POLF.sig || (G.prov || []).join(','), ctx, z, dpr, v, vx0, vy0, vx1, vy1, (x, z, X0, Y0, X1, Y1) => polBorders(x, z, X0, Y0, X1, Y1, 1)); }
 // Y5: политическая — горы без белого: светотень в тоне заливки (серая копия ×0,8, умножение, 50 %)
 function polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {   // Y5: модель Афона в политической — под заливкой (закрашена, как земля), горы — светотенью поверх
   const u = geoU(z); if (u <= 0 || ICO.st !== 2 || TSP.st !== 2) return; const k = dpr * z;
@@ -1151,6 +1183,7 @@ function polTex() {
     // AD2: один слой обычного наложения вместо трёх («насыщенность» 0,65 → «экран» 0,19 → цвет 0,46): итог прежней тройки
     // 0,10 + 0,44·земля + 0,46·цвет ≈ 0,4·земля + 0,6·(0,17 + 0,77·цвет). Отличие: земля под заливкой не обесцвечивается (оттенок рельефа чуть виднее)
     col: mk((d, q, o) => { const c = cols[o]; d[q] = Math.min(255, 43 + 0.772 * c[0]); d[q + 1] = Math.min(255, 43 + 0.772 * c[1]); d[q + 2] = Math.min(255, 43 + 0.772 * c[2]); d[q + 3] = 153; }) };
+  if (typeof createImageBitmap === 'function') createImageBitmap(tx.col).then(bm => { if (POLF.tx === tx) { tx.col = bm; scheduleVector(); } }).catch(() => {});   // AD6: готовая текстура в видеопамяти
   return POLF.tx = tx;
 }
 function polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -1357,21 +1390,28 @@ function settleSeat() {   // главное поселение региона �
   RIVS.sz.forEach((q, i) => { if (!q || q.built === false) return; const rg = MAPINFO.provs[q.prov] && MAPINFO.provs[q.prov][0]; if (rg == null || rg < 0) return; const sc = q.area + (q.kind === 'город' ? 1 : 0); if (!best[rg] || sc > best[rg][0]) best[rg] = [sc, i]; });
   return RIVS.seat = new Set(Object.values(best).map(b => b[1]));
 }
-function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {   // AD6: контуры застройки, модели и значки — готовый слой (меняются только с ходом игры); таблички — живьём
   if (RIVS.st !== 2 || !RIVS.sz || TSP.st !== 2) return;
+  let h = RIVS.sz.length; for (const q of RIVS.sz) if (q) h = (h * 31 + (q.level | 0) * 8 + (q.walls ? 4 : 0) + (q.built === false ? 2 : 0) + (q.area | 0)) | 0;
+  viewLayer(SETL, h + '|' + dpr, ctx, z, dpr, v, vx0, vy0, vx1, vy1, (x, zz, X0, Y0, X1, Y1) => settleDraw0(x, X0, Y0, X1, Y1, zz, dpr, { x: -X0 * zz, y: -Y0 * zz }, 1));
+  settleDraw0(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 2);
+}
+const SETL = {};
+function settleDraw0(ctx, vx0, vy0, vx1, vy1, z, dpr, v, pass) {   // pass 1 — только рисунок (в слой), 2 — только таблички
   const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, A = TSP.atlas, Sm = TSP.sets.athos_monasteries, Sk = TSP.sets.athos_karyes, seat = settleSeat();
   ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   const big = z >= 4, plates = [];
   RIVS.sz.forEach((q, i) => {
     if (!q) return;
     if (q.built === false) {   // место под поселение: едва заметный пунктирный контур зоны (с 4×)
-      if (!big || q.c[0] < vx0 - 30 || q.c[0] > vx1 + 30 || q.c[1] < vy0 - 30 || q.c[1] > vy1 + 30) return;
+      if (pass === 2 || !big || q.c[0] < vx0 - 30 || q.c[0] > vx1 + 30 || q.c[1] < vy0 - 30 || q.c[1] > vy1 + 30) return;
       ctx.setTransform(k, 0, 0, k, ox, oy); ctx.setLineDash([3 * dpr / k, 3 * dpr / k]); ctx.strokeStyle = 'rgba(70,52,32,0.38)'; ctx.lineWidth = 1 * dpr / k; for (const P of q.P) ctx.stroke(P); ctx.setLineDash([]); ctx.setTransform(1, 0, 0, 1, 0, 0); return;
     }
     const st = RIVS.st5[i]; if (!st) return; const [cx, cy] = q.c;
     if (cx < vx0 - 30 || cx > vx1 + 30 || cy < vy0 - 30 || cy > vy1 + 30) return;
     const major = q.kind === 'город' ? q.level >= 1 : q.level >= 2;
-    if (big) {
+    if (pass === 2) {}
+    else if (big) {
       ctx.setTransform(k, 0, 0, k, ox, oy);
       ctx.fillStyle = 'rgba(176,152,108,0.55)'; for (const P of q.P) ctx.fill(P);   // земля застройки
       if (q.walls) { ctx.strokeStyle = 'rgba(58,44,30,0.95)'; ctx.lineWidth = Math.max(2.2, 0.5 * k) / k; for (const P of q.P) ctx.stroke(P);
@@ -1389,10 +1429,10 @@ function settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       ctx.beginPath(); if (q.kind === 'крепость') ctx.rect(X - sz * 0.6, Y - sz, sz * 1.2, sz); else if (q.kind === 'монастырь') { ctx.moveTo(X - sz * 0.6, Y); ctx.lineTo(X, Y - sz * 1.1); ctx.lineTo(X + sz * 0.6, Y); ctx.closePath(); } else { ctx.moveTo(X - sz * 0.6, Y); ctx.lineTo(X - sz * 0.6, Y - sz * 0.55); ctx.lineTo(X, Y - sz); ctx.lineTo(X + sz * 0.6, Y - sz * 0.55); ctx.lineTo(X + sz * 0.6, Y); ctx.closePath(); }
       ctx.fill(); ctx.stroke();
     }
-    if (z >= LADDER.plate * 0.9 && (z >= 4 || major || seat.has(i))) plates.push([i, q, st]);   // W1: с 3× (переход 2,7–3,3×) — таблички крупных и главных поселений регионов, ≥ 4× — всех
+    if (pass !== 1 && z >= LADDER.plate * 0.9 && (z >= 4 || major || seat.has(i))) plates.push([i, q, st]);   // W1: с 3× (переход 2,7–3,3×) — таблички крупных и главных поселений регионов, ≥ 4× — всех
   });
   // U6: таблички — одна на поселение: название, уровень, флаг владельца; у главного поселения региона — гарнизон и войска в городе (внутри таблички).
-  ctx.restore(); RIVS.hits = []; RIVS.hitsV = { x: v.x, y: v.y, z, n: (RIVS.hitsV ? RIVS.hitsV.n : 0) + 1 };
+  ctx.restore(); if (pass === 1) return; RIVS.hits = []; RIVS.hitsV = { x: v.x, y: v.y, z, n: (RIVS.hitsV ? RIVS.hitsV.n : 0) + 1 };
   if (z < LADDER.plate * 0.9) return;   // W1: таблички — с 3×
   RIVS.platesFn = () => {   // таблички — последним слоем (после границ, берега и башен), иначе линии перечёркивают текст
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.globalAlpha = fadeIn(z, LADDER.plate);
@@ -1453,7 +1493,7 @@ function settleArmies() {
 //   Подписей земель нет нигде.
 // W2: подписи внутри границ — по буквам (mklabelsfit.py → MAPINFO.lfit): у каждой буквы позиция, угол и высота в px карты, игра масштабирует.
 //   Держава сверяется с текущими владениями (sig) и названием; изменившиеся пересчитываются здесь тем же способом (lfitCalc).
-const LADDER = { st: [0, 1.6], pv: [1.6, 5], plate: 3, detail: 5 };
+const LADDER = { st: [0, 1.6], pv: [1.6, 1e9], plate: 3, detail: 5 };   // названия провинций — с 1,6× и до самого большого приближения
 const smooth01 = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const fadeIn = (z, b) => b <= 0 ? 1 : smooth01((z - b * 0.9) / (b * 0.2)), fadeOut = (z, b) => 1 - fadeIn(z, b);
 const LBLR = { st: { font: '700', mn: 3, mx: 30, cap: 30 }, pv: { font: '400', mn: 3, mx: 10.5, bold: 0.045, cap: 18 } };   // Y1: cap — потолок высоты буквы на экране (px)   // X3: державы — до 30 px карты; Y4: провинции — до 10,5 px (+17 %), чуть толще (обводка цветом букв 4,5 % кегля)
@@ -2137,39 +2177,7 @@ function paintVector() {
   if (TSP.st === 2 && z * dpr >= 1.2 && !(geoU(z) > 0)) { ctx.save(); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); modelsDraw(ctx, vx0, vy0, vx1, vy1, false); ctx.restore(); }   // монастыри Афона — и издали, и на политической карте (модель уже запечена в плитки)
   ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y);
   ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
-  // границы
-  const moving = performance.now() - (UI.lastMove || 0) < 140;
-  if (VEC.cls && (z < 0.6 || (moving && z < 1.1)) && vecCache()) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const t = VEC.cache, k = t.width / M.W;
-    ctx.drawImage(t, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dx0, dy0, dx1 - dx0, dy1 - dy0);
-    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y);
-    if (moving) clearTimeout(VEC.settle), VEC.settle = setTimeout(scheduleVector, 160);
-
-  } else if (VEC.cls) {
-    const far = z * M.W / 4000 < 0.55;
-    const stroke = (list, color, px) => {
-      ctx.beginPath();
-      for (const g of list) {
-        if (g.x1 < vx0 || g.x0 > vx1 || g.y1 < vy0 || g.y0 > vy1) continue;
-        const q = g.pts; ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]);
-      }
-      ctx.strokeStyle = color; ctx.lineWidth = px / z; ctx.stroke();
-    };
-    const C = VEC.cls, pa = polA();
-    const CO = coastLines() || C.c;   // берег — по видимому контуру суши (coast.json), до загрузки — по политической карте
-    if (pa > 0.5) stroke(CO, 'rgba(18,52,82,0.85)', 1);   // Y4: политическая — берег и озёра 1 px, тёмный тон воды (жирная тёмная — только граница держав)
-    else { stroke(CO, 'rgba(150,170,190,.28)', 3.2); stroke(CO, 'rgba(30,40,45,0.65)', 2.0); }   // P4: береговая линия поверх объектов (#1e282d, 65 %, 2 px)
-    if (pa > 0.5) { stroke(C.r.concat(C.rr || []), 'rgba(255,250,240,.35)', 1); }   // W3: политическая — границы провинций 1 px, светлые, 35 %; земли — без границ
-    else {
-      if (!far) { ctx.globalAlpha = 0.3 + 0.7 * clamp((z - 0.8) / 0.5, 0, 1); stroke(C.p, 'rgba(255,255,255,.42)', 0.8); ctx.globalAlpha = 1; }   // Л3: границы земель — в полную силу с уровня провинций
-      stroke(C.r, 'rgba(40,28,40,.75)', 1.4);
-    }
-    stroke(pa > 0.5 ? C.e.filter(edgeIsZone) : C.e, 'rgba(18,12,18,.95)', 2.2);   // Y4: в политической береговые куски -2 не рисуем (берег — тонкой линией)
-    if (pa < 1 && SBORDER[UI.sborder]) { ctx.globalAlpha = 1 - pa; stroke(C.s, SBORDER[UI.sborder], 2.6); ctx.globalAlpha = 1; }
-   // политическая: граница — линия в цвете каждой державы (затемнённом), без чёрного контура
-    // U4: перевал — сторожевая башня у дороги (passTowersDraw), пунктир и щит убраны (сведения — в подсказке)
-  }
+  if (VEC.cls) viewLayer(BORL, VEC.key + '|' + UI.mapMode + '|' + UI.sborder + '|' + (VEC.coast ? 1 : 0) + '|' + (PIX.outer ? 1 : 0), ctx, z, dpr, v, vx0, vy0, vx1, vy1, borStrokes);   // AD6: берег и границы — один готовый слой в точном стиле (не подменяется при движении)
   PM('карта: дороги, границы');
   passTowersDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // уникальные горы вблизи — поверх границ (границы под ними)
