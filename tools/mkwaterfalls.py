@@ -1,0 +1,146 @@
+# AE: водопады — уникальные куски рельефа у рек (после mkterrain_sprites.py; повторный запуск безопасен).
+# Правило (AE2): в радиусе ~15 px карты от точки найти место, где нарисованная река (../rivers.json) касается горы (спрайты massif_/sum_/
+#   lego_summit); водопад заменяет эту гору, его сток — на реке. Реки рядом нет или касания нет — не ставить (запись в отчёт).
+#   Река уходит вверх по экрану — не ставить. Сток куска уходит не в ту сторону, что река, — зеркально.
+# Вид (AE3): ширина 20 px (Крка 28, Эдесса 26); подкраска под тон земли — как у уникальных гор (tintCanvas в игре); белое в воде ×0,87.
+# Особые места: Эдесса — по городу (терраса под значком, струи на 10–15 px южнее), Крка — на реке среди равнины, рядом 3 холма.
+# Входы: ../terrain_sprites.json, ../rivers.json, umap/tclass.npy, куски водопадов (каталог в аргументе, по умолчанию terrain_art/waterfalls)
+# Выходы: ../waterfalls.webp (атлас кусков, 8 точек на px карты), ../terrain_sprites.json (sets wf_*, landmarks с wf: 1, убранные горы — wfRemoved)
+# Запуск: python3 -I mkwaterfalls.py [каталог с wf_*.png]
+import os, sys, json
+import numpy as np
+from PIL import Image
+SP = os.path.dirname(os.path.abspath(__file__)) + '/'
+OUT = SP + '..'
+SRC = sys.argv[1] if len(sys.argv) > 1 else SP + 'terrain_art/waterfalls'
+K = 8   # точек атласа на px карты
+PLACES = [   # ключ, имя, точка, кусок, ширина, куда течёт сток в куске (−1 влево, +1 вправо), справка
+    ('edessa', 'Водопады Эдессы', (1432, 1029), 'wf_edessa_plateau', 26, -1, 'Город на уступе плато: вода реки Эдессы срывается вниз несколькими струями.'),
+    ('krka', 'Водопады Крки', (610, 623), 'wf_krka', 28, -1, 'Травертиновые ступени реки Крки у Скрадина.'),
+    ('afka', 'Афка', (3306, 1939), 'wf_afka', 20, 1, 'Грот в горах Ливана, где начинается река Адонис (Нахр-Ибрахим).'),
+    ('banias', 'Баниас', (3279, 2050), 'wf_dry_1', 20, -1, 'Исток Иордана у подножия Ермона; древний Панеас.'),
+    ('tortum', 'Тортумский водопад', (4087, 1047), 'wf_green_2', 20, -1, 'Водопад на реке Тортум в горах Тао.'),
+    ('manavgat', 'Манавгат', (2704, 1569), 'wf_dry_3', 20, -1, 'Каскады реки Манавгат на юге Анатолии.'),
+]
+R_SEARCH, R_MAX = 15, 25
+MTN = ('massif_', 'sum_', 'lego_summit')
+J = json.load(open(OUT + '/terrain_sprites.json'))
+# повторный запуск: вернуть убранное прежде, снять прежние водопады
+items, dk = J['items'], J.get('dk', '')
+for i, it, c in sorted(J.get('wfRemoved', []), key=lambda t: t[0]):
+    items.insert(i, it); dk = dk[:i] + c + dk[i:]
+for it in J.get('wfAdded', []):
+    if it in items: i = items.index(it); items.pop(i); dk = dk[:i] + dk[i + 1:]
+J['landmarks'] = [l for l in J['landmarks'] if not l.get('wf')]
+J['sets'] = {k: v for k, v in J['sets'].items() if not k.startswith('wf_')}
+E = json.load(open(OUT + '/rivers.json'))['edges']
+ENDS = {(round(e['p'][-2], 1), round(e['p'][-1], 1)) for e in E}
+TC = np.load(SP + 'umap/tclass.npy')
+from scipy import ndimage as nd
+_B = np.asarray(Image.open(OUT + '/ids.png').convert('RGB'))[..., 2]; MASK = nd.binary_dilation(_B > 200, iterations=2)   # горы/хребты карты (синий > 200), +2 px
+
+def river_pts():   # точки рек через ~1 px: (x, y, ребро, параметр по ребру)
+    out = []
+    for ei, e in enumerate(E):
+        p = np.array(e['p'], float).reshape(-1, 2)
+        for i in range(len(p) - 1):
+            n = max(1, int(np.ceil(np.hypot(*(p[i + 1] - p[i])))))
+            for t in range(n): q = p[i] + (p[i + 1] - p[i]) * t / n; out.append((q[0], q[1], ei, i + t / n))
+    return np.array(out)
+RP = river_pts()
+def downstream(ei, s, L=12.0):   # направление реки вниз по течению от точки (ребро ei, параметр s) на L px
+    p = np.array(E[ei]['p'], float).reshape(-1, 2); i = int(s); q0 = p[i] + (p[min(i + 1, len(p) - 1)] - p[i]) * (s - i)
+    pts = [q0] + [p[j] for j in range(i + 1, len(p))]
+    if len(pts) < 3:   # продолжение — следующее ребро из конца этого
+        end = (round(p[-1][0], 1), round(p[-1][1], 1)); nx = next((f for f in E if (round(f['p'][0], 1), round(f['p'][1], 1)) == end), None)
+        if nx: pts += [np.array(nx['p'][k:k + 2], float) for k in range(2, len(nx['p']), 2)]
+    acc, last = 0.0, q0
+    for q in pts[1:]:
+        acc += np.hypot(*(q - last)); last = q
+        if acc >= L: break
+    v = last - q0; return v / (np.hypot(*v) + 1e-9)
+
+def sprite(name, w, flip):   # кусок: зеркало, приглушить белое в воде, масштаб; сток (доля ширины и высоты)
+    im = Image.open(f'{SRC}/{name}.png').convert('RGBA')
+    if flip: im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    bb = im.getchannel('A').point(lambda v: 255 if v > 20 else 0).getbbox(); im = im.crop(bb)
+    a = np.asarray(im).astype(np.float32); rgb = a[..., :3] / 255; al = a[..., 3] / 255
+    lum = rgb @ np.array([0.3, 0.59, 0.11]); mx, mn = rgb.max(-1), rgb.min(-1); sat = (mx - mn) / (mx + 1e-4)
+    water = (lum > 0.6) & (sat < 0.28) & (rgb[..., 2] >= rgb[..., 0] - 0.03) & (al > 0.5)
+    wk = np.clip((lum - 0.6) / 0.2, 0, 1) * water
+    a[..., :3] *= (1 - 0.13 * wk)[..., None]   # белое в воде — на 13 % темнее
+    ys, xs = np.nonzero(water); h_ = a.shape[0]
+    if len(ys):
+        lo = ys >= np.percentile(ys, 90); ex, ey = xs[lo].mean() / a.shape[1], np.percentile(ys[lo], 70) / h_
+    else: ex, ey = 0.5, 0.9
+    out = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGBA')
+    W_ = int(round(w * K)); out = out.resize((W_, int(round(out.height * W_ / out.width))), Image.LANCZOS)
+    return out, float(ex), float(ey)
+
+def tone_near(x, y, pref=MTN):
+    c = [(np.hypot(it[2] - x, it[3] - y), it) for it in items if it[0].startswith(pref)] or [(np.hypot(it[2] - x, it[3] - y), it) for it in items]
+    it = min(c, key=lambda t: t[0])[1]; return (it[6] if len(it) > 6 and it[6] is not None else -1) & 15
+
+rep, sheet, removed, added = [], [], [], []
+for key, nm, (px, py), spr, w, sdir, info in PLACES:
+    near = RP[np.hypot(RP[:, 0] - px, RP[:, 1] - py) <= R_MAX]
+    mt = [(i, it) for i, it in enumerate(items) if it[0].startswith(MTN) and np.hypot(it[2] - px, it[3] - py) <= R_MAX + 25]
+    foot, rem, how, vdir = None, None, '', None
+    if key == 'edessa':   # по городу: терраса под значком, струи южнее; сток — к реке на востоке
+        RE = RP[RP[:, 0] > px]; rd = RE[np.argmin(np.hypot(RE[:, 0] - px, RE[:, 1] - py))]; v = np.array([rd[0] - px, max(0.0, rd[1] - py)]); vdir = v / np.hypot(*v)   # ТЗ: вода — к реке на востоке
+        foot = (px, py + 13); how = f'по городу (+13 px к югу); ближайшая нарисованная река — {np.hypot(rd[0]-px, rd[1]-py):.0f} px к {"востоку" if v[0] > 0 else "западу"}'
+        m2 = [(np.hypot(it[2] - foot[0], it[3] - foot[1]), i) for i, it in mt]; rem = min(m2)[1] if m2 and min(m2)[0] < 14 else None
+    elif key == 'krka':   # равнина: на реке, ближайшая к точке
+        if len(near):
+            j_ = np.argmin(np.hypot(near[:, 0] - px, near[:, 1] - py)); r_ = near[j_]; foot = (r_[0], r_[1]); vdir = downstream(int(r_[2]), r_[3]); how = 'на реке (равнина, + 3 холма)'
+    else:
+        best = None
+        for R_ in (R_SEARCH, R_MAX):
+            cand = near[np.hypot(near[:, 0] - px, near[:, 1] - py) <= R_]
+            for r_ in cand:   # касание: точка реки у подножия спрайта горы (|dx| ≤ 0,45 w, от 0,3 w выше подошвы до 4 px ниже) или у горы карты
+                inm = bool(MASK[int(r_[1]), int(r_[0])])
+                for i, it in mt:
+                    dx, dy = r_[0] - it[2], r_[1] - it[3]; d = np.hypot(dx, dy)
+                    if (abs(dx) <= 0.45 * it[4] and -0.3 * it[4] <= dy <= 4) or (inm and d <= 0.6 * it[4] + 6):
+                        sc = np.hypot(r_[0] - px, r_[1] - py) + d * 0.3
+                        if best is None or sc < best[0]: best = (sc, r_, i, d)
+            if best: break
+        if best:
+            _, r_, rem, d = best; foot = (r_[0], r_[1]); vdir = downstream(int(r_[2]), r_[3])
+            how = f'река касается горы {items[rem][0]} ({d:.1f} px от её подошвы), {np.hypot(r_[0]-px, r_[1]-py):.1f} px от точки' + (' — дальше 15 px' if np.hypot(r_[0]-px, r_[1]-py) > R_SEARCH else '')
+    if foot is None:
+        rep.append((nm, 'не поставлен', f'нет касания реки и горы в {R_MAX} px (рек рядом: {len(near)} точек, гор: {len(mt)})')); continue
+    if vdir[1] < 0 and abs(vdir[1]) > abs(vdir[0]):
+        rep.append((nm, 'не поставлен', f'река уходит вверх по экрану (направление {vdir[0]:+.2f}, {vdir[1]:+.2f}); {how}')); continue
+    flip = (np.sign(vdir[0]) or sdir) != sdir
+    im, ex, ey = sprite(spr, w, flip)
+    h = im.height / K; x0 = foot[0] - ex * w; mx_, my_ = x0 + w / 2, foot[1]
+    tone = items[rem][6] & 15 if rem is not None and len(items[rem]) > 6 and items[rem][6] is not None else tone_near(*foot)
+    if rem is not None: removed.append(rem)
+    # деревья и мелочь под куском — убрать (кусок рисуется поверх, но верхушки торчали бы)
+    for i, it in enumerate(items):
+        if i in removed: continue
+        if it[0].startswith(('tree_', 'lego_rock')) and x0 + w * 0.1 < it[2] < x0 + w * 0.9 and foot[1] - h * ey * 0.9 < it[3] < foot[1] + h * (1 - ey) * 0.6: removed.append(i)
+    sheet.append((key, im, ey, flip))
+    tcl = TC[int(foot[1]) - 6:int(foot[1]) + 1, int(x0):int(x0 + w)]; imp = float(((tcl & 12) > 0).mean())
+    J['landmarks'].append({'set': 'wf_' + key, 'name': nm, 'x': round(float(mx_), 1), 'y': round(float(my_), 1), 'w': float(w), 'anchor': round(ey, 3), 'info': info, 'obj': None, 'tone': int(tone), 'wf': 1, 'flip': int(flip)})
+    if key == 'krka':   # 3 холма вокруг: подножие справа и слева, третий позади
+        hl = next(it for it in items if it[0] == 'lego_hill')
+        for hx, hy, s in ((foot[0] - 0.6 * w, foot[1] - 3, 1.0), (foot[0] + 0.6 * w, foot[1] - 2, 1.1), (foot[0] + 0.15 * w, foot[1] - h * ey * 0.85, 0.9)):
+            added.append(['lego_hill', hl[1], round(float(hx), 1), round(float(hy), 1), round(14.0 * s, 1), hl[5], int(tone)])
+    rep.append((nm, 'поставлен', f'{how}; сток {"зеркально" if flip else "как в куске"} (река {vdir[0]:+.2f}, {vdir[1]:+.2f}); ширина {w} px; тон {tone}; заменено гор: {1 if rem is not None and items[rem][0].startswith(MTN) else 0}; под стоком непроходимо/горы: {imp:.0%}'))
+# атлас
+Wa = max(im.width for _, im, _, _ in sheet) if sheet else 1; Ha = sum(im.height + 2 for _, im, _, _ in sheet) if sheet else 1
+AT = Image.new('RGBA', (Wa, Ha), (0, 0, 0, 0)); y = 0
+for key, im, ey, flip in sheet:
+    AT.paste(im, (0, y)); J['sets']['wf_' + key] = {'anchor': round(ey, 3), 'r': [[0, y, im.width, im.height]], 'kind': 'landmark', 'src': 'wf', 'tint': [0.15, 0.6]}; y += im.height + 2
+AT.save(OUT + '/waterfalls.webp', lossless=True, quality=100, method=6); J['wf'] = 'waterfalls.webp'
+# убрать горы и деревья (с dk); добавить холмы
+removed = sorted(set(removed)); J['wfRemoved'] = [[i, items[i], dk[i] if i < len(dk) else '0'] for i in removed]
+for i in reversed(removed): items.pop(i); dk = dk[:i] + dk[i + 1:]
+for n_ in added:
+    i = len(items); items.append(n_); dk = dk[:i] + '0' + dk[i:]
+J['wfAdded'] = added; J['items'], J['dk'] = items, dk
+json.dump(J, open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+for r in rep: print(' | '.join(r))
+print('атлас', AT.size, os.path.getsize(OUT + '/waterfalls.webp'), 'байт; убрано спрайтов', len(removed), '; холмов', len(added))
