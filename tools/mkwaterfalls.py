@@ -31,10 +31,13 @@ MTN = ('massif_', 'sum_', 'lego_summit')
 J = json.load(open(OUT + '/terrain_sprites.json'))
 # повторный запуск: вернуть убранное прежде, снять прежние водопады
 items, dk = J['items'], J.get('dk', '')
-for i, it, c in sorted(J.get('wfRemoved', []), key=lambda t: t[0]):
-    items.insert(i, it); dk = dk[:i] + c + dk[i:]
+bf = [False] * len(items)   # «band» (номера спрайтов в полосе за краем) — флагом на спрайт, сдвигается вместе с items и dk
+for i in J.get('band', []):
+    if i < len(bf): bf[i] = True
+for i, it, c, *b_ in sorted(J.get('wfRemoved', []), key=lambda t: t[0]):
+    items.insert(i, it); dk = dk[:i] + c + dk[i:]; bf.insert(i, bool(b_ and b_[0]))
 for it in J.get('wfAdded', []):
-    if it in items: i = items.index(it); items.pop(i); dk = dk[:i] + dk[i + 1:]
+    if it in items: i = items.index(it); items.pop(i); dk = dk[:i] + dk[i + 1:]; bf.pop(i)
 J['landmarks'] = [l for l in J['landmarks'] if not l.get('wf')]
 J['sets'] = {k: v for k, v in J['sets'].items() if not k.startswith('wf_')}
 RJ = json.load(open(OUT + '/rivers.json')); RJ['edges'] = [e for e in RJ['edges'] if not e.get('wf')]; E = RJ['edges']   # повторный запуск: снять прежний ручей
@@ -175,11 +178,11 @@ for key, im, ey, flip, mk in sheet:
 AT.save(OUT + '/waterfalls.webp', lossless=True, quality=100, method=6); J['wf'] = 'waterfalls.webp'
 AM.save(OUT + '/waterfalls_mask.webp', lossless=True, quality=100, method=6); J['wfm'] = 'waterfalls_mask.webp'   # та же раскладка, что у атласа
 # убрать горы и деревья (с dk); добавить холмы
-removed = sorted(set(removed)); J['wfRemoved'] = [[i, items[i], dk[i] if i < len(dk) else '0'] for i in removed]
-for i in reversed(removed): items.pop(i); dk = dk[:i] + dk[i + 1:]
+removed = sorted(set(removed)); J['wfRemoved'] = [[i, items[i], dk[i] if i < len(dk) else '0', int(bf[i])] for i in removed]
+for i in reversed(removed): items.pop(i); dk = dk[:i] + dk[i + 1:]; bf.pop(i)
 for n_ in added:
-    i = len(items); items.append(n_); dk = dk[:i] + '0' + dk[i:]
-J['wfAdded'] = added; J['items'], J['dk'] = items, dk
+    i = len(items); items.append(n_); dk = dk[:i] + '0' + dk[i:]; bf.append(False)
+J['wfAdded'] = added; J['items'], J['dk'] = items, dk; J['band'] = [i for i, b in enumerate(bf) if b]
 json.dump(J, open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 for r in rep: print(' | '.join(r))
 print('атлас', AT.size, os.path.getsize(OUT + '/waterfalls.webp'), 'байт; убрано спрайтов', len(removed), '; холмов', len(added))

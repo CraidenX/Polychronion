@@ -106,16 +106,16 @@ for f in RN.get('ferries', []):
 wat_ = big | (~land & (rwat | strait | nd.binary_dilation(big, iterations=3)))
 brp = (np.asarray(br) > 0) & wat_; fep = (np.asarray(fe) > 0) & wat_ & ~brp
 P |= brp | fep; flags[brp] |= F_BRIDGE; flags[fep] |= F_FERRY
-stp = strait & ~rwat & ~P
-# переправа на лодках — только там, где пролив соединяет разные куски суши игровой зоны (остров — материк, Европа — Азия);
-# прибрежные «проливы» внутри одного куска суши (заливы) не дают срезать путь морем — к Аттике из Пелопоннеса только через Истм
-zl_, _ = nd.label(land & zone & ~big, structure=np.ones((3, 3))); sl_, ns_ = nd.label(stp, structure=np.ones((3, 3)))
-ring_ = nd.binary_dilation(stp, iterations=2) & (zl_ > 0)
-nb_ = nd.grey_dilation(sl_, size=5)   # номер куска пролива рядом с береговым пикселем
-pairs_ = np.unique(np.stack([nb_[ring_], zl_[ring_]], 1), axis=0); pairs_ = pairs_[pairs_[:, 0] > 0]
-kinds_ = np.bincount(pairs_[:, 0], minlength=ns_ + 1)
-stp &= kinds_[sl_] >= 2
-print('Z1: проливов (кусков) всего', ns_, 'соединяют разные земли', int((kinds_ >= 2).sum()))
+# переправы — только через узкие проливы из списка (straits.py): отрезок от берега до берега шириной 3 px. Прочие проливы и море
+# пока непроходимы (морские высадки — отдельная механика). Список с концами — в ../straits.json (пунктир на карте)
+sys.path.insert(0, SP); import straits as STRM
+SL = STRM.find(land, zone); sti = Image.new('L', (W, H), 0); dst = ImageDraw.Draw(sti)
+for s_ in SL:
+    if 'a' in s_: dst.line([tuple(s_['a']), tuple(s_['b'])], fill=255, width=3)
+    REP.append(f"переправа «{s_['name']}» ({s_['sub']}): " + (f"{s_['km']} км, {s_['a']} — {s_['b']}" if 'a' in s_ else s_.get('skip', '?')))
+stp = (np.asarray(sti) > 0) & ~land & ~P
+json.dump({'_': 'Переправы через узкие проливы (tools/straits.py, mknav.py): a, b — концы на берегах, px карты', 'straits': SL}, open(OUT + '/straits.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+print('Z1: переправ', sum(1 for s_ in SL if 'a' in s_), 'из', len(SL), [s_['name'] for s_ in SL if 'a' not in s_])
 P |= stp; flags[stp] |= F_STRAIT
 P &= zone | brp | fep | stp
 print('Z1: мостов px', int(brp.sum()), 'паромов px', int(fep.sum()), 'проливов px', int(stp.sum()), 'бродов px', int((flags & F_FORD > 0).sum()))

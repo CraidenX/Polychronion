@@ -675,7 +675,7 @@ def fade_bottom(im, n, k, frac=0.28):   # низ растворяется с ш�
     a[..., 3] *= np.clip(f * (0.6 + 0.8 * nz), 0, 1)
     return Image.fromarray(a.astype(np.uint8), 'RGBA')
 # ---------- L1: compose() — массив из вершин parts_summits (библиотека вариантов: число вершин × наклон × MV) ----------
-SUMB = 110   # ширина вершины в атласе, px
+SUMB = 200   # ширина вершины в атласе, px (было 110: на ×12–16 массивы «мылились»)
 import importlib.util as _ilu
 _sp = _ilu.spec_from_file_location('massif', SP + 'terrain_lego/massif.py'); MASSIF = _ilu.module_from_spec(_sp); _sp.loader.exec_module(MASSIF)   # compose() автора
 def _despill(im):
@@ -838,7 +838,8 @@ sets = {n: {'tint': [0.05, 0.25]} if n.startswith('tree_') else {'tint': TINTS[n
 sets = {n: {**sets[n], 'anchor': ANCHOR.get(n, next((l['anchor'] for l in lms if l['set'] == n), 0.78)) if not n.startswith('athos_') else 0.78, 'r': [rects[n][k] for k in range(NV[n])]} for n in rects}
 for n in ('lm_etna_active', 'lm_etna_erupt'): sets[n]['anchor'] = sets['lm_etna']['anchor']
 for n in sets:
-    if n.startswith('massif_l') or n.startswith('massif_d') or n in ('sum_low', 'sum_dry'): sets[n]['tint'] = [0.1, 0.4]
+    if n.startswith('massif_l') or n == 'sum_low': sets[n]['tint'] = [0.38, 0.78]   # гористые холмы — под цвет травы и земли (камень остаётся фактурой)
+    if n.startswith('massif_d') or n == 'sum_dry': sets[n]['tint'] = [0.3, 0.68]
     if n == 'lego_summit': sets[n]['tint'] = [0.05, 0.35]   # бесснежные массивы — под землю, как скалы
     if n in TINTS: sets[n]['sat'] = 0.6   # V6: холмы и кочки — насыщенность картинки ×0,6 (до подкраски)
 # M2: у каждого набора — класс объекта и силуэт подножия (эллипс: полуоси в долях ширины спрайта, угол в градусах; центр — точка привязки)

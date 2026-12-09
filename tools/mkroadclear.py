@@ -42,6 +42,7 @@ for i, it in enumerate(TSJ['items']):
     it = list(it); it[2], it[3] = round(float(x), 1), round(float(y), 2) if isinstance(it[3], float) else round(float(y), 1)
     remap[i] = len(keep); keep.append(it)
 TSJ['band'] = [remap[i] for i in TSJ['band'] if i in remap]
+if TSJ.get('dk'): dk_ = TSJ['dk']; inv = sorted(remap, key=remap.get); TSJ['dk'] = ''.join(dk_[i] if i < len(dk_) else '0' for i in inv)   # «dk» — знак на спрайт, по тем же номерам
 TSJ['items'] = keep
 json.dump(TSJ, open(OUT + '/terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('П3: у дорог сдвинуто', moved, 'убрано', cut, 'осталось спрайтов', len(keep))

@@ -1821,6 +1821,23 @@ function roadsBind(el, prov, cx, cy) {
   el.querySelectorAll('.rdup').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (roadUpgrade(b.dataset.key, 'byz')) { log('Начато улучшение дороги.'); if (typeof renderAll === 'function') renderAll(); settleCard(prov, cx, cy); } }));
 }
 // K3: мосты — каменный арочный мост поперёк реки (в духе значка перевала), размер на экране постоянный; виден с 2×
+// переправы через узкие проливы (straits.json, tools/straits.py): войска ходят только здесь; пунктир от берега до берега
+const STR = { st: 0, list: [] };
+function straitsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
+  if (!STR.st) { if (HEADLESS || typeof fetch === 'undefined' || location.protocol === 'file:') return; STR.st = 1; fetch('straits.json').then(r => r.json()).then(j => { STR.list = (j.straits || []).filter(s => s.a); STR.st = 2; scheduleVector(); }).catch(() => {}); return; }
+  if (STR.st !== 2 || z < 0.7) return;
+  const k = dpr * z, a = Math.min(1, (z - 0.7) * 2);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.lineCap = 'round';
+  for (const s of STR.list) {
+    const [ax, ay] = s.a, [bx, by] = s.b; if (Math.max(ax, bx) < vx0 - 5 || Math.min(ax, bx) > vx1 + 5 || Math.max(ay, by) < vy0 - 5 || Math.min(ay, by) > vy1 + 5) continue;
+    const d = Math.hypot(bx - ax, by - ay) || 1, ex = (bx - ax) / d * 1.5, ey = (by - ay) / d * 1.5;   // на 1,5 px заходит на берег
+    const X0 = dpr * v.x + (ax - ex) * k, Y0 = dpr * v.y + (ay - ey) * k, X1 = dpr * v.x + (bx + ex) * k, Y1 = dpr * v.y + (by + ey) * k, w = Math.max(2 * dpr, Math.min(5 * dpr, 0.55 * k));
+    const dash = Math.max(4 * dpr, Math.min(14 * dpr, 1.6 * k));
+    ctx.setLineDash([]); ctx.strokeStyle = 'rgba(245,232,200,0.7)'; ctx.lineWidth = w + 2.6 * dpr; ctx.beginPath(); ctx.moveTo(X0, Y0); ctx.lineTo(X1, Y1); ctx.stroke();   // светлая подложка — пунктир виден и на тёмной воде
+    ctx.setLineDash([dash, dash * 0.8]); ctx.strokeStyle = '#3a2a16'; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(X0, Y0); ctx.lineTo(X1, Y1); ctx.stroke();
+  }
+  ctx.setLineDash([]); ctx.restore();
+}
 function bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (z < 2) return; if (RIVS.st !== 2) { rivLoad(); return; }
   const k = dpr * z, L = Math.max(22 * dpr, Math.min(14 * k, 40 * dpr)), Wd = L * 0.32, a = Math.min(1, (z - 2) * 3);
@@ -1895,7 +1912,7 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: тол
 // за кадр, остальные — в очереди по удалённости от центра экрана; заранее готовятся соседние ступени (ближе и дальше) и кольцо у краёв экрана.
 // Пока куска нужной ступени нет — растянутые куски соседних ступеней (сколько есть), а если нет ничего — живая отрисовка: пустых квадратов нет.
 // Без Worker/OffscreenCanvas — построение в основном потоке в паузах между кадрами. Отсев мелочи: купы — от 3×, одиночные деревья и кусты — от 5×.
-const TCH = { vis: new Set(), m: new Map(), use: 0, MAX: 640, P: 256, LV: [3, 6, 12], pend: new Set(), q: [], w: null, wst: 0, pre: 0, preN: 0,
+const TCH = { vis: new Set(), m: new Map(), use: 0, MAX: 640, P: 256, LV: [3, 6, 12, 24], pend: new Set(), q: [], w: null, wst: 0, pre: 0, preN: 0,
   FBL: 0.5, fb: new Map(), fbCv: null, lvT: 0, lastL: 0, FADE: 250, sub: 0, empty: 0 };
 // AG1: запасной слой светотени гор (политическая) на всю карту в половинном разрешении: куски ступени 0,5 из фонового потока, собранные в один холст.
 // Готовится на титуле; рисуется под точными кусками на любом приближении — горы видны с первого кадра и одинаковы на всех ступенях
@@ -2066,18 +2083,18 @@ function tchIdle() {
   if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.6 || document.hidden) return;
   const inGame = G && !$('app').classList.contains('hidden'), v = UI.view, w = $('mapwrap');
   let cx, cy, L = 3, f = 1;
-  if (inGame && w && w.clientWidth) { cx = (w.clientWidth / 2 - v.x) / v.z; cy = (w.clientHeight / 2 - v.y) / v.z; const k = Math.min(2, devicePixelRatio || 1) * v.z; if (geoU(v.z) > 0) L = k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12; f = UI.mapMode === 'pol' ? FSH : 1; }
+  if (inGame && w && w.clientWidth) { cx = (w.clientWidth / 2 - v.x) / v.z; cy = (w.clientHeight / 2 - v.y) / v.z; const k = Math.min(2, devicePixelRatio || 1) * v.z; if (geoU(v.z) > 0) L = tchLv(k); f = UI.mapMode === 'pol' ? FSH : 1; }
   else { const p = MAPINFO.pos && MAPINFO.pos.konst, tl = document.getElementById('tload'); if (!p || !tl || !tl.classList.contains('done')) return;   // титул: только когда он готов (не мешать запуску)
     // AG3: стартовый вид (Город) — все три ступени и оба режима: экран вокруг Города в масштабе каждой ступени
     const dp = Math.min(2, devicePixelRatio || 1), Wd = innerWidth, Hd = innerHeight; let n = 0;
-    for (const f2 of [1, FSH]) for (const L2 of TCH.LV) { const zz = L2 / dp, CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.2, hh = Hd / 2 / zz * 1.2;
+    for (const f2 of [1, FSH]) for (const L2 of TCH.LV) { if (!tchLvOk(L2, dp)) continue; const zz = L2 / dp, CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.2, hh = Hd / 2 / zz * 1.2;
       for (let Y = Math.floor((p[1] - hh) / CS2); Y <= Math.floor((p[1] + hh) / CS2); Y++) for (let X = Math.floor((p[0] - hw) / CS2); X <= Math.floor((p[0] + hw) / CS2); X++) {
         const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 3 || TCH.m.size >= TCH.MAX * 0.6) return;
         TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L: L2, f: f2, cx: X, cy: Y, P: TCH.P }); TCH.idleN = (TCH.idleN || 0) + 1; n++; } }
     return; }
   // AG3: в игре — сначала экран вокруг камеры на всех трёх ступенях (ближайшая к текущей — первой): приближение к центру застаёт куски готовыми
   if (inGame) { const dp = Math.min(2, devicePixelRatio || 1), Wd = w.clientWidth, Hd = w.clientHeight; let n = 0;
-    for (const L2 of [...TCH.LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { const zz = Math.max(v.z, L2 / dp / 1.41), CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.8, hh = Hd / 2 / zz * 1.8;   // с запасом 40 % за краем
+    for (const L2 of [...TCH.LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { if (!tchLvOk(L2, dp)) continue; const zz = Math.max(v.z, L2 / dp / 1.41), CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.8, hh = Hd / 2 / zz * 1.8;   // с запасом 40 % за краем
       for (const f2 of f === 1 && L2 * 1.41 / dp >= LADDER.detail - 0.5 ? [1, 2] : [f])   // «Местность»: с 5× — и слой мелких деталей
       for (let Y = Math.floor((cy - hh) / CS2); Y <= Math.floor((cy + hh) / CS2); Y++) for (let X = Math.floor((cx - hw) / CS2); X <= Math.floor((cx + hw) / CS2); X++) {
         const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 6) return;
@@ -2101,7 +2118,8 @@ function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (aD > 0.01) terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, 2, aD);
 }
 // AG3: при вращении колеса — куски для целевого приближения (вид после шага: точка под курсором стоит на месте), сразу после видимых
-const tchLv = k => k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : 12;
+const tchLv = k => k <= 3 * 1.41 ? 3 : k <= 6 * 1.41 ? 6 : k <= 12 * 1.41 ? 12 : 24;   // 24 — экраны с плотностью ×1,5–2 на ×12–16
+const tchLvOk = (L, dp) => L / 1.41 <= dp * MAXZ;   // ступень достижима на этом экране (×24 — только при плотности > 1,05)
 function tchTarget(vx0, vy0, vx1, vy1, z, dpr) {
   TCH.tq = null; if (TCH.wst !== 2 || !ZA.raf || Math.abs(Math.log(ZA.zt / z)) < 0.01 || geoU(ZA.zt) <= 0) return;
   const zt = ZA.zt, Wd = (vx1 - vx0) * z, Hd = (vy1 - vy0) * z, X0 = ZA.mx - ZA.cx / zt, Y0 = ZA.my - ZA.cy / zt, X1 = X0 + Wd / zt, Y1 = Y0 + Hd / zt;
@@ -2146,7 +2164,7 @@ function terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, f, alpha, shade) {
     if (e0 && fa >= 1) { put(L, f, cx, cy); continue; }
     if (!e0) pending = true; else fading = true;
     const sx = dpr * v.x + cx * CS * k, sy = dpr * v.y + cy * CS * k, clip = [Math.round(sx), Math.round(sy), Math.round(sx + CS * k) - Math.round(sx), Math.round(sy + CS * k) - Math.round(sy)];
-    const fw = e0 ? Math.max(0, fa * fa * (3 - 2 * fa)) : 0; ctx.globalAlpha = ga * (1 - fw);   // AG2: подмена уходит, кусок проявляется (без двойной светотени)
+    const fw = e0 ? Math.max(0, fa * fa * (3 - 2 * fa)) : 0; ctx.globalAlpha = ga;   // AG2: подмена — непрозрачна, новый кусок проявляется поверх (при «уходящей» подмене на середине перехода сквозь горы просвечивала земля — мерцание)
     let any = false;   // подмена: куски соседних ступеней (ближайшая первой), сколько есть
     for (const L2 of [...LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { if (L2 === L) continue;
       const C2 = P / L2, ya = Math.floor(cy * CS / C2), yb = Math.floor(((cy + 1) * CS - 1e-6) / C2), xa = Math.floor(cx * CS / C2), xb = Math.floor(((cx + 1) * CS - 1e-6) / C2);
@@ -2166,7 +2184,7 @@ function terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, f, alpha, shade) {
   if (W2) {   // заранее: целевое приближение (колесо), кольцо у краёв экрана и соседние ступени (на шаг ближе и дальше) для того же вида
     if (TCH.tq && (TCH.tq.f === f || f === 2)) tchWantT();
     for (let cy = cy0 - 1; cy <= cy1 + 1; cy++) for (let cx = cx0 - 1; cx <= cx1 + 1; cx++) if (cy < cy0 || cy > cy1 || cx < cx0 || cx > cx1) want(L, f, cx, cy, 1e5 + Math.hypot((cx + 0.5) * CS - mx, (cy + 0.5) * CS - my));
-    for (const L2 of LV) { if (L2 === L || Math.abs(Math.log2(L2 / L)) > 1.01) continue; const C2 = P / L2, f2 = f;
+    for (const L2 of LV) { if (L2 === L || Math.abs(Math.log2(L2 / L)) > 1.01 || !tchLvOk(L2, dpr)) continue; const C2 = P / L2, f2 = f;
       for (let cy = Math.floor(vy0 / C2); cy <= Math.floor(vy1 / C2); cy++) for (let cx = Math.floor(vx0 / C2); cx <= Math.floor(vx1 / C2); cx++) want(L2, f2, cx, cy, 2e5 + Math.hypot((cx + 0.5) * C2 - mx, (cy + 0.5) * C2 - my)); }
     tchPump();   // AD3: очередь и заготовки не держат карту в перерисовке — только недостающие видимые куски
   }
@@ -2717,6 +2735,7 @@ function armyFrame0(now) {
   if (!anim && sig === RIDER.sig && now - (RIDER.full || 0) < 1000) return;
   RIDER.sig = sig; RIDER.full = now;
   x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
+  straitsDraw(x, vx0, vy0, vx1, vy1, z, dpr, v);   // переправы через узкие проливы — пунктир (поверх моря)
   if (UI.roadsOn) bridgesDraw(x, vx0, vy0, vx1, vy1, z, dpr, v);   // AD3: мосты — здесь (поверх моря), а не в слое волн половинного разрешения
   const L = G.armies.filter(a => a.units.length).map(a => { const g = NAV.ok ? armyGround(a) : armyXY(a); return { a, x: g[0], y: g[1] }; });
   // мягкое расталкивание: цель — разнести центры до 8 px, сдвиг догоняет цель плавно

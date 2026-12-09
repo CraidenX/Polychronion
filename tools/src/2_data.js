@@ -151,7 +151,7 @@ const LEGACY_LINKS = [
   ['epirus','dyrr','land'],['epirus','achaea','sea'],['dyrr','rascia','land'],
   ['athens','achaea','land'],['athens','morea','land'],['athens','negro','strait'],['achaea','morea','land'],
   ['morea','crete','sea'],['morea','archip','sea'],['negro','archip','sea'],['archip','crete','sea'],['archip','chios','sea'],['archip','caria','sea'],
-  ['lesbos','mysia','sea'],['lesbos','chios','sea'],['chios','smyrna','strait'],
+  ['lesbos','mysia','sea'],['lesbos','chios','sea'],['chios','smyrna','sea'],
   ['bithynia','nikomed','land'],['bithynia','prusa','land'],['bithynia','sogut','land'],['bithynia','germiyan','land'],
   ['nikomed','sogut','land'],['nikomed','paphl','land'],['prusa','mysia','land'],['prusa','germiyan','land'],['prusa','sogut','land'],
   ['mysia','smyrna','land'],['mysia','phila','land'],['mysia','germiyan','land'],
