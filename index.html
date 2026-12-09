@@ -173,7 +173,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 148, "date": "09.12.2026 08:59"};
+const GAME_VERSION = {"v": 149, "date": "09.12.2026 09:06"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -3285,7 +3285,7 @@ const SEASND = (() => {
       const m = await (await fetch('sounds/sounds.json')).json();
       const get = f => fetch('sounds/' + f).then(r => r.arrayBuffer()).then(b => new Promise((ok, no) => c.decodeAudioData(b, ok, no)));
       const lib = { gull: await Promise.all(m.gull.map(get)), gust: await Promise.all(m.gust.map(get)), raptor: await Promise.all(m.raptor.map(get)),
-        sea: loopify(c, await get(m.sea), 3), wind: loopify(c, await get(m.wind), 3) };
+        sea: loopify(c, await get(m.sea), 3), wind: loopify(c, await get(m.wind), 3), wf: m.wf ? loopify(c, await get(m.wf), 3) : null };
       loop(c, lib.sea, 0.4, st.sea); loop(c, lib.wind, 0.4, st.mt);   // море — на ~18% тише прежнего плеска с волнами
       st.lib = lib;
     } catch (e) { }   // нет файлов (например, игра открыта как файл с диска) — просто без звуков природы
@@ -3297,6 +3297,18 @@ const SEASND = (() => {
     node.connect(g);
     if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(out); } else g.connect(out);
     s.start(c.currentTime + when);
+  }
+  // AH3: шум водопада — своя петля на каждый водопад: громкость 0,35·clamp((z−2)/2)·max(0, 1−d)², d — от центра экрана в долях полудиагонали;
+  // панорама — по положению на экране по горизонтали; даль — глуше (нижние частоты 1500 Гц на краю → 6000 Гц в центре)
+  function wfInit(c) {
+    st.wf = (TSP.lms || []).filter(l => l.wf).map(l => { const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = st.lib.wf; s.loop = true; f.type = 'lowpass'; f.frequency.value = 1500; g.gain.value = 0;
+      s.connect(f); f.connect(g); let p = null; if (c.createStereoPanner) { p = c.createStereoPanner(); g.connect(p); p.connect(SFX.out()); } else g.connect(SFX.out()); s.start(0, R() * 15); return { l, f, g, p }; });
+  }
+  function wfLevels() {   // [громкость, панорама, частота среза] каждого водопада
+    if (!G || UI.tab !== 'map' || $('app').classList.contains('hidden') || document.hidden) return null;
+    const v = UI.view, z = v.z, w = $('mapwrap'), W = w.clientWidth, H = w.clientHeight, hd = Math.hypot(W, H) / 2, zk = clamp((z - 2) / 2, 0, 1);
+    return (TSP.lms || []).filter(l => l.wf).map(l => { const sx = v.x + l.x * z, sy = v.y + l.y * z, d = Math.hypot(sx - W / 2, sy - H / 2) / hd, n = Math.max(0, 1 - d);
+      return [0.35 * zk * n * n, clamp((sx - W / 2) / (W / 2), -1, 1), 1500 + 4500 * n]; });
   }
   const pick = (a, k) => { let i = Math.floor(R() * a.length); if (i === st[k] && a.length > 1) i = (i + 1) % a.length; st[k] = i; return a[i]; };   // не повторять одну запись подряд
   function gull(c, out, near) { const d = 0.55 + 0.45 * R(); play(c, out, pick(st.lib.gull, 'lastG'), 1.2 * d * (0.6 + 0.4 * near), (R() - 0.5) * 1.5, 3000 + 6000 * d); }
@@ -3329,7 +3341,10 @@ const SEASND = (() => {
     const c = SFX.ctx(); if (!c || c.state !== 'running') return;
     if (!st.sea) { for (const k of ['sea', 'mt']) { st[k] = c.createGain(); st[k].gain.value = 0; st[k].connect(SFX.out()); } const t = c.currentTime; st.nextGull = t + 5 + R() * 8; st.nextGust = t + 8 + R() * 10; st.nextRaptor = t + 10 + R() * 15; }
     const [lv, near, mv] = on && SFX.on ? level() : [0, 0, 0], now = c.currentTime;   // общие «Звуки» выключены — природа тоже молчит
-    if (!st.loading && (lv > 0 || mv > 0)) loadLib(c);
+    const wl = on && SFX.on && TSP.st === 2 ? wfLevels() : null, wv = wl ? Math.max(0, ...wl.map(q => q[0])) : 0;
+    if (!st.loading && (lv > 0 || mv > 0 || wv > 0)) loadLib(c);
+    if (!st.wf && st.lib && st.lib.wf && TSP.st === 2) wfInit(c);
+    if (st.wf) st.wf.forEach((q, i) => { const [g, p, f] = wl && wl[i] || [0, 0, 1500]; q.g.gain.setTargetAtTime(g, now, 0.3); q.f.frequency.setTargetAtTime(f, now, 0.3); if (q.p) q.p.pan.setTargetAtTime(p, now, 0.3); });
     st.sea.gain.setTargetAtTime(lv * 0.7, now, 0.8); st.mt.gain.setTargetAtTime(mv * 0.7, now, 1.2);
     if (!st.lib) return;
     if (now > st.nextGull) { if (lv > 0.03 && near > 0.12) gull(c, st.sea, near); st.nextGull = now + 10 + R() * 22; }
@@ -3339,7 +3354,7 @@ const SEASND = (() => {
   return {
     get on() { return on; },
     toggle() { on = !on; try { localStorage.setItem('poly_seasnd', on ? 'on' : 'off'); } catch (e) { } return on; },
-    _t: { loopify, play, level, st },
+    _t: { loopify, play, level, st, wfLevels },
   };
 })();
 
@@ -6227,6 +6242,96 @@ function volcFrame0(now) {
   }
 }
 if (!HEADLESS) requestAnimationFrame(volcFrame);
+// AH2: анимация водопадов по маске воды (R струя, G чаша/ручей, B пена; waterfalls_mask.webp — та же раскладка, что у атласа).
+// Только видимые, с 2×, свой маленький холст на каждый, 20 кадров/с; в политическом режиме — нет; идёт и на паузе (окружение, не игровое время).
+// Струя: петля вертикальных штрихов высотой 2H бежит вниз, цикл 0,8 с, яркость ±16 %; чаша — горизонтальная рябь в 4 раза медленнее, ±7 %;
+// пена — плавно меняющийся шум, 35–60 % белого; туман — размытая пена (~1/60 ширины), белый, 0,30–0,40 с дыханием 1,2 с, может выходить за силуэт.
+const WFA = { last: 0, key: '', c: new Map(), ms: 0 };
+function wfBlur(a, w, h, sx, sy, wrap) {   // гаусс ≈ три прохода коробкой; wrap — по кругу (петли текстур), иначе — край повторяется
+  const rad = s => Math.max(0, Math.round((Math.sqrt(4 * s * s + 1) - 1) / 2)), n0 = Math.max(w, h), t = new Float32Array(n0 * 3 + 4);
+  const line = (r, n, off, step) => {   // три прохода коробкой 2r+1 по одной строке/столбцу; t — строка с полями r с каждой стороны
+    const k = 1 / (2 * r + 1);
+    for (let p = 0; p < 3; p++) {
+      for (let i = -r; i < n + r + 1; i++) { const j = wrap ? ((i % n) + n) % n : i < 0 ? 0 : i >= n ? n - 1 : i; t[i + r] = a[off + j * step]; }
+      let s = 0; for (let i = 0; i < 2 * r + 1; i++) s += t[i];
+      for (let i = 0; i < n; i++) { a[off + i * step] = s * k; s += t[i + 2 * r + 1] - t[i]; }
+    }
+  };
+  const rx = Math.min(rad(sx), w - 1), ry = Math.min(rad(sy), h - 1);
+  if (rx) for (let y = 0; y < h; y++) line(rx, w, y * w, 1);
+  if (ry) for (let x = 0; x < w; x++) line(ry, h, x, w);
+  return a;
+}
+function wfNorm(a) { let m = 0, s = 0; for (const v of a) m += v; m /= a.length; for (const v of a) s += (v - m) * (v - m); s = Math.sqrt(s / a.length) || 1; for (let i = 0; i < a.length; i++) a[i] = (a[i] - m) / s; return a; }
+function wfNoise(n, seed) { const a = new Float32Array(n); let s = seed >>> 0; for (let i = 0; i < n; i++) { s = (s * 1664525 + 1013904223) >>> 0; a[i] = s / 4294967296; } return a; }
+const WF_KF = 12, WF_FOAM_T = 1.6;   // пена: 12 опорных кадров шума, плавно по кругу за 1,6 с
+function wfBuild(m, W) {   // заготовка водопада на ширину W px: основа (подкрашенный кусок), маски, текстуры-петли
+  const r = m.r, H = Math.max(2, Math.round(W * r[3] / r[2])), N = W * H, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
+  x.drawImage(tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, W, H); const base = x.getImageData(0, 0, W, H).data.slice();
+  x.clearRect(0, 0, W, H); x.drawImage(TSP.wfm, r[0], r[1], r[2], r[3], 0, 0, W, H); const md = x.getImageData(0, 0, W, H).data;   // A маски — разрыв границы, здесь не нужен (getImageData — без умножения на A)
+  const fall = new Float32Array(N), pool = new Float32Array(N), foam = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const a = md[i * 4 + 3] / 255 || 0; if (!a) continue; fall[i] = md[i * 4] / 255; pool[i] = md[i * 4 + 1] / 255; foam[i] = md[i * 4 + 2] / 255; }
+  const mist = wfBlur(foam.slice(), W, H, Math.max(2, W / 60), Math.max(2, W / 60), false);
+  const TH = 2 * H, st = wfNorm(wfBlur(wfNoise(TH * W, 5), W, TH, 0.7, Math.max(2, H / 40), true)), rp = wfNorm(wfBlur(wfNoise(TH * W, 7), W, TH, Math.max(2, W / 80), 0.8, true));
+  const idx = []; for (let i = 0; i < N; i++) if (fall[i] + pool[i] + foam[i] > 0.02 || mist[i] > 0.03) idx.push(i);
+  const n = idx.length, fn = new Float32Array(WF_KF * n);   // пена: опорные кадры шума (сглажены по месту), между ними — плавно
+  for (let k = 0; k < WF_KF; k++) { const f = wfNorm(wfBlur(wfNoise(N, 11 + k * 977), W, H, 1.2, 1.2, true)); for (let j = 0; j < n; j++) fn[k * n + j] = f[idx[j]]; }
+  const img = x.createImageData(W, H);
+  return { W, H, TH, cv, x, img, base, idx: Int32Array.from(idx), fall, pool, foam, mist, st, rp, fn, n };
+}
+function wfRender(e, T) {
+  const { W, H, TH, base, idx, fall, pool, foam, mist, st, rp, fn, n } = e, d = e.img.data;
+  const sOff = Math.floor((T / 0.8 % 1) * TH), rOff = Math.floor((T / 3.2 % 1) * TH);   // струя — цикл 0,8 с; рябь — в 4 раза медленнее
+  const fp = (T / WF_FOAM_T % 1) * WF_KF, k0 = Math.floor(fp) % WF_KF, k1 = (k0 + 1) % WF_KF, fw = (1 - Math.cos(Math.PI * (fp - Math.floor(fp)))) / 2;
+  const br = 0.35 + 0.05 * Math.sin(2 * Math.PI * T / 1.2), my = Math.round(Math.sin(Math.PI * (T / 1.2 % 1)) * H * 0.01);   // туман: 0,30–0,40, дыхание 1,2 с
+  for (let j = 0; j < n; j++) {
+    const p = idx[j], y = (p / W) | 0, xx = p - y * W, o = p * 4, al = base[o + 3] / 255;
+    const S = st[((y - sOff) % TH + TH) % TH * W + xx], R = rp[((y - rOff) % TH + TH) % TH * W + xx];
+    const f = fn[k0 * n + j] * (1 - fw) + fn[k1 * n + j] * fw, fo = al > 0.3 ? Math.min(1, Math.max(0, foam[p] * (0.475 + 0.125 * f / 1.0))) : 0;   // пена 35–60 % белого (±1σ)
+    const ym = Math.min(H - 1, Math.max(0, y + my)), mi = mist[ym * W + xx] * br;
+    const g = (1 + 0.16 * fall[p] * S) * (1 + 0.07 * pool[p] * R);
+    let A = al, r = base[o] * g, gg = base[o + 1] * g, b = base[o + 2] * g;
+    r = r * (1 - fo) + 250 * fo; gg = gg * (1 - fo) + 250 * fo; b = b * (1 - fo) + 250 * fo;
+    const mw = Math.min(1, mi);   // туман: внутри силуэта — подмешать белый, снаружи — белая дымка α ≤ 0,4
+    r = r * (1 - mw * 0.45) + 245 * mw * 0.45; gg = gg * (1 - mw * 0.45) + 245 * mw * 0.45; b = b * (1 - mw * 0.45) + 245 * mw * 0.45;
+    const ma = mw * 0.45; if (ma > A) { const t = A / ma; r = r * t + 245 * (1 - t); gg = gg * t + 245 * (1 - t); b = b * t + 245 * (1 - t); A = ma; }
+    d[o] = r; d[o + 1] = gg; d[o + 2] = b; d[o + 3] = A * 255;
+  }
+  e.x.putImageData(e.img, 0, 0);
+}
+function wfFrame(now) {
+  requestAnimationFrame(wfFrame);
+  const t0_ = performance.now(); try { wfFrame0(now); } finally { const d_ = performance.now() - t0_; if (d_ > 0.05) perfLay('водопады', d_); }
+}
+function wfFrame0(now) {
+  let cv = $('wfcv');
+  if (!cv) { const w = $('wavecv'); if (!w) return; cv = document.createElement('canvas'); cv.id = 'wfcv'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1'; w.after(cv); }
+  const v = UI.view, dpr = Math.min(2, window.devicePixelRatio || 1), z = v.z, k = z * dpr, pa = polA(), u = geoU(z);
+  const show = TSP.st === 2 && TSP.wfm && G && UI.tab === 'map' && z >= 2 && pa < 1 && u > 0 && !document.hidden && !$('app').classList.contains('hidden');
+  if (!show) { if (cv.width) cv.width = 0; WFA.key = ''; return; }
+  const moved = [v.x, v.y, z, pa].join('|') !== WFA.key, tick = now - WFA.last >= 50;   // 20 кадров/с; вид сдвинут — перерисовать сразу готовые кадры
+  if (!tick && !moved) return;
+  const wrap = $('mapwrap'), Wd = wrap.clientWidth, Hd = wrap.clientHeight;
+  if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(Hd * dpr)) { cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); cv.style.width = Wd + 'px'; cv.style.height = Hd + 'px'; }
+  const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height); WFA.key = [v.x, v.y, z, pa].join('|');
+  const T = now / 1000, a = Math.min(1, u * 8) * (1 - pa) * clamp((z - 2) / 0.3, 0, 1), still = performance.now() - (UI.lastMove || 0) > 200;
+  const vx0 = -v.x / z, vy0 = -v.y / z, vx1 = vx0 + Wd / z, vy1 = vy0 + Hd / z;
+  for (const m of TSP.lms) {
+    if (!m.wf || !m.r) continue;
+    const r = m.r, w = m.w, h = w * r[3] / r[2], x0 = m.x - w / 2, y0 = m.y - h * m.an;
+    if (x0 > vx1 || x0 + w < vx0 || y0 > vy1 || y0 + h < vy0) continue;
+    const want = Math.min(224, Math.max(16, Math.round(w * k))), q = Math.round(Math.pow(1.25, Math.round(Math.log(want) / Math.log(1.25))));   // ширина — ступенями ×1,25 (пересборка редко)
+    let e = WFA.c.get(m.set);
+    if (!e || (e.W !== q && still)) { const t1 = performance.now(); e = wfBuild(m, q); WFA.c.set(m.set, e); WFA.ms = performance.now() - t1; }
+    if (tick) wfRender(e, T);
+    x.globalAlpha = a; x.imageSmoothingQuality = 'high'; x.drawImage(e.cv, dpr * v.x + x0 * k, dpr * v.y + y0 * k, Math.ceil(w * k), Math.ceil(h * k));
+  }
+  x.globalAlpha = 1; if (tick) WFA.last = now;
+  const hv = RIVS.hitsV; if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const kk = z / hv.z;   // таблички — поверх воды
+    for (const b of RIVS.hits) { const cx = v.x + ((b.x0 + b.x1) / 2 - hv.x) * kk, cy = v.y + ((b.y0 + b.y1) / 2 - hv.y) * kk, ww = b.x1 - b.x0, hh = b.y1 - b.y0; x.clearRect(cx - ww / 2, cy - hh / 2, ww, hh); } }
+}
+if (!HEADLESS) requestAnimationFrame(wfFrame);
 function waveFrame(now) {
   requestAnimationFrame(waveFrame);
   const t0_ = performance.now(); try { waveFrame0(now); } finally { const d_ = performance.now() - t0_; if (d_ > 0.05) perfLay('волны, пена', d_); }
@@ -6671,7 +6776,7 @@ function showMenu() {
    <button id="mAuto">${G.autoBattle ? 'Бои: автоматически (включить ручные)' : 'Бои: вручную (включить автоматические)'}</button>
    <button id="mAP">${UI.autoPause ? 'Пауза при важных событиях: включена' : 'Пауза при важных событиях: выключена'}</button>
    <button id="mSnd">${SFX.on ? 'Звуки: включены (выключить)' : 'Звуки: выключены (включить)'}</button>
-   <button id="mSea">${SEASND.on ? 'Звуки природы (море, чайки, ветер в горах, птицы): включены' : 'Звуки природы (море, чайки, ветер в горах, птицы): выключены'}</button>
+   <button id="mSea">${SEASND.on ? 'Звуки природы (море, чайки, ветер в горах, птицы, водопады): включены' : 'Звуки природы (море, чайки, ветер в горах, птицы, водопады): выключены'}</button>
    <button id="mNames">Скачать мои названия (файл)</button>
    <button id="mHelp">Как играть</button><button id="mNew">Новая игра</button><button id="mClose" class="main">Закрыть</button></div>`);
   $('mSave').onclick = () => { save(); toast('Сохранено.'); closeModal(); };

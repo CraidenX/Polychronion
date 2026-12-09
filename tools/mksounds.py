@@ -3,6 +3,7 @@
 #   море   — запись «the sea is slightly rough», прислал автор игры (плеск волн, петля)
 #   чайки  — фрагменты записи «calm sea and seagulls», прислал автор игры (лучшие места с криками ищутся автоматически)
 #   ветер в горах — OpenGameArt «Mild Wind Background Noise» (bashar3a) и «Short wind sound» (remaxim), CC0
+#   водопад — OpenGameArt «Stream Sounds» (kurt, CC BY 3.0), запись waterfall3: ровный отрезок 21 с (петля сводится в игре)
 #   хищные птицы — OpenGameArt «Bald Eagle Screams» (qubodup, CC BY 3.0) и «Osprey Sound» (antumdeluge, CC BY-SA 4.0)
 import os, sys, json, subprocess, urllib.request
 import numpy as np
@@ -17,6 +18,7 @@ FILES = {   # имя: (адрес или None — файл кладётся вр
   'wind_mild.wav': (OGA + 'wind%20background%20noise%202.wav', 'CC0', 'bashar3a', 'https://opengameart.org/content/mild-wind-background-noise'),
   'wind_short.wav': (OGA + 'short%20wind%20sound.wav', 'CC0', 'remaxim', 'https://opengameart.org/content/short-wind-sound'),
   'eagle.mp3': (OGA + 'montageAudio-20120417%40215617.mp3', 'CC BY 3.0', 'qubodup', 'https://opengameart.org/content/bald-eagle-screams'),
+  'stream-waterfall.zip': (OGA + 'stream-waterfall.zip', 'CC BY 3.0', 'kurt', 'https://opengameart.org/node/5473'),
   'osprey.flac': (OGA + 'osprey.flac', 'CC BY-SA 4.0', 'antumdeluge', 'https://opengameart.org/content/osprey-sound'),
 }
 os.makedirs(SRC, exist_ok=True); os.makedirs(OUT, exist_ok=True)
@@ -25,6 +27,8 @@ for fn, (url, *_r) in FILES.items():
         if not url: sys.exit('нет файла ' + SRC + fn + ' — положите его вручную')
         data = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300).read()
         open(SRC + fn, 'wb').write(data); print('скачано', fn, len(data) // 1024, 'КБ')
+if not os.path.exists(SRC + 'waterfall3.ogg'):
+    import zipfile; open(SRC + 'waterfall3.ogg', 'wb').write(zipfile.ZipFile(SRC + 'stream-waterfall.zip').read('stream-waterfall/waterfall3.ogg'))
 for f in os.listdir(OUT):   # старые файлы
     if f.endswith('.mp3'): os.remove(OUT + '/' + f)
 SR = 44100
@@ -80,6 +84,8 @@ for t0, t1 in phrases(xe):
     y = xe[int(t0 * SR):int(t1 * SR)]
     k = len(meta['raptor']) + 1; save(norm_rms(fades(y, 0.01, 0.1), -20), f'raptor{k}.mp3', 80); meta['raptor'].append(f'raptor{k}.mp3')
 k = len(meta['raptor']) + 1; save(norm_rms(fades(load('osprey.flac', 'highpass=f=500'), 0.01, 0.15), -20), f'raptor{k}.mp3', 80); meta['raptor'].append(f'raptor{k}.mp3')
+# водопад (AH3): самый ровный отрезок записи (разброс громкости по 0,5 с — 5 %), без гула ниже 60 Гц
+save(norm_rms(load('waterfall3.ogg', 'highpass=f=60')[int(19.4 * SR):int(40.7 * SR)], -25), 'waterfall.mp3', 80); meta['wf'] = 'waterfall.mp3'
 json.dump(meta, open(OUT + '/sounds.json', 'w'), ensure_ascii=False)
 lines = ['Звуки окружения в «Полихронионе»:', '']
 for fn, (url, lic, author, page) in FILES.items(): lines.append(f'{author} — {lic} — {page}')
