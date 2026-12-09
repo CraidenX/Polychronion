@@ -87,6 +87,9 @@ tr.urow{cursor:grab} tr.urow:active{cursor:grabbing}
 button.drop{outline:2px dashed var(--gold);background:rgba(217,183,95,.25)}
 #newver{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:60;background:rgba(20,12,24,.96);border:1px solid var(--gold);border-radius:8px;padding:8px 12px;color:var(--gold2);font-size:14px;box-shadow:0 4px 18px rgba(0,0,0,.5)}
 #zoombtns{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:4px;z-index:5}
+#lblmenu{position:absolute;right:42px;top:40px;display:flex;flex-direction:column;gap:3px;background:rgba(30,22,30,.92);border:1px solid var(--gold);border-radius:6px;padding:5px;white-space:nowrap}
+#lblmenu.hidden{display:none}
+#zoombtns #lblmenu button{width:auto;height:30px;font-size:13px;padding:0 10px;text-align:left}
 #zoombtns button{width:36px;height:36px;padding:0;font-size:20px}
 #sidecol{width:340px;max-width:45%;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
 #side{flex:1 1 auto;overflow:auto;padding:10px;min-height:0}
@@ -155,7 +158,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
     <div id="view-map" class="view">
       <div id="mapwrap">
         <div id="mapinner" class="hidden"><img id="mapimg" alt="Карта"></div>
-        <canvas id="veccv"></canvas><canvas id="wavecv"></canvas><canvas id="cloudcv"></canvas><div id="mapover"><div id="markers"></div></div><div id="ptip" class="hidden"></div><div id="maploading"><div class="lbox"><div>Загрузка карты…</div><div class="lbar"><div class="lfill"></div></div><div class="ltxt"></div></div></div><div id="msearchbox" class="hidden"><input id="msearch" type="search" placeholder="Найти регион, провинцию…" autocomplete="off"><div id="msres" class="hidden"></div></div><div id="zoombtns"><button id="zsearch" title="Поиск (клавиша /)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><button id="zmode" title="Режим карты: политическая (M — местность)"><svg width="20" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M1 18 8 5l4 7 3-4 8 10z"/><path d="M6.3 8.2 8 5l1.8 3.2"/></svg></button><button id="zin" title="Приблизить">+</button><button id="zout" title="Отдалить">−</button><button id="zfit" title="Вся карта">⤢</button></div>
+        <canvas id="veccv"></canvas><canvas id="wavecv"></canvas><canvas id="cloudcv"></canvas><div id="mapover"><div id="markers"></div></div><div id="ptip" class="hidden"></div><div id="maploading"><div class="lbox"><div>Загрузка карты…</div><div class="lbar"><div class="lfill"></div></div><div class="ltxt"></div></div></div><div id="msearchbox" class="hidden"><input id="msearch" type="search" placeholder="Найти регион, провинцию…" autocomplete="off"><div id="msres" class="hidden"></div></div><div id="zoombtns"><button id="zsearch" title="Поиск (клавиша /)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><button id="zlbl" title="Подписи: Обычные подписи"><span style="font:700 15px Georgia,serif">Аа</span></button><div id="lblmenu" class="hidden"><button data-m="std">Обычные подписи</button><button data-m="st">Государства</button><button data-m="pv">Регионы и провинции</button></div><button id="zmode" title="Режим карты: политическая (M — местность)"><svg width="20" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M1 18 8 5l4 7 3-4 8 10z"/><path d="M6.3 8.2 8 5l1.8 3.2"/></svg></button><button id="zin" title="Приблизить">+</button><button id="zout" title="Отдалить">−</button><button id="zfit" title="Вся карта">⤢</button></div>
       </div>
       <div id="sidecol"><div id="side"></div><div id="minibox"></div></div>
     </div>
@@ -173,7 +176,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 154, "date": "09.12.2026 11:08"};
+const GAME_VERSION = {"v": 155, "date": "09.12.2026 12:09"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -327,7 +330,7 @@ const LEGACY_LINKS = [
   ['epirus','dyrr','land'],['epirus','achaea','sea'],['dyrr','rascia','land'],
   ['athens','achaea','land'],['athens','morea','land'],['athens','negro','strait'],['achaea','morea','land'],
   ['morea','crete','sea'],['morea','archip','sea'],['negro','archip','sea'],['archip','crete','sea'],['archip','chios','sea'],['archip','caria','sea'],
-  ['lesbos','mysia','sea'],['lesbos','chios','sea'],['chios','smyrna','sea'],
+  ['lesbos','mysia','sea'],['lesbos','chios','sea'],['chios','smyrna','strait'],
   ['bithynia','nikomed','land'],['bithynia','prusa','land'],['bithynia','sogut','land'],['bithynia','germiyan','land'],
   ['nikomed','sogut','land'],['nikomed','paphl','land'],['prusa','mysia','land'],['prusa','germiyan','land'],['prusa','sogut','land'],
   ['mysia','smyrna','land'],['mysia','phila','land'],['mysia','germiyan','land'],
@@ -3618,7 +3621,10 @@ function setupPanZoom() {
   $('zfit').onclick = e => { e.stopPropagation(); fitMap(); };
   w.addEventListener('contextmenu', e => { e.preventDefault(); if (G) mapOrder(e); });   // AB2: правая кнопка — приказ (не отмена)
   $('zmode').onclick = e => { e.stopPropagation(); setMapMode(UI.mapMode === 'geo' ? 'pol' : 'geo'); };
-  ['zin', 'zout', 'zfit', 'zsearch', 'zmode'].forEach(id => $(id).addEventListener('pointerdown', e => e.stopPropagation()));
+  ['zin', 'zout', 'zfit', 'zsearch', 'zmode', 'zlbl', 'lblmenu'].forEach(id => $(id).addEventListener('pointerdown', e => e.stopPropagation()));
+  $('zlbl').onclick = e => { e.stopPropagation(); $('lblmenu').classList.toggle('hidden'); };
+  document.querySelectorAll('#lblmenu button').forEach(q => q.onclick = e => { e.stopPropagation(); setLblMode(q.dataset.m); $('lblmenu').classList.add('hidden'); });
+  setLblMode(UI.lblMode);
   window.addEventListener('resize', () => { clampView(); applyView(); });
 }
 function provAt(clientX, clientY) {
@@ -4419,7 +4425,7 @@ function tintCanvas(src, sx, sy, sw, sh, col, an, tb, sat, rel) {
   if (rel && !col) col = [0.6, 0.56, 0.36];   // холм-выступ без тона — средний цвет земли
   if (!col || !cpu) { x.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh); if (!col) return c; }
   const im = cpu ? TSP.pxc.getImageData(sx, sy, sw, sh) : x.getImageData(0, 0, sw, sh), d = im.data, cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
-  if (rel && col !== 'S') { for (let o = 0; o < d.length; o += 4) { const k = 1 + (d[o] / 255 - 0.5) * rel; d[o] = 255 * Math.min(1, col[0] * k); d[o + 1] = 255 * Math.min(1, col[1] * k); d[o + 2] = 255 * Math.min(1, col[2] * k); } x.putImageData(im, 0, 0); return c; }   // холм — выступ земли: её цвет × светотень
+  if (rel && col !== 'S') { for (let o = 0; o < d.length; o += 4) { const k = 1 + (d[o] / 255 - 0.5) * rel, q = (d[o + 1] / 255 - 0.5) * 2; d[o] = 255 * Math.min(1, col[0] * k * (1 + 0.22 * q)); d[o + 1] = 255 * Math.min(1, col[1] * k * (1 + 0.3 * q)); d[o + 2] = 255 * Math.min(1, col[2] * k * (1 + 0.16 * q));   /* R — светотень, G — травяная фактура (mkhills.py) */ } x.putImageData(im, 0, 0); return c; }   // холм — выступ земли: её цвет × светотень
   if (col === 'S') { sepiaPx(d); x.putImageData(im, 0, 0); return c; }   // U8: полоса за краем карты
   if (sat != null && sat !== 1) for (let o = 0; o < d.length; o += 4) { const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11; d[o] = l + (d[o] - l) * sat; d[o + 1] = l + (d[o + 1] - l) * sat; d[o + 2] = l + (d[o + 2] - l) * sat; }   // V6: холмы и кочки бледнее
   for (let yy = 0; yy < sh; yy++) {
@@ -4892,42 +4898,89 @@ function provLabels() {
   for (const g in LF) { const id = ID_BY_IDX[+g]; if (id) out.push(lblBox(lblStraight(Object.assign({ lv: 'pv', id }, LF[g]), +g))); }
   return PIX.pvl = out;
 }
+// Режим подписей (кнопка «Аа» у масштаба, localStorage poly_lbl): std — как было (державы до 1,6×, регионы 1,6–5×);
+//   st — державы видны на любом приближении; pv — регионы на любом приближении. Таблички владений — всегда с 3×.
+const LBLMODES = { std: 'Обычные подписи', st: 'Государства', pv: 'Регионы и провинции' };
+UI.lblMode = (() => { try { const m = localStorage.getItem('poly_lbl'); return m in LBLMODES ? m : 'std'; } catch (e) { return 'std'; } })();
+function setLblMode(m) { UI.lblMode = m in LBLMODES ? m : 'std'; try { localStorage.setItem('poly_lbl', UI.lblMode); } catch (e) {} const b = $('zlbl'); if (b) { b.classList.toggle('on', UI.lblMode !== 'std'); b.title = 'Подписи: ' + LBLMODES[UI.lblMode]; } document.querySelectorAll('#lblmenu button').forEach(q => q.classList.toggle('on', q.dataset.m === UI.lblMode)); scheduleVector(); }
+const ovFrac = (r, list) => { let o = 0; const ar = Math.max(1, (r[2] - r[0]) * (r[3] - r[1])); for (const [q, w] of list) { const ix = Math.min(r[2], q[2]) - Math.max(r[0], q[0]), iy = Math.min(r[3], q[3]) - Math.max(r[1], q[1]); if (ix > 0 && iy > 0) o = Math.max(o, ix * iy / ar * w); } return o; };
+// Подпись по видимой части (режимы подписей, сильное приближение): центр тяжести видимых земель державы/региона — точки на сетке,
+//   привязанной к карте (при сдвиге камеры не дрожит), у краёв экрана вес плавно падает — подпись едет плавно, а не прыгает.
+function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, drawn) {
+  if (a0 <= 0.01 || !PIX.ids) return; const Wv = vx1 - vx0, Hv = vy1 - vy0, st = Math.pow(2, Math.round(Math.log2(Math.max(Wv, Hv) / 36))), acc = new Map(); let tot = 0;
+  for (let gy = Math.floor(vy0 / st); gy * st <= vy1; gy++) for (let gx = Math.floor(vx0 / st); gx * st <= vx1; gx++) {
+    const x = gx * st + st / 2, y = gy * st + st / 2; if (x < vx0 || x > vx1 || y < vy0 || y > vy1) continue;
+    const w = smooth01(Math.min(x - vx0, vx1 - x) / (Wv * 0.12)) * smooth01(Math.min(y - vy0, vy1 - y) / (Hv * 0.12)); tot += 1;
+    const px = Math.floor(x / PIX.s), py = Math.floor(y / PIX.s); if (px < 0 || py < 0 || px >= PIX.w || py >= PIX.h) continue;
+    const id = PIX.ids[py * PIX.w + px]; if (!id || w <= 0) continue; const k = keyOf(id - 1); if (k == null) continue;
+    let q = acc.get(k); if (!q) acc.set(k, q = [0, 0, 0]); q[0] += w; q[1] += x * w; q[2] += y * w;
+  }
+  const L = [...acc].filter(([, q]) => q[0] >= tot * 0.04).sort((a, b) => b[1][0] - a[1][0]);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; if ('letterSpacing' in ctx) ctx.letterSpacing = (sty.ls * dpr) + 'px';
+  const fs = sty.fs * dpr; ctx.font = `${sty.font} ${fs.toFixed(1)}px Georgia,serif`; ctx.lineJoin = 'round';
+  for (const [k, q] of L) {
+    const t = textOf(k); if (!t) continue; const wq = smooth01((q[0] / tot - 0.04) / 0.08);
+    const w = ctx.measureText(t).width, X = clamp(dpr * (v.x + q[1] / q[0] * z), w / 2 + 8 * dpr, dpr * (v.x + vx1 * z) - w / 2 - 8 * dpr), Y = dpr * (v.y + q[2] / q[0] * z);
+    const r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7], a = a0 * wq * clamp(1 - ovFrac(r, drawn) * 2.2, 0, 1); if (a < 0.02) continue; drawn.push([r, a / a0]);
+    ctx.globalAlpha = a; ctx.lineWidth = sty.lw * dpr; ctx.strokeStyle = sty.halo; ctx.strokeText(t, X, Y); ctx.fillStyle = sty.fill(k); ctx.fillText(t, X, Y);
+  }
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+}
 function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (!MAPINFO.provs || !G || !G.prov || !PIX.ids) return;
-  const aS = fadeOut(z, LADDER.st[1]), aP = fadeIn(z, LADDER.pv[0]) * fadeOut(z, LADDER.pv[1]);
+  const md = UI.lblMode || 'std';
+  const dS = md === 'st' ? fadeIn(z, 2.2) : 0, dP = md === 'pv' ? fadeIn(z, LADDER.pv[1]) : 0;   // режимы: с 2,2× (державы) и 5× (регионы) — подпись по видимой части
+  const aS = md === 'st' ? 1 - dS : fadeOut(z, LADDER.st[1]), aP = fadeIn(z, LADDER.pv[0]) * (md === 'pv' ? 1 - dP : fadeOut(z, LADDER.pv[1]));
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-  const pass = (list, a) => {
-    if (a <= 0.01) return;
-    for (const t of list) {
-      const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-      const fsC = t.h * z; if (fsC < LBL_MIN_SCR + 1) { if (t.lv === 'st') far.push(t); continue; }
-      const cap = LBLR[t.lv].cap, kq = fsC > cap ? cap / fsC : 1, gl = t.nc ? t.g : lblShrink(t, kq);   // Y1 (nc — сборка не нашла места для сжатия: буквы мельче на тех же местах): потолок — буквы мельче и ближе к центру
-      const fs = Math.min(fsC, cap) * dpr; let fill, halo;
-      if (t.lv === 'st') { fill = stLabelCol(t.f); halo = 'rgba(248,240,220,0.88)'; }
-      else { fill = '#3a2a1a'; halo = 'rgba(245,235,210,0.8)'; }   // Y3: тёмно-коричневый, кремовый ореол 2–3 px
-      ctx.globalAlpha = a; ctx.font = `${LBLR[t.lv].font} ${fs.toFixed(1)}px Georgia,serif`; const lw = t.lv === 'st' ? Math.max(1.5 * dpr, fs / 5) : 2 * clamp(fs / dpr * 0.17, 2, 3) * dpr, bw = (LBLR[t.lv].bold || 0) * fs; ctx.lineWidth = lw;
-      for (const [c, x, y, ang] of gl) {
-        if (c === ' ') continue;
-        ctx.setTransform(1, 0, 0, 1, dpr * (v.x + x * z), dpr * (v.y + y * z)); ctx.rotate(ang * Math.PI / 180);
-        ctx.strokeStyle = halo; ctx.strokeText(c, 0, 0); ctx.fillStyle = fill; ctx.fillText(c, 0, 0);
-        if (bw) { ctx.lineWidth = bw; ctx.strokeStyle = fill; ctx.strokeText(c, 0, 0); ctx.lineWidth = lw; }
-      }
+  const drawn = [];   // прямоугольники уже нарисованных подписей держав (экран) и их непрозрачность: перекрытие — плавное гашение, без скачков
+  const glyphs = (t, gl, fs, a) => {
+    let fill, halo;
+    if (t.lv === 'st') { fill = stLabelCol(t.f); halo = 'rgba(248,240,220,0.88)'; }
+    else { fill = '#3a2a1a'; halo = 'rgba(245,235,210,0.8)'; }   // Y3: тёмно-коричневый, кремовый ореол 2–3 px
+    ctx.globalAlpha = a; ctx.font = `${LBLR[t.lv].font} ${fs.toFixed(1)}px Georgia,serif`; const lw = t.lv === 'st' ? Math.max(1.5 * dpr, fs / 5) : 2 * clamp(fs / dpr * 0.17, 2, 3) * dpr, bw = (LBLR[t.lv].bold || 0) * fs; ctx.lineWidth = lw;
+    for (const [c, x, y, ang] of gl) {
+      if (c === ' ') continue;
+      ctx.setTransform(1, 0, 0, 1, dpr * (v.x + x * z), dpr * (v.y + y * z)); ctx.rotate(ang * Math.PI / 180);
+      ctx.strokeStyle = halo; ctx.strokeText(c, 0, 0); ctx.fillStyle = fill; ctx.fillText(c, 0, 0);
+      if (bw) { ctx.lineWidth = bw; ctx.strokeStyle = fill; ctx.strokeText(c, 0, 0); ctx.lineWidth = lw; }
     }
   };
-  const far = [];
-  pass(stateLabels(), aS); pass(provLabels(), aP);
-  if (far.length && aS > 0.01) {   // AD7: держава при сильном отдалении — прямой подписью постоянного размера в середине её подписи; крупные — первыми, без наложений
-    const fit = [], sz = t => (t.bx[2] - t.bx[0]) * (t.bx[3] - t.bx[1]);
-    far.sort((a, b) => sz(b) - sz(a)); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = aS; if ('letterSpacing' in ctx) ctx.letterSpacing = (1.5 * dpr) + 'px';
-    for (const t of far) {
+  // державы: изогнутая подпись (буквы ≥ 7 px) и прямая «издали» — плавный переход по размеру букв 7–11 px, без скачка места и кегля
+  if (aS > 0.01) {
+    const L = [];
+    for (const t of stateLabels()) {
+      const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+      const fsC = t.h * z, wC = smooth01((fsC - LBL_MIN_SCR) / 4), cap = LBLR.st.cap;
       let mx = 0, my = 0; for (const q of t.g) { mx += q[1]; my += q[2]; } mx /= t.g.length; my /= t.g.length;
-      const X = dpr * (v.x + mx * z), Y = dpr * (v.y + my * z), fs = clamp(t.h * z * 1.5, 9, 12) * dpr;
-      ctx.font = `700 ${fs.toFixed(1)}px Georgia,serif`; const w = ctx.measureText(t.t || '').width, r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7];
-      if (fit.some(q => q[0] < r[2] && q[2] > r[0] && q[1] < r[3] && q[3] > r[1])) continue; fit.push(r);
-      ctx.lineWidth = Math.max(2 * dpr, fs / 4); ctx.strokeStyle = 'rgba(248,240,220,0.9)'; ctx.strokeText(t.t || '', X, Y); ctx.fillStyle = stLabelCol(t.f); ctx.fillText(t.t || '', X, Y);
+      L.push({ t, fsC, wC, cap, mx, my, ar: (b[2] - b[0]) * (b[3] - b[1]) });
     }
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    L.sort((a, b) => b.ar - a.ar);
+    for (const o of L) {
+      const { t, fsC, wC, cap } = o;
+      if (wC > 0.01) {   // изогнутая
+        const kq = fsC > cap ? cap / fsC : 1, gl = t.nc ? t.g : lblShrink(t, kq), fs = Math.min(fsC, cap) * dpr;
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const g of gl) { const X = dpr * (v.x + g[1] * z), Y = dpr * (v.y + g[2] * z); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+        const r = [x0 - fs * 0.45, y0 - fs * 0.55, x1 + fs * 0.45, y1 + fs * 0.55], a = aS * wC * clamp(1 - ovFrac(r, drawn) * 2.2, 0, 1);
+        if (a > 0.01) { glyphs(t, gl, fs, a); drawn.push([r, a / aS]); }
+      }
+      if (wC < 0.99) {   // прямая, постоянного размера издали (8–11 px), растёт вместе с изогнутой на переходе
+        const X = dpr * (v.x + o.mx * z), Y = dpr * (v.y + o.my * z), fs = clamp(fsC * 1.1, 8, 11) * dpr;
+        ctx.setTransform(1, 0, 0, 1, 0, 0); if ('letterSpacing' in ctx) ctx.letterSpacing = (1.2 * dpr) + 'px';
+        ctx.font = `700 ${fs.toFixed(1)}px Georgia,serif`; const w = ctx.measureText(t.t || '').width, r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7];
+        const a = aS * (1 - wC) * clamp(1 - ovFrac(r, drawn) * 2.2, 0, 1);
+        if (a > 0.01) { ctx.globalAlpha = a; ctx.lineWidth = Math.max(2 * dpr, fs / 4); ctx.strokeStyle = 'rgba(248,240,220,0.9)'; ctx.strokeText(t.t || '', X, Y); ctx.fillStyle = stLabelCol(t.f); ctx.fillText(t.t || '', X, Y); drawn.push([r, a / aS]); }
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+      }
+    }
   }
+  if (aP > 0.01) for (const t of provLabels()) {   // регионы
+    const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
+    const fsC = t.h * z; if (fsC < LBL_MIN_SCR + 1) continue;
+    const cap = LBLR.pv.cap, kq = fsC > cap ? cap / fsC : 1, gl = t.nc ? t.g : lblShrink(t, kq);
+    glyphs(t, gl, Math.min(fsC, cap) * dpr, aP);
+  }
+  if (dS > 0.01) { const T = {}; for (const t of stateLabels()) T[t.f] = t.t; viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, k => { const f = G.prov[k]; return f && FACTIONS[f] && f !== 'free' && f !== 'rebel' && MAPINFO.provs[k] && MAPINFO.provs[k][0] >= 0 ? f : null; }, f => T[f] || fname(f).toUpperCase(), { font: '700', fs: 17, ls: 3, lw: 3.4, halo: 'rgba(248,240,220,0.9)', fill: f => stLabelCol(f) }, dS * 0.9, drawn); }
+  if (dP > 0.01) { const T = {}; for (const t of provLabels()) T[t.id] = t.t; viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, k => { const p = MAPINFO.provs[k]; return p && p[0] >= 0 ? ID_BY_IDX[p[0]] : null; }, id => T[id] || (RNAME[id] || '').toUpperCase(), { font: '400', fs: 14, ls: 2.5, lw: 3, halo: 'rgba(245,235,210,0.85)', fill: () => '#3a2a1a' }, dP * 0.9, drawn); }
   ctx.restore();
 }
 // W4: политическая мини-карта — по текущим владельцам (как make_minimap.py): суша обесцвечена, заливка цветом державы, тёмные границы держав.
@@ -5157,7 +5210,7 @@ function tchWorkerMain() {
     c = new OffscreenCanvas(sw, sh); const x = c.getContext('2d'); const rel = st.rel, col2 = rel && !col ? [0.6, 0.56, 0.36] : col;
     if (!col2) { x.drawImage(A, r[0], r[1], sw, sh, 0, 0, sw, sh); T.set(key, c); return c; }
     const im = AD.getImageData(r[0], r[1], sw, sh), d = im.data;
-    if (rel && col2 !== 'S') { for (let o = 0; o < d.length; o += 4) { const k = 1 + (d[o] / 255 - 0.5) * rel; d[o] = 255 * Math.min(1, col2[0] * k); d[o + 1] = 255 * Math.min(1, col2[1] * k); d[o + 2] = 255 * Math.min(1, col2[2] * k); } x.putImageData(im, 0, 0); T.set(key, c); return c; }   // холм — выступ земли
+    if (rel && col2 !== 'S') { for (let o = 0; o < d.length; o += 4) { const k = 1 + (d[o] / 255 - 0.5) * rel, q = (d[o + 1] / 255 - 0.5) * 2; d[o] = 255 * Math.min(1, col2[0] * k * (1 + 0.22 * q)); d[o + 1] = 255 * Math.min(1, col2[1] * k * (1 + 0.3 * q)); d[o + 2] = 255 * Math.min(1, col2[2] * k * (1 + 0.16 * q));   /* R — светотень, G — травяная фактура (mkhills.py) */ } x.putImageData(im, 0, 0); T.set(key, c); return c; }   // холм — выступ земли
     const cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
     if (col === 'S') { for (let o = 0; o < d.length; o += 4) { const l = (d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11); d[o] = Math.min(255, d[o] * 0.3 + 0.7 * (l * 1.07 + 15)); d[o + 1] = Math.min(255, d[o + 1] * 0.3 + 0.7 * (l * 0.95 + 8)); d[o + 2] = d[o + 2] * 0.3 + 0.7 * l * 0.76; } x.putImageData(im, 0, 0); T.set(key, c); return c; }   // U8: сепия
     for (let yy = 0; yy < sh; yy++) {

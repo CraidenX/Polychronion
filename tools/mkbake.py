@@ -76,7 +76,7 @@ def sprite(set_, v, w):   # спрайт набора нужной ширины 
 def tint(im, col, an=0.78, tb=(0.15, 0.6), sat=1.0, rel=None):
     a = np.asarray(im).astype(np.float32) / 255; rgb = a[..., :3]; h = a.shape[0]
     if rel and col is not None:   # холм-выступ (mkhills.py): цвет земли × светотень
-        k = 1 + (rgb[..., 0] - 0.5) * rel; a[..., :3] = np.clip(np.asarray(col, np.float32)[None, None, :] * k[..., None], 0, 1); return Image.fromarray((a * 255).astype(np.uint8), 'RGBA')
+        k = 1 + (rgb[..., 0] - 0.5) * rel; q = (rgb[..., 1] - 0.5) * 2; a[..., :3] = np.clip(np.asarray(col, np.float32)[None, None, :] * k[..., None] * (1 + q[..., None] * np.array([0.22, 0.3, 0.16], np.float32)), 0, 1)   # R — светотень, G — травяная фактура; return Image.fromarray((a * 255).astype(np.uint8), 'RGBA')
     if sat != 1.0: l0 = (rgb @ np.array([0.3, 0.59, 0.11], np.float32))[..., None]; rgb = np.clip(l0 + (rgb - l0) * sat, 0, 1); a[..., :3] = rgb   # V6
     if col is None:   # U8: полоса за краем карты — сепия (обесцвечивание 70 %, тёплый тон)
         l_ = rgb @ np.array([0.3, 0.59, 0.11], np.float32); sep = np.stack([l_ * 1.07 + 0.06, l_ * 0.95 + 0.03, l_ * 0.76], -1)
