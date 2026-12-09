@@ -139,6 +139,7 @@ miss = oland & (oid < 0)
 if miss.any():
     _, (iy, ix) = nd.distance_transform_edt(oid < 0, return_indices=True)
     oid[miss] = oid[iy[miss], ix[miss]]
+import sys; sys.path.insert(0, SP); from outer_split import split as _osplit; oid, _ = _osplit(oid, [o[0] for o in OUTER])   # Италия / Германия — по Альпам
 img[..., 2][oland] = (100 + np.clip(oid[oland], 0, 55)).astype(np.uint8)
 mi['outer'] = [o[:4] for o in OUTER]
 # доля гор в каждой провинции

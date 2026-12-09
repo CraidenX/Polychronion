@@ -150,7 +150,22 @@ if ed is not None and 'STREAM' in globals():
     for i in range(int(L / 2) + 1):
         u = i / int(L / 2); q = a + (b - a) * u + nrm * (np.sin(np.pi * u) * L * 0.12 + np.sin(u * np.pi * 5) * 1.2 * np.sin(np.pi * u))
         pts += [round(float(q[0]), 1), round(float(q[1]), 1)]
-    RJ['edges'].append({'o': 1, 'b': 0, 'w': 1.1, 'wf': 1, 'p': pts}); rep.append(('Ручей Эдессы', 'проведён', f'{L:.0f} px к реке на востоке, {len(pts) // 2} точек'))
+    RJ['edges'].append({'o': 1, 'b': 0, 'w': 0.75, 'wf': 1, 'p': pts}); rep.append(('Ручей Эдессы', 'проведён', f'{L:.0f} px к реке на востоке, {len(pts) // 2} точек'))
+# горные ручьи (просьба автора «пару горных ручьёв»): к истоку реки — от ближайшей горы выше по течению (18–36 px; начало — под горой), извилисто, тоньше рек
+BROOKS = [(1528, 674, 'Родопы'), (1408, 1422, 'Пелопоннес'), (2464, 1344, 'Анатолия')]
+MT_ = [it for it in items if it[0].startswith(('massif_', 'sum_'))]; MXY = np.array([[it[2], it[3]] for it in MT_])
+for bx, by, nm in BROOKS:
+    e = min((e for e in E if not e.get('wf')), key=lambda e: np.hypot(e['p'][0] - bx, e['p'][1] - by)); h0 = np.array(e['p'][:2], float)
+    up = h0 - np.array(e['p'][2:4], float); up /= np.hypot(*up) + 1e-9
+    d = np.hypot(*(MXY - h0).T); cs = ((MXY - h0) @ up) / np.maximum(d, 1); ok = (d > 18) & (d < 36) & (cs > 0.5)
+    if not ok.any(): rep.append((f'Ручей ({nm})', 'не проведён', 'нет горы выше истока')); continue
+    j = int(np.argmin(np.where(ok, d, 1e9))); a = MXY[j] + (h0 - MXY[j]) / d[j] * 2.0; b = h0; L = np.hypot(*(b - a)); t_ = (b - a) / L; nr = np.array([-t_[1], t_[0]])
+    pts = []; n = max(4, int(L / 1.5))
+    for i in range(n + 1):
+        u = i / n; q = a + (b - a) * u + nr * np.sin(np.pi * u) * (L * 0.08 + 1.3 * np.sin(u * np.pi * 4 + bx))
+        pts += [round(float(q[0]), 1), round(float(q[1]), 1)]
+    RJ['edges'].append({'o': 1, 'b': 0, 'w': 0.75, 'wf': 1, 'p': pts}); rep.append((f'Ручей ({nm})', 'проведён', f'{L:.0f} px от горы {MT_[j][0]} к истоку ({h0[0]:.0f}, {h0[1]:.0f})'))
+if True:
     json.dump(RJ, open(OUT + '/rivers.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 # атлас
 Wa = max(t[1].width for t in sheet) if sheet else 1; Ha = sum(t[1].height + 2 for t in sheet) if sheet else 1

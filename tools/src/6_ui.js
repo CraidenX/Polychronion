@@ -1370,8 +1370,8 @@ function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   }
   const G2 = [...groups.values()].sort((a, b) => a.w - b.w);
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = Math.min(1, u * 8);
-  for (const g of G2) { const w = g.w * zs; ctx.strokeStyle = g.b ? 'rgba(150,132,92,0.55)' : 'rgba(176,160,118,0.5)'; ctx.lineWidth = w + (g.b ? 3.5 : 2.6) * dpr; ctx.stroke(g.P); }   // берег
-  for (const g of G2) { const w = g.w * zs; ctx.strokeStyle = 'rgba(32,46,60,0.88)'; ctx.lineWidth = w + (g.b ? 1.8 : 1.1) * dpr; ctx.stroke(g.P); }                                     // кромка
+  for (const g of G2) { const w = g.w * zs; ctx.strokeStyle = g.b ? 'rgba(150,132,92,0.55)' : 'rgba(176,160,118,0.5)'; ctx.lineWidth = w + (g.b ? 3.5 : g.w < 1 ? 1.6 : 2.6) * dpr; ctx.stroke(g.P); }   // берег (ручьи — уже)
+  for (const g of G2) { const w = g.w * zs; ctx.strokeStyle = 'rgba(32,46,60,0.88)'; ctx.lineWidth = w + (g.b ? 1.8 : g.w < 1 ? 0.7 : 1.1) * dpr; ctx.stroke(g.P); }                                     // кромка
   for (const g of G2) { const w = g.w * zs; ctx.strokeStyle = g.b ? 'rgb(58,98,132)' : 'rgb(64,104,136)'; ctx.lineWidth = w; ctx.stroke(g.P); }                                            // вода
   for (const g of G2) if (g.b) { const w = g.w * zs; ctx.strokeStyle = 'rgba(120,160,190,0.35)'; ctx.lineWidth = Math.max(1, w * 0.35); ctx.stroke(g.P); }                                // стремнина
   ctx.restore();
@@ -2058,6 +2058,7 @@ function tchIdle() {
   setTimeout(tchIdle, 200);
   if (TCH.wst === 2) tchSea();
   if (TCH.wst === 2 && TCH.lsReady && ICO.st === 2 && TSP.st === 2 && !document.hidden && fbReq()) return;   // AG1: сначала запасной слой
+  if (TCH.wst === 2 && TCH.q.length && !document.hidden) { tchPump(); return; }   // очередь вида (видимые, запас за краем, цель колеса) — отправлять и в покое: кадров нет, а очередь стояла бы
   if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.6 || document.hidden) return;
   const inGame = G && !$('app').classList.contains('hidden'), v = UI.view, w = $('mapwrap');
   let cx, cy, L = 3, f = 1;
@@ -2072,7 +2073,7 @@ function tchIdle() {
     return; }
   // AG3: в игре — сначала экран вокруг камеры на всех трёх ступенях (ближайшая к текущей — первой): приближение к центру застаёт куски готовыми
   if (inGame) { const dp = Math.min(2, devicePixelRatio || 1), Wd = w.clientWidth, Hd = w.clientHeight; let n = 0;
-    for (const L2 of [...TCH.LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { const zz = Math.max(v.z, L2 / dp / 1.41), CS2 = TCH.P / L2, hw = Wd / 2 / zz, hh = Hd / 2 / zz;
+    for (const L2 of [...TCH.LV].sort((a, b) => Math.abs(Math.log(a / L)) - Math.abs(Math.log(b / L)))) { const zz = Math.max(v.z, L2 / dp / 1.41), CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.8, hh = Hd / 2 / zz * 1.8;   // с запасом 40 % за краем
       for (const f2 of f === 1 && L2 * 1.41 / dp >= LADDER.detail - 0.5 ? [1, 2] : [f])   // «Местность»: с 5× — и слой мелких деталей
       for (let Y = Math.floor((cy - hh) / CS2); Y <= Math.floor((cy + hh) / CS2); Y++) for (let X = Math.floor((cx - hw) / CS2); X <= Math.floor((cx + hw) / CS2); X++) {
         const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 6) return;
@@ -2126,6 +2127,10 @@ function terrainLiveF(ctx, vx0, vy0, vx1, vy1, z, dpr, v, f, alpha, shade) {
   if (W2) TCH.q.length = 0;   // очередь — заново каждый кадр (по текущему виду)
   const CS = P / L, cx0 = Math.floor(vx0 / CS), cy0 = Math.floor(vy0 / CS), cx1 = Math.floor(vx1 / CS), cy1 = Math.floor(vy1 / CS), list = [];
   for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) list.push([Math.hypot((cx + 0.5) * CS - mx, (cy + 0.5) * CS - my), cx, cy]);
+  if (W2) {   // запас за краем экрана: ~40 % вида с каждой стороны (не меньше куска) — после видимых и цели колеса
+    const mxg = Math.max(CS, (vx1 - vx0) * 0.4), myg = Math.max(CS, (vy1 - vy0) * 0.4), X0 = Math.max(0, Math.floor((vx0 - mxg) / CS)), Y0 = Math.max(0, Math.floor((vy0 - myg) / CS)), X1 = Math.floor((vx1 + mxg) / CS), Y1 = Math.floor((vy1 + myg) / CS);
+    for (let cy = Y0; cy <= Y1; cy++) for (let cx = X0; cx <= X1; cx++) if (cx < cx0 || cx > cx1 || cy < cy0 || cy > cy1) want(L, f, cx, cy, 6e4 + Math.hypot((cx + 0.5) * CS - mx, (cy + 0.5) * CS - my));
+  }
   list.sort((a, b) => a[0] - b[0]); let pending = false; if (!TCH.visF || TCH.visF !== VEC.frameN) { TCH.vis.clear(); TCH.visF = VEC.frameN; }
   for (const [d, cx, cy] of list) {
     const key = L + ':' + f + ':' + cx + ':' + cy; TCH.vis.add(key);
@@ -3095,8 +3100,9 @@ function volcFrame0(now) {
 if (!HEADLESS) requestAnimationFrame(volcFrame);
 // AH2: анимация водопадов по маске воды (R струя, G чаша/ручей, B пена; waterfalls_mask.webp — та же раскладка, что у атласа).
 // Только видимые, с 2×, свой маленький холст на каждый, 20 кадров/с; в политическом режиме — нет; идёт и на паузе (окружение, не игровое время).
-// Струя: петля вертикальных штрихов высотой 2H бежит вниз, цикл 0,8 с, яркость ±16 %; чаша — горизонтальная рябь в 4 раза медленнее, ±7 %;
-// пена — плавно меняющийся шум, 35–60 % белого; туман — размытая пена (~1/60 ширины), белый, 0,30–0,40 с дыханием 1,2 с, может выходить за силуэт.
+// Струя: петля вертикальных штрихов высотой 2H бежит вниз, цикл 1,4 с (ТЗ — 0,8; автор: медленнее и плавнее), яркость ±13 %, сдвиг с долями строки;
+// чаша — рябь в 4 раза медленнее, ±7 %; пена — плавно меняющийся шум (круг 2,8 с), 35–60 % белого; туман — размытая пена (~1/60 ширины), 0,30–0,40, дыхание 2 с.
+// Заготовка (текстуры, маски) — порциями ≤ 4 мс за кадр, пока готовится — прежняя (растянутая) или только неподвижный кусок.
 const WFA = { last: 0, key: '', c: new Map(), ms: 0 };
 function wfBlur(a, w, h, sx, sy, wrap) {   // гаусс ≈ три прохода коробкой; wrap — по кругу (петли текстур), иначе — край повторяется
   const rad = s => Math.max(0, Math.round((Math.sqrt(4 * s * s + 1) - 1) / 2)), n0 = Math.max(w, h), t = new Float32Array(n0 * 3 + 4);
@@ -3115,33 +3121,33 @@ function wfBlur(a, w, h, sx, sy, wrap) {   // гаусс ≈ три проход
 }
 function wfNorm(a) { let m = 0, s = 0; for (const v of a) m += v; m /= a.length; for (const v of a) s += (v - m) * (v - m); s = Math.sqrt(s / a.length) || 1; for (let i = 0; i < a.length; i++) a[i] = (a[i] - m) / s; return a; }
 function wfNoise(n, seed) { const a = new Float32Array(n); let s = seed >>> 0; for (let i = 0; i < n; i++) { s = (s * 1664525 + 1013904223) >>> 0; a[i] = s / 4294967296; } return a; }
-const WF_KF = 12, WF_FOAM_T = 1.6;   // пена: 12 опорных кадров шума, плавно по кругу за 1,6 с
-function wfBuild(m, W) {   // заготовка водопада на ширину W px: основа (подкрашенный кусок), маски, текстуры-петли
+const WF_KF = 12, WF_FOAM_T = 2.8, WF_FALL_T = 1.4, WF_BR_T = 2.0;   // пена: 12 опорных кадров шума по кругу за 2,8 с; струя — 1,4 с; туман — 2 с
+function* wfBuild(m, W) {   // заготовка водопада на ширину W px: основа (подкрашенный кусок), маски, текстуры-петли
   const r = m.r, H = Math.max(2, Math.round(W * r[3] / r[2])), N = W * H, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
   x.drawImage(tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, W, H); const base = x.getImageData(0, 0, W, H).data.slice();
   x.clearRect(0, 0, W, H); x.drawImage(TSP.wfm, r[0], r[1], r[2], r[3], 0, 0, W, H); const md = x.getImageData(0, 0, W, H).data;   // A маски — разрыв границы, здесь не нужен (getImageData — без умножения на A)
   const fall = new Float32Array(N), pool = new Float32Array(N), foam = new Float32Array(N);
   for (let i = 0; i < N; i++) { const a = md[i * 4 + 3] / 255 || 0; if (!a) continue; fall[i] = md[i * 4] / 255; pool[i] = md[i * 4 + 1] / 255; foam[i] = md[i * 4 + 2] / 255; }
-  const mist = wfBlur(foam.slice(), W, H, Math.max(2, W / 60), Math.max(2, W / 60), false);
-  const TH = 2 * H, st = wfNorm(wfBlur(wfNoise(TH * W, 5), W, TH, 0.7, Math.max(2, H / 40), true)), rp = wfNorm(wfBlur(wfNoise(TH * W, 7), W, TH, Math.max(2, W / 80), 0.8, true));
+  yield; const mist = wfBlur(foam.slice(), W, H, Math.max(2, W / 60), Math.max(2, W / 60), false); yield;
+  const TH = 2 * H, st = wfNorm(wfBlur(wfNoise(TH * W, 5), W, TH, 0.8, Math.max(2.5, H / 28), true)); yield; const rp = wfNorm(wfBlur(wfNoise(TH * W, 7), W, TH, Math.max(2, W / 70), 1, true)); yield;
   const idx = []; for (let i = 0; i < N; i++) if (fall[i] + pool[i] + foam[i] > 0.02 || mist[i] > 0.03) idx.push(i);
   const n = idx.length, fn = new Float32Array(WF_KF * n);   // пена: опорные кадры шума (сглажены по месту), между ними — плавно
-  for (let k = 0; k < WF_KF; k++) { const f = wfNorm(wfBlur(wfNoise(N, 11 + k * 977), W, H, 1.2, 1.2, true)); for (let j = 0; j < n; j++) fn[k * n + j] = f[idx[j]]; }
+  for (let k = 0; k < WF_KF; k++) { const f = wfNorm(wfBlur(wfNoise(N, 11 + k * 977), W, H, 1.2, 1.2, true)); for (let j = 0; j < n; j++) fn[k * n + j] = f[idx[j]]; yield; }
   const img = x.createImageData(W, H);
   return { W, H, TH, cv, x, img, base, idx: Int32Array.from(idx), fall, pool, foam, mist, st, rp, fn, n };
 }
 function wfRender(e, T) {
   const { W, H, TH, base, idx, fall, pool, foam, mist, st, rp, fn, n } = e, d = e.img.data;
-  const sOff = Math.floor((T / 0.8 % 1) * TH), rOff = Math.floor((T / 3.2 % 1) * TH);   // струя — цикл 0,8 с; рябь — в 4 раза медленнее
+  const sF = (T / WF_FALL_T % 1) * TH, sOff = Math.floor(sF), sW = sF - sOff, rOff = Math.floor((T / (WF_FALL_T * 4) % 1) * TH);   // струя — цикл 1,4 с (с долями строки); рябь — в 4 раза медленнее
   const fp = (T / WF_FOAM_T % 1) * WF_KF, k0 = Math.floor(fp) % WF_KF, k1 = (k0 + 1) % WF_KF, fw = (1 - Math.cos(Math.PI * (fp - Math.floor(fp)))) / 2;
-  const br = 0.35 + 0.05 * Math.sin(2 * Math.PI * T / 1.2), my = Math.round(Math.sin(Math.PI * (T / 1.2 % 1)) * H * 0.01);   // туман: 0,30–0,40, дыхание 1,2 с
+  const br = 0.35 + 0.05 * Math.sin(2 * Math.PI * T / WF_BR_T), my = Math.round(Math.sin(Math.PI * (T / WF_BR_T % 1)) * H * 0.01);   // туман: 0,30–0,40, дыхание 2 с
   for (let j = 0; j < n; j++) {
     const p = idx[j], y = (p / W) | 0, xx = p - y * W, o = p * 4, al = base[o + 3] / 255;
-    const S = st[((y - sOff) % TH + TH) % TH * W + xx], R = rp[((y - rOff) % TH + TH) % TH * W + xx];
+    const y0_ = ((y - sOff) % TH + TH) % TH, S = st[y0_ * W + xx] * (1 - sW) + st[(y0_ + TH - 1) % TH * W + xx] * sW, R = rp[((y - rOff) % TH + TH) % TH * W + xx];
     const f = fn[k0 * n + j] * (1 - fw) + fn[k1 * n + j] * fw, fo = al > 0.3 ? Math.min(1, Math.max(0, foam[p] * (0.475 + 0.125 * f / 1.0))) : 0;   // пена 35–60 % белого (±1σ)
     const ym = Math.min(H - 1, Math.max(0, y + my)), mi = mist[ym * W + xx] * br;
-    const g = (1 + 0.16 * fall[p] * S) * (1 + 0.07 * pool[p] * R);
+    const g = (1 + 0.13 * fall[p] * S) * (1 + 0.07 * pool[p] * R);
     let A = al, r = base[o] * g, gg = base[o + 1] * g, b = base[o + 2] * g;
     r = r * (1 - fo) + 250 * fo; gg = gg * (1 - fo) + 250 * fo; b = b * (1 - fo) + 250 * fo;
     const mw = Math.min(1, mi);   // туман: внутри силуэта — подмешать белый, снаружи — белая дымка α ≤ 0,4
@@ -3168,17 +3174,22 @@ function wfFrame0(now) {
   const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height); WFA.key = [v.x, v.y, z, pa].join('|');
   const T = now / 1000, a = Math.min(1, u * 8) * (1 - pa) * clamp((z - 2) / 0.3, 0, 1), still = performance.now() - (UI.lastMove || 0) > 200;
   const vx0 = -v.x / z, vy0 = -v.y / z, vx1 = vx0 + Wd / z, vy1 = vy0 + Hd / z;
+  const seen = new Set();
   for (const m of TSP.lms) {
     if (!m.wf || !m.r) continue;
     const r = m.r, w = m.w, h = w * r[3] / r[2], x0 = m.x - w / 2, y0 = m.y - h * m.an;
     if (x0 > vx1 || x0 + w < vx0 || y0 > vy1 || y0 + h < vy0) continue;
-    const want = Math.min(224, Math.max(16, Math.round(w * k))), q = Math.round(Math.pow(1.25, Math.round(Math.log(want) / Math.log(1.25))));   // ширина — ступенями ×1,25 (пересборка редко)
+    seen.add(m.set); const want = Math.min(224, Math.max(16, Math.round(w * k))), q = Math.round(Math.pow(1.25, Math.round(Math.log(want) / Math.log(1.25))));   // ширина — ступенями ×1,25 (пересборка редко)
     let e = WFA.c.get(m.set);
-    if (!e || (e.W !== q && still)) { const t1 = performance.now(); e = wfBuild(m, q); WFA.c.set(m.set, e); WFA.ms = performance.now() - t1; }
+    if ((!e || e.W !== q) && still && (!WFA.job || WFA.job.set !== m.set || WFA.job.q !== q)) WFA.job = WFA.job && WFA.job.set !== m.set ? WFA.job : { set: m.set, q, g: wfBuild(m, q), ms: 0 };
+    const J = WFA.job; if (J && J.set === m.set) { const t1 = performance.now(); let r_;   // порция заготовки ≤ 4 мс
+      do r_ = J.g.next(); while (!r_.done && performance.now() - t1 < 4);
+      J.ms = Math.max(J.ms, performance.now() - t1); if (r_.done) { WFA.c.set(m.set, e = r_.value); WFA.ms = J.ms; WFA.job = null; } }
+    if (!e) continue;
     if (tick) wfRender(e, T);
     x.globalAlpha = a; x.imageSmoothingQuality = 'high'; x.drawImage(e.cv, dpr * v.x + x0 * k, dpr * v.y + y0 * k, Math.ceil(w * k), Math.ceil(h * k));
   }
-  x.globalAlpha = 1; if (tick) WFA.last = now;
+  x.globalAlpha = 1; if (tick) WFA.last = now; if (WFA.job && !seen.has(WFA.job.set)) WFA.job = null;   // ушёл с экрана — заготовку бросить
   const hv = RIVS.hitsV; if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const kk = z / hv.z;   // таблички — поверх воды
     for (const b of RIVS.hits) { const cx = v.x + ((b.x0 + b.x1) / 2 - hv.x) * kk, cy = v.y + ((b.y0 + b.y1) / 2 - hv.y) * kk, ww = b.x1 - b.x0, hh = b.y1 - b.y0; x.clearRect(cx - ww / 2, cy - hh / 2, ww, hh); } }
 }
@@ -3361,7 +3372,7 @@ function renderSide() {
   const S = $('side');
   const a = UI.selArmy && G.armies.find(x => x.id === UI.selArmy);
   if (a) { S.innerHTML = armyPanel(a); bindArmyPanel(a); return; }
-  if (!UI.sel && UI.selOuter >= 0 && MAPINFO.outer) { const o = MAPINFO.outer[UI.selOuter]; S.innerHTML = `<h3>${esc(o[0])}</h3><p class="small">${esc(o[3])}</p><p class="small muted">Земли за пределами игровой карты. Войти туда пока нельзя; связи с этими землями появятся позже.</p><p><button class="small" id="outerBack">← К державе</button></p>`; $('outerBack').onclick = () => { UI.selOuter = -1; renderAll(); }; return; }
+  if (!UI.sel && UI.selOuter >= 0 && MAPINFO.outer) { const o = MAPINFO.outer[UI.selOuter]; S.innerHTML = `<h3>${esc(o[0])}</h3>${String(o[3]).split('\n').map(t => `<p class="small">${esc(t)}</p>`).join('')}<p class="small muted">Земли за пределами игровой карты. Войти туда пока нельзя; связи с этими землями появятся позже.</p><p><button class="small" id="outerBack">← К державе</button></p>`; $('outerBack').onclick = () => { UI.selOuter = -1; renderAll(); }; return; }
   if (!UI.sel) { S.innerHTML = introPanel(); bindIntro(); return; }
   const r = R(UI.sel); S.innerHTML = regionPanel(r); bindRegionPanel(r);
 }
