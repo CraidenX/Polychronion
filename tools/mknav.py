@@ -212,6 +212,50 @@ for it in range(4):
             REP.append(f'ПОСЕЛЕНИЕ «{s["name"]}» ({s["x"]:.0f}, {s["y"]:.0f}): карман ({sizes[cl]} px) — не связано ({why}); пробит перевал по седловине, {n} px')
 lab, nlab = nd.label(P, structure=np.ones((3, 3)))
 print('Z2: карманов исправлено', fixed, 'осталось', len(bad) if bad else 0)
+# --- Z2b (#24): связность внутри региона. Войско ИИ ходит только по своим и разрешённым регионам; если хребет режет регион
+# на куски, связанные лишь через соседа, путь «внутри своих» не находится. Пробиваем перевал по седловине внутри региона.
+REGPX = np.where(LY[1] > 0, np.array([pv[0] if pv[0] >= 0 else -1 for pv in PROVS] + [-1], np.int32)[np.maximum(LY[1].astype(np.int32) - 1, 0)], -1)
+REGPX = up(REGPX)
+isl_, _ = nd.label(land & zone & ~big, structure=np.ones((3, 3)))
+def carve_in(ax, ay, bx, by, msk, pad=30):
+    x0, x1 = max(0, min(ax, bx) - pad), min(W, max(ax, bx) + pad + 1); y0, y1 = max(0, min(ay, by) - pad), min(H, max(ay, by) + pad + 1)
+    Pw = P[y0:y1, x0:x1]; Hw = HM[y0:y1, x0:x1]; Lw = land[y0:y1, x0:x1] & zone[y0:y1, x0:x1] & msk[y0:y1, x0:x1] & ~big[y0:y1, x0:x1]
+    if not (~Pw & Lw).any(): return 0
+    hl = float(Hw[~Pw & Lw].min())
+    cst = np.where(Pw & Lw, 1.0, np.where(Lw, 25 + 4 * np.maximum(Hw - hl, 0), 1e6))
+    try: path, c_ = route_through_array(cst, (ay - y0, ax - x0), (by - y0, bx - x0), fully_connected=True, geometric=True)
+    except Exception: return 0
+    if c_ >= 1e6: return 0
+    pm = np.zeros(Pw.shape, bool)
+    for yy, xx in path:
+        if not Pw[yy, xx]: pm[yy, xx] = True
+    if not pm.any(): return 0
+    pm = nd.binary_dilation(pm, structure=disk(2)) & Lw
+    n = int((pm & ~Pw).sum()); P[y0:y1, x0:x1] |= pm; flags[y0:y1, x0:x1][pm] |= F_PASS
+    return n
+MINC, MAXD = 300, 70
+nreg_, cut_, left_ = 0, 0, []
+for r in range(int(REGPX.max()) + 1):
+    rm_ = REGPX == r
+    if not rm_.any(): continue
+    ys_, xs_ = np.nonzero(rm_); y0, y1, x0, x1 = ys_.min(), ys_.max() + 1, xs_.min(), xs_.max() + 1
+    rmw = rm_[y0:y1, x0:x1]
+    for _ in range(12):
+        m_ = P[y0:y1, x0:x1] & rmw; lb, n_ = nd.label(m_, structure=np.ones((3, 3)))
+        if n_ < 2: break
+        sz = np.bincount(lb.ravel()); sz[0] = 0; main = int(np.argmax(sz))
+        iw = isl_[y0:y1, x0:x1]; mi = np.bincount(iw[lb == main]).argmax()
+        cand = [k for k in range(1, n_ + 1) if k != main and sz[k] >= MINC and np.bincount(iw[lb == k]).argmax() == mi]
+        if not cand: break
+        dt, (iy, ix) = nd.distance_transform_edt(lb != main, return_indices=True)
+        best = min(cand, key=lambda k: dt[lb == k].min())
+        yy, xx = np.nonzero(lb == best); j = np.argmin(dt[yy, xx]); d = dt[yy[j], xx[j]]
+        if d > MAXD: left_.append((r, int(sz[best]), round(float(d)))); break
+        n = carve_in(int(xx[j] + x0), int(yy[j] + y0), int(ix[yy[j], xx[j]] + x0), int(iy[yy[j], xx[j]] + y0), rm_)
+        if not n: left_.append((r, int(sz[best]), 'седловина не пробита')); break
+        cut_ += 1; REP.append(f'Z2b: регион {r} — кусок {sz[best]} px связан с основным, перевал {d:.0f} px, пробито {n} px')
+    nreg_ += 1
+print('Z2b: перевалов внутри регионов', cut_, '| не связано', len(left_), left_[:12])
 # --- скорость: сглаживание местности (только по проходимому), затем дороги
 Pf = P.astype(np.float32); sm = nd.gaussian_filter(mult * Pf, 3) / np.maximum(nd.gaussian_filter(Pf, 3), 1e-3)
 sm = np.where(P, sm, 0)

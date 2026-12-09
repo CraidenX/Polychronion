@@ -59,15 +59,16 @@ async function smartArmies() {
     const pow = A.armyPower(a);
     // защита
     const t = threatened.map(r => ({ r, d: A.defPower(r.id, 'byz') })).filter(o => o.d < pow * 1.1).sort((x, y) => x.d - y.d)[0];
-    if (t && A.setArmyPath(a, t.r.id) && a.path.length <= 3) continue; else a.path = [];
+    const day = (A.G.year || 0) * 400 + (A.G.season || 0) * 100 + (A.G.day || 0), no = a._simNo || (a._simNo = {}), tryGo = rid => { if (no[rid] > day) return false; const ok = A.setArmyPath(a, rid) && a.path.length; if (!ok) no[rid] = day + 30; return ok; };   // #24: бот помнит «туда не пройти» 30 дней
+    if (t && tryGo(t.r.id) && a.path.length <= 3) continue; else a.path = [];
     // нападение на соседей
     let best = null, bs = 1.6;
     for (const n of A.NEIGH[a.region]) {
-      if (!A.linkOk('byz', n.t)) continue; const o = A.R(n.to).owner;
+      if (!A.linkOk('byz', n.t) || n.t === 'sea' || no[n.to] > day) continue; const o = A.R(n.to).owner;
       if (!A.atWar('byz', o)) continue;
       const s = pow / (A.defPower(n.to, 'byz') + 1); if (s > bs) { bs = s; best = n.to; }
     }
-    if (best) A.setArmyPath(a, best);
+    if (best) tryGo(best);
   }
 }
 (async () => {

@@ -173,7 +173,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 152, "date": "09.12.2026 10:10"};
+const GAME_VERSION = {"v": 153, "date": "09.12.2026 10:17"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -1666,6 +1666,7 @@ async function aiMoves() {
       let best = null, bs = 0;
       for (const n of NEIGH[a.region]) {
         if (!linkOk(f, n.t)) continue;
+        if (NAV.ok && n.t === 'sea') continue;   // #24: точный путь ходит только по суше и проливам — морской высадки пока нет
         const o = R(n.to).owner;
         const hostileArmy = G.armies.some(x => x.region === n.to && atWar(f, x.owner));
         if (!atWar(f, o) && !hostileArmy) continue;

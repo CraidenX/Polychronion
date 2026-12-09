@@ -1233,6 +1233,7 @@ async function aiMoves() {
       let best = null, bs = 0;
       for (const n of NEIGH[a.region]) {
         if (!linkOk(f, n.t)) continue;
+        if (NAV.ok && n.t === 'sea') continue;   // #24: точный путь ходит только по суше и проливам — морской высадки пока нет
         const o = R(n.to).owner;
         const hostileArmy = G.armies.some(x => x.region === n.to && atWar(f, x.owner));
         if (!atWar(f, o) && !hostileArmy) continue;
