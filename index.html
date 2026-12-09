@@ -176,7 +176,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 155, "date": "09.12.2026 12:09"};
+const GAME_VERSION = {"v": 156, "date": "09.12.2026 13:44"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -4737,7 +4737,7 @@ function settleArmies() {
 const LADDER = { st: [0, 1.6], pv: [1.6, 5], plate: 3, detail: 5 };
 const smooth01 = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const fadeIn = (z, b) => b <= 0 ? 1 : smooth01((z - b * 0.9) / (b * 0.2)), fadeOut = (z, b) => 1 - fadeIn(z, b);
-const LBLR = { st: { font: '700', mn: 3, mx: 30, cap: 30 }, pv: { font: '400', mn: 3, mx: 10.5, bold: 0.045, cap: 18 } };   // Y1: cap — потолок высоты буквы на экране (px)   // X3: державы — до 30 px карты; Y4: провинции — до 10,5 px (+17 %), чуть толще (обводка цветом букв 4,5 % кегля)
+const LBLR = { st: { font: '700', mn: 3, mx: 30, cap: 26 }, pv: { font: '400', mn: 3, mx: 10.5, bold: 0.045, cap: 18 } };   // Y1: cap — потолок высоты буквы на экране (px)   // X3: державы — до 30 px карты; Y4: провинции — до 10,5 px (+17 %), чуть толще (обводка цветом букв 4,5 % кегля)
 const LBL_EXT = { hungary: 110, templars: 34 };   // Y3: как EXT в mklabelsfit.py — подпись может выходить на ничьё (за край зоны, море) не дальше R px карты
 const LBL_MIN_SCR = 7;   // буквы мельче 7 px экрана не рисуем (нечитаемо); держава при отдалении появится, когда буквы подрастут
 function provShare(k) {   // доля земли в регионе по площади
@@ -4903,7 +4903,11 @@ function provLabels() {
 const LBLMODES = { std: 'Обычные подписи', st: 'Государства', pv: 'Регионы и провинции' };
 UI.lblMode = (() => { try { const m = localStorage.getItem('poly_lbl'); return m in LBLMODES ? m : 'std'; } catch (e) { return 'std'; } })();
 function setLblMode(m) { UI.lblMode = m in LBLMODES ? m : 'std'; try { localStorage.setItem('poly_lbl', UI.lblMode); } catch (e) {} const b = $('zlbl'); if (b) { b.classList.toggle('on', UI.lblMode !== 'std'); b.title = 'Подписи: ' + LBLMODES[UI.lblMode]; } document.querySelectorAll('#lblmenu button').forEach(q => q.classList.toggle('on', q.dataset.m === UI.lblMode)); scheduleVector(); }
-const ovFrac = (r, list) => { let o = 0; const ar = Math.max(1, (r[2] - r[0]) * (r[3] - r[1])); for (const [q, w] of list) { const ix = Math.min(r[2], q[2]) - Math.max(r[0], q[0]), iy = Math.min(r[3], q[3]) - Math.max(r[1], q[1]); if (ix > 0 && iy > 0) o = Math.max(o, ix * iy / ar * w); } return o; };
+const ovRects = (rs, list) => {   // доля букв подписи (прямоугольники на экране), закрытых уже нарисованными (с их непрозрачностью)
+  if (!rs.length) return 0; let sum = 0;
+  for (const r of rs) { const ar = Math.max(1, (r[2] - r[0]) * (r[3] - r[1])); let o = 0; for (const [qs, w] of list) for (const q of qs) { const ix = Math.min(r[2], q[2]) - Math.max(r[0], q[0]), iy = Math.min(r[3], q[3]) - Math.max(r[1], q[1]); if (ix > 0 && iy > 0) o += ix * iy / ar * w; } sum += Math.min(1, o); }
+  return sum / rs.length;
+};
 // Подпись по видимой части (режимы подписей, сильное приближение): центр тяжести видимых земель державы/региона — точки на сетке,
 //   привязанной к карте (при сдвиге камеры не дрожит), у краёв экрана вес плавно падает — подпись едет плавно, а не прыгает.
 function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, drawn) {
@@ -4921,7 +4925,7 @@ function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, d
   for (const [k, q] of L) {
     const t = textOf(k); if (!t) continue; const wq = smooth01((q[0] / tot - 0.04) / 0.08);
     const w = ctx.measureText(t).width, X = clamp(dpr * (v.x + q[1] / q[0] * z), w / 2 + 8 * dpr, dpr * (v.x + vx1 * z) - w / 2 - 8 * dpr), Y = dpr * (v.y + q[2] / q[0] * z);
-    const r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7], a = a0 * wq * clamp(1 - ovFrac(r, drawn) * 2.2, 0, 1); if (a < 0.02) continue; drawn.push([r, a / a0]);
+    const r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7], a = a0 * wq * clamp(1 - ovRects([r], drawn) * 2.2, 0, 1); if (a < 0.02) continue; drawn.push([[r], a / a0]);
     ctx.globalAlpha = a; ctx.lineWidth = sty.lw * dpr; ctx.strokeStyle = sty.halo; ctx.strokeText(t, X, Y); ctx.fillStyle = sty.fill(k); ctx.fillText(t, X, Y);
   }
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
@@ -4945,30 +4949,33 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       if (bw) { ctx.lineWidth = bw; ctx.strokeStyle = fill; ctx.strokeText(c, 0, 0); ctx.lineWidth = lw; }
     }
   };
-  // державы: изогнутая подпись (буквы ≥ 7 px) и прямая «издали» — плавный переход по размеру букв 7–11 px, без скачка места и кегля
+  // державы. Крупные (буква подписи ≥ 12 px карты) — всегда одна и та же изогнутая подпись: издали она лишь раздвигается от своей середины,
+  //   чтобы буквы были не мельче 9 px (до ×2,6), — тот же наклон и место на любом приближении, без смены вида. Мелкие (название почти не
+  //   влезает) — издали прямой подписью, переход плавный по размеру букв 7–11 px. Перекрытие (по буквам) плавно гасит меньшую державу.
   if (aS > 0.01) {
-    const L = [];
+    const L = [], FMIN = 9, SMAX = 2.6;
     for (const t of stateLabels()) {
-      const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-      const fsC = t.h * z, wC = smooth01((fsC - LBL_MIN_SCR) / 4), cap = LBLR.st.cap;
+      const big = t.h >= 12, fsC = t.h * z, sc = big && fsC < FMIN ? Math.min(SMAX, FMIN / fsC) : 1, b = t.bx;
       let mx = 0, my = 0; for (const q of t.g) { mx += q[1]; my += q[2]; } mx /= t.g.length; my /= t.g.length;
-      L.push({ t, fsC, wC, cap, mx, my, ar: (b[2] - b[0]) * (b[3] - b[1]) });
+      const e = (sc - 1) * Math.max(b[2] - b[0], b[3] - b[1]) / 2; if (b[2] + e < vx0 || b[0] - e > vx1 || b[3] + e < vy0 || b[1] - e > vy1) continue;
+      L.push({ t, big, fsC, sc, wC: big ? 1 : smooth01((fsC - LBL_MIN_SCR) / 4), cap: LBLR.st.cap, mx, my, ar: (b[2] - b[0]) * (b[3] - b[1]) });
     }
     L.sort((a, b) => b.ar - a.ar);
     for (const o of L) {
-      const { t, fsC, wC, cap } = o;
-      if (wC > 0.01) {   // изогнутая
-        const kq = fsC > cap ? cap / fsC : 1, gl = t.nc ? t.g : lblShrink(t, kq), fs = Math.min(fsC, cap) * dpr;
-        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const g of gl) { const X = dpr * (v.x + g[1] * z), Y = dpr * (v.y + g[2] * z); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
-        const r = [x0 - fs * 0.45, y0 - fs * 0.55, x1 + fs * 0.45, y1 + fs * 0.55], a = aS * wC * clamp(1 - ovFrac(r, drawn) * 2.2, 0, 1);
-        if (a > 0.01) { glyphs(t, gl, fs, a); drawn.push([r, a / aS]); }
+      const { t, fsC, wC, cap, sc, mx, my } = o;
+      if (wC > 0.01 && fsC * sc >= 5) {   // изогнутая
+        const kq = fsC > cap ? cap / fsC : 1, g0 = t.nc ? t.g : lblShrink(t, kq), fs = Math.min(fsC * sc, cap) * dpr;
+        const gl = sc > 1 ? g0.map(([c, x, y, an]) => [c, mx + (x - mx) * sc, my + (y - my) * sc, an]) : g0;
+        const rs = []; for (const g of gl) { if (g[0] === ' ') continue; const X = dpr * (v.x + g[1] * z), Y = dpr * (v.y + g[2] * z); rs.push([X - fs * 0.42, Y - fs * 0.5, X + fs * 0.42, Y + fs * 0.5]); }
+        const a = aS * wC * clamp(1 - ovRects(rs, drawn) * 3.2, 0, 1);
+        if (a > 0.01) { glyphs(t, gl, fs, a); drawn.push([rs, a / aS]); }
       }
-      if (wC < 0.99) {   // прямая, постоянного размера издали (8–11 px), растёт вместе с изогнутой на переходе
-        const X = dpr * (v.x + o.mx * z), Y = dpr * (v.y + o.my * z), fs = clamp(fsC * 1.1, 8, 11) * dpr;
+      if (wC < 0.99) {   // мелкие издали: прямая, 8–11 px
+        const X = dpr * (v.x + mx * z), Y = dpr * (v.y + my * z), fs = clamp(fsC * 1.1, 8, 11) * dpr;
         ctx.setTransform(1, 0, 0, 1, 0, 0); if ('letterSpacing' in ctx) ctx.letterSpacing = (1.2 * dpr) + 'px';
-        ctx.font = `700 ${fs.toFixed(1)}px Georgia,serif`; const w = ctx.measureText(t.t || '').width, r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7];
-        const a = aS * (1 - wC) * clamp(1 - ovFrac(r, drawn) * 2.2, 0, 1);
-        if (a > 0.01) { ctx.globalAlpha = a; ctx.lineWidth = Math.max(2 * dpr, fs / 4); ctx.strokeStyle = 'rgba(248,240,220,0.9)'; ctx.strokeText(t.t || '', X, Y); ctx.fillStyle = stLabelCol(t.f); ctx.fillText(t.t || '', X, Y); drawn.push([r, a / aS]); }
+        ctx.font = `700 ${fs.toFixed(1)}px Georgia,serif`; const w = ctx.measureText(t.t || '').width, rs = [[X - w / 2 - 3 * dpr, Y - fs * 0.6, X + w / 2 + 3 * dpr, Y + fs * 0.6]];
+        const a = aS * (1 - wC) * clamp(1 - ovRects(rs, drawn) * 3.2, 0, 1);
+        if (a > 0.01) { ctx.globalAlpha = a; ctx.lineWidth = Math.max(2 * dpr, fs / 4); ctx.strokeStyle = 'rgba(248,240,220,0.9)'; ctx.strokeText(t.t || '', X, Y); ctx.fillStyle = stLabelCol(t.f); ctx.fillText(t.t || '', X, Y); drawn.push([rs, a / aS]); }
         if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
       }
     }

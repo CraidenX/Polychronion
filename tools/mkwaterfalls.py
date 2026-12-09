@@ -17,7 +17,7 @@ SRC = sys.argv[1] if len(sys.argv) > 1 else SP + 'terrain_art/waterfalls'
 K = 8   # точек атласа на px карты
 # AF/19: проходимость (mknav.py берёт «подошву» набора): Эдесса, Афка, Баниас — кусок вместо горы, подошва как у горы (непроходимо, обход);
 #   Крка и Манавгат — непроходим только уступ (узкая полоса по низу каскада): сверху, по террасам, зайти можно, снизу на уступ — нет
-FOOT = {'edessa': [0.34, 0.1, 0], 'krka': [0.32, 0.05, 0], 'afka': [0.4, 0.13, 0], 'banias': [0.4, 0.13, 0], 'tortum': [0.4, 0.13, 0], 'manavgat': [0.32, 0.05, 0], 'hierapolis': [0.32, 0.05, 0], 'daphne': [0.4, 0.13, 0], 'gorgopotamos': [0.4, 0.13, 0], 'martvili': [0.4, 0.13, 0]}
+FOOT = {'edessa': [0.34, 0.1, 0], 'krka': [0.32, 0.05, 0], 'afka': [0.4, 0.13, 0], 'banias': [0.4, 0.13, 0], 'tortum': [0.4, 0.13, 0], 'manavgat': [0.32, 0.05, 0], 'jajce': [0.32, 0.05, 0], 'plitvice': [0.32, 0.05, 0], 'kursunlu': [0.32, 0.05, 0], 'hierapolis': [0.32, 0.05, 0], 'daphne': [0.4, 0.13, 0], 'gorgopotamos': [0.4, 0.13, 0], 'martvili': [0.4, 0.13, 0]}
 PLACES = [   # ключ, имя, точка, кусок, ширина, куда течёт сток в куске (−1 влево, +1 вправо), справка
     ('edessa', 'Водопады Эдессы', (1432, 1029), 'wf_edessa_plateau', 26, -1, 'Город на уступе плато: вода реки Эдессы срывается вниз несколькими струями.'),
     ('krka', 'Водопады Крки', (610, 623), 'wf_krka', 28, -1, 'Травертиновые ступени реки Крки у Скрадина.'),
@@ -28,9 +28,16 @@ PLACES = [   # ключ, имя, точка, кусок, ширина, куда 
     ('hierapolis', 'Травертины Иераполя', (2370, 1408), 'wf_krka', 22, -1, 'Белые известковые уступы у Иераполя (Памуккале), где горячие источники стекают к Ликосу.'),
     ('daphne', 'Дафна', (3333, 1660), 'wf_afka', 20, 1, 'Источники и каскады пригорода Антиохии — священная роща Аполлона.'),
     ('gorgopotamos', 'Горгопотам', (1454, 1305), 'wf_dry_1', 20, -1, 'Горная река с порогами на склоне Эты, близ Неопатр.'),
+    ('jajce', 'Водопад Плевы', (787, 551), 'wf_krka', 22, -1, 'Плева падает в Врбас под стенами Яйце — крепости боснийских королей.'),
+    ('plitvice', 'Плитвицкие озёра', (561, 478), 'wf_krka', 22, -1, 'Ступени озёр и каскадов в горах Лики, исток Кораны.'),
+    ('kursunlu', 'Куршунлу', (2623, 1546), 'wf_dry_1', 20, -1, 'Каскад на притоке Аксу близ Атталии.'),
     ('martvili', 'Мартвили', (4195, 805), 'wf_afka', 20, 1, 'Каньон Абаши у монастыря Чкондиди в Мегрелии.'),
 ]
 R_SEARCH, R_MAX = 15, 25
+# Притоки, дорисованные под водопад (реки на карте нет или она течёт вверх по экрану): начало ручья → ближайшая точка реки у цели;
+#   водопад — у начала ('a', каскад под горой) или у впадения ('b', падение в большую реку). Куршунлу — на реке среди равнины, как Крка (без холмов).
+FEED = {'jajce': ((762, 546), (795, 553), 'b', 'Плева'), 'plitvice': ((563, 483), (606, 490), 'a', 'Корана')}
+PLAIN = ('krka', 'kursunlu')
 MTN = ('massif_', 'sum_', 'lego_summit')
 J = json.load(open(OUT + '/terrain_sprites.json'))
 # повторный запуск: вернуть убранное прежде, снять прежние водопады
@@ -108,9 +115,19 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
         RE = RP[RP[:, 0] > px]; rd = RE[np.argmin(np.hypot(RE[:, 0] - px, RE[:, 1] - py))]; v = np.array([rd[0] - px, max(0.0, rd[1] - py)]); vdir = v / np.hypot(*v)   # ТЗ: вода — к реке на востоке
         foot = (px, py + 13); STREAM = (rd[0], rd[1]); how = f'по городу (+13 px к югу); ближайшая нарисованная река — {np.hypot(rd[0]-px, rd[1]-py):.0f} px к {"востоку" if v[0] > 0 else "западу"}'
         m2 = [(np.hypot(it[2] - foot[0], it[3] - foot[1]), i) for i, it in mt]; rem = min(m2)[1] if m2 and min(m2)[0] < 14 else None
-    elif key == 'krka':   # равнина: на реке, ближайшая к точке
+    elif key in FEED:   # дорисованный приток
+        (ax, ay), (tx, ty), at, rn = FEED[key]; RJ_ = RP[np.argmin(np.hypot(RP[:, 0] - tx, RP[:, 1] - ty))]; a_ = np.array([ax, ay], float); b_ = RJ_[:2].astype(float)
+        L_ = np.hypot(*(b_ - a_)); t_ = (b_ - a_) / L_; nr = np.array([-t_[1], t_[0]]); nr = nr if nr[1] > 0 else -nr; pts = []; n_ = max(4, int(L_ / 1.5))
+        for i_ in range(n_ + 1):
+            u = i_ / n_; q_ = a_ + (b_ - a_) * u + nr * np.sin(np.pi * u) * (L_ * 0.07 + 1.0 * np.sin(u * np.pi * 3 + ax))
+            pts += [round(float(q_[0]), 1), round(float(q_[1]), 1)]
+        RJ['edges'].append({'o': 1, 'b': 0, 'w': 0.85, 'wf': 1, 'p': pts}); vdir = t_
+        foot = (float(b_[0] - t_[0] * 4), float(b_[1] - t_[1] * 4)) if at == 'b' else (float(a_[0] + t_[0] * 6), float(a_[1] + t_[1] * 6))
+        how = f'дорисован приток «{rn}» ({L_:.0f} px) к реке, водопад {"у впадения" if at == "b" else "у истока"}'
+        m2 = [(np.hypot(it[2] - foot[0], it[3] - foot[1]), i) for i, it in mt]; rem = min(m2)[1] if m2 and min(m2)[0] < 10 else None
+    elif key in PLAIN:   # равнина: на реке, ближайшая к точке
         if len(near):
-            j_ = np.argmin(np.hypot(near[:, 0] - px, near[:, 1] - py)); r_ = near[j_]; foot = (r_[0], r_[1]); vdir = downstream(int(r_[2]), r_[3]); how = 'на реке (равнина, + 3 холма)'
+            j_ = np.argmin(np.hypot(near[:, 0] - px, near[:, 1] - py)); r_ = near[j_]; foot = (r_[0], r_[1]); vdir = downstream(int(r_[2]), r_[3]); how = 'на реке (равнина' + (', + 3 холма)' if key == 'krka' else ')')
     else:
         best = None
         for R_ in (R_SEARCH, R_MAX):
@@ -143,7 +160,7 @@ for key, nm, (px, py), spr, w, sdir, info in PLACES:
     tcl = TC[int(foot[1]) - 6:int(foot[1]) + 1, int(x0):int(x0 + w)]; imp = float(((tcl & 12) > 0).mean())
     J['landmarks'].append({'set': 'wf_' + key, 'name': nm, 'x': round(float(mx_), 1), 'y': round(float(my_), 1), 'w': float(w), 'anchor': round(ey, 3), 'info': info, 'obj': None, 'tone': int(tone), 'wf': 1, 'flip': int(flip)})
     if key == 'krka':   # 3 холма вокруг: подножие справа и слева, третий позади
-        hl = next(it for it in items if it[0] == 'lego_hill')
+        hl = next(it for it in items if it[0] == 'lego_hill')   # (только Крка)
         for hx, hy, s in ((foot[0] - 0.6 * w, foot[1] - 3, 1.0), (foot[0] + 0.6 * w, foot[1] - 2, 1.1), (foot[0] + 0.15 * w, foot[1] - h * ey * 0.85, 0.9)):
             added.append(['lego_hill', hl[1], round(float(hx), 1), round(float(hy), 1), round(14.0 * s, 1), hl[5], int(tone)])
     rep.append((nm, 'поставлен', f'{how}; сток {"зеркально" if flip else "как в куске"} (река {vdir[0]:+.2f}, {vdir[1]:+.2f}); ширина {w} px; тон {tone}; заменено гор: {1 if rem is not None and items[rem][0].startswith(MTN) else 0}; под стоком непроходимо/горы: {imp:.0%}'))

@@ -37,6 +37,21 @@ for name in ('lego_hill', 'lego_hill_r'):
         q[..., 0] = q[..., 2] = np.clip(L, 0, 1) * 255; q[..., 1] = np.clip(G, 0, 1) * 255; q[..., 3] = np.clip(aa, 0, 1) * 255
         a[y0:y0 + h, x0:x0 + w] = q; done += 1
     st['rel'] = REL; st['tint'] = [1.0, 1.0]; st['sat'] = 1
+# Горы (massif_*, sum_low, sum_dry): мягкое подножие — нижняя треть силуэта растворяется в земле (без резкого контура снизу и по бокам у земли)
+ft = 0
+for name, st in J['sets'].items():
+    if not name.startswith(('massif_', 'sum_low', 'sum_dry')): continue
+    for x0, y0, w, h in st['r']:
+        q = a[y0:y0 + h, x0:x0 + w]; al = q[..., 3] / 255; m = al > 0.3
+        if m.sum() < 50: continue
+        ys = np.nonzero(m.any(1))[0]; top, bot = ys[0], ys[-1]; H_ = max(1, bot - top)
+        dist = nd.distance_transform_edt(np.pad(m, 1))[1:-1, 1:-1]
+        F = max(3.0, 0.16 * min(w, H_)); t = np.clip(dist / F, 0, 1); soft = t * t * (3 - 2 * t)
+        t2 = np.clip(dist / max(1.5, 0.04 * min(w, H_)), 0, 1); rim = t2 * t2 * (3 - 2 * t2)   # весь контур — узкая растушёвка
+        yy = (np.arange(h)[:, None] - top) / H_; wgt = np.clip((yy - 0.45) / 0.35, 0, 1); wgt = wgt * wgt * (3 - 2 * wgt)   # с середины вниз — всё мягче
+        lo = np.clip((yy - 0.7) / 0.3, 0, 1); lo = lo * lo * (3 - 2 * lo)   # у подошвы — ещё и общее затухание до 30 %
+        q[..., 3] = np.clip(al * (0.35 + 0.65 * rim) * (1 - wgt * (1 - soft)) * (1 - 0.7 * lo), 0, 1) * 255; a[y0:y0 + h, x0:x0 + w] = q; ft += 1
+print('гор с мягким подножием', ft)
 Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGBA').save(OUT + 'terrain_atlas.webp', quality=86, method=6)   # как в mkterrain_sprites.py
 J['hillsRel'] = 1; json.dump(J, open(OUT + 'terrain_sprites.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('холмов переделано', done)
