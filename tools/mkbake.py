@@ -17,6 +17,7 @@ K = 2                                    # масштаб плиток
 m = np.load(SP + 'umap/masks.npz'); land = m['land']; H, W = land.shape
 TSJ = json.load(open(OUT + '/terrain_sprites.json')); SETS = TSJ['sets']
 ATL = Image.open(OUT + '/terrain_atlas.webp').convert('RGBA')
+WFA = Image.open(OUT + '/' + json.load(open(OUT + '/terrain_sprites.json')).get('wf', 'waterfalls.webp')).convert('RGBA') if os.path.exists(OUT + '/waterfalls.webp') else ATL   # AE: водопады
 TREES = Image.open(OUT + '/trees.png').convert('RGBA'); NT = TREES.width // 10
 idx = json.load(open(OUT + f'/hi_wc{VAR}c/index.json')); T = idx['T']
 # суша, размытая на ~2,5 px — для обрезки подножий у берега (как в игре)
@@ -67,13 +68,15 @@ _cache = {}
 def sprite(set_, v, w):   # спрайт набора нужной ширины (px плитки)
     key = (set_, v, int(round(w)))
     if key not in _cache:
-        r = SETS[set_]['r'][v]; im = ATL.crop((r[0], r[1], r[0] + r[2], r[1] + r[3]))
+        r = SETS[set_]['r'][v]; im = (WFA if SETS[set_].get('src') == 'wf' else ATL).crop((r[0], r[1], r[0] + r[2], r[1] + r[3]))   # водопады — свой атлас
         ww = max(2, key[2]); hh = max(2, round(r[3] * ww / r[2])); _cache[key] = im.resize((ww, hh), Image.LANCZOS)
         if len(_cache) > 6000: _cache.clear()
     return _cache[key]
 # подкраска под землю с сохранением яркости: у подножия ~60 %, к вершине плавно до ~15 %; белое (снег) не трогаем
-def tint(im, col, an=0.78, tb=(0.15, 0.6), sat=1.0):
+def tint(im, col, an=0.78, tb=(0.15, 0.6), sat=1.0, rel=None):
     a = np.asarray(im).astype(np.float32) / 255; rgb = a[..., :3]; h = a.shape[0]
+    if rel and col is not None:   # холм-выступ (mkhills.py): цвет земли × светотень
+        k = 1 + (rgb[..., 0] - 0.5) * rel; a[..., :3] = np.clip(np.asarray(col, np.float32)[None, None, :] * k[..., None], 0, 1); return Image.fromarray((a * 255).astype(np.uint8), 'RGBA')
     if sat != 1.0: l0 = (rgb @ np.array([0.3, 0.59, 0.11], np.float32))[..., None]; rgb = np.clip(l0 + (rgb - l0) * sat, 0, 1); a[..., :3] = rgb   # V6
     if col is None:   # U8: полоса за краем карты — сепия (обесцвечивание 70 %, тёплый тон)
         l_ = rgb @ np.array([0.3, 0.59, 0.11], np.float32); sep = np.stack([l_ * 1.07 + 0.06, l_ * 0.95 + 0.03, l_ * 0.76], -1)
@@ -121,7 +124,7 @@ for tx_, ty_ in idx['tiles']:
     for y_, kind, d in seen:
         if kind == 's':
             set_, v, x, y, w, coast, col, *dk_ = d; an = SETS[set_]['anchor']
-            sp = tint(sprite(set_, v, w * K), col, an, SETS[set_].get('tint', (0.15, 0.6)), SETS[set_].get('sat', 1.0))
+            sp = tint(sprite(set_, v, w * K), col, an, SETS[set_].get('tint', (0.15, 0.6)), SETS[set_].get('sat', 1.0), SETS[set_].get('rel'))
             if dk_ and dk_[0]: a_ = np.asarray(sp).astype(np.float32); a_[..., :3] *= 1 - 0.09 * dk_[0]; sp = Image.fromarray(a_.astype(np.uint8), 'RGBA')   # AA3: глубже — темнее
             px0 = int(round((x - X0) * K - sp.width / 2)); py0 = int(round((y - Y0) * K - sp.height * an))
             if px0 > tw or py0 > th or px0 + sp.width < 0 or py0 + sp.height < 0: continue

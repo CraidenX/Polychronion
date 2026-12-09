@@ -1243,12 +1243,14 @@ function polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
 const TINT = { c: new Map() };
 // U8: сепия (обесцвечивание 70 %, тёплый тон) — спрайты полосы за краем карты
 function sepiaPx(d) { for (let o = 0; o < d.length; o += 4) { const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11; d[o] = Math.min(255, d[o] * 0.3 + 0.7 * (l * 1.07 + 15)); d[o + 1] = Math.min(255, d[o + 1] * 0.3 + 0.7 * (l * 0.95 + 8)); d[o + 2] = d[o + 2] * 0.3 + 0.7 * l * 0.76; } }
-function tintCanvas(src, sx, sy, sw, sh, col, an, tb, sat) {
+function tintCanvas(src, sx, sy, sw, sh, col, an, tb, sat, rel) {
   const T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6;   // сила подкраски: вершина и подножие (у деревьев слабее)
   const c = document.createElement('canvas'); c.width = sw; c.height = sh; const x = c.getContext('2d');
   const cpu = src === TSP.atlas && TSP.pxc;   // копия атласа в обычной памяти: чтение пикселей без медленной выгрузки из видеопамяти
+  if (rel && !col) col = [0.6, 0.56, 0.36];   // холм-выступ без тона — средний цвет земли
   if (!col || !cpu) { x.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh); if (!col) return c; }
   const im = cpu ? TSP.pxc.getImageData(sx, sy, sw, sh) : x.getImageData(0, 0, sw, sh), d = im.data, cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
+  if (rel && col !== 'S') { for (let o = 0; o < d.length; o += 4) { const k = 1 + (d[o] / 255 - 0.5) * rel; d[o] = 255 * Math.min(1, col[0] * k); d[o + 1] = 255 * Math.min(1, col[1] * k); d[o + 2] = 255 * Math.min(1, col[2] * k); } x.putImageData(im, 0, 0); return c; }   // холм — выступ земли: её цвет × светотень
   if (col === 'S') { sepiaPx(d); x.putImageData(im, 0, 0); return c; }   // U8: полоса за краем карты
   if (sat != null && sat !== 1) for (let o = 0; o < d.length; o += 4) { const l = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11; d[o] = l + (d[o] - l) * sat; d[o + 1] = l + (d[o + 1] - l) * sat; d[o + 2] = l + (d[o + 2] - l) * sat; }   // V6: холмы и кочки бледнее
   for (let yy = 0; yy < sh; yy++) {
@@ -1521,7 +1523,7 @@ function settleDraw0(ctx, vx0, vy0, vx1, vy1, z, dpr, v, pass) {   // pass 1 —
   PL.sort((a, b) => b.pri - a.pri); const put = [], gx = 3 * dpr, gy = 1.5 * dpr;
   const free = (x0, y0, p) => !put.some(o => x0 < o[2] + gx && x0 + p.w > o[0] - gx && y0 < o[3] + gy && y0 + p.h > o[1] - gy);
   for (const p of PL) {
-    const C = HZ.poly && HZ.poly[p.i] ? plateSlots(HZ.poly[p.i], k, ox, oy, p.w, p.h) : null;   // AF1: табличка касается контура своей зоны: по умолчанию — над значком, при наложении — скользит вдоль контура
+    const C = HZ.poly && HZ.poly[p.i] ? plateSlots(holdPoly(p.i), k, ox, oy, p.w, p.h) : null;   // AF1: табличка касается контура своей зоны: по умолчанию — над значком, при наложении — скользит вдоль контура
     if (C) { for (const [x0, y0] of C) if (free(x0, y0, p)) { p.x0 = x0; p.y0 = y0; break; } if (p.x0 == null && p.must) [p.x0, p.y0] = C[0]; }
     else {
       const cand = [[0, p.Y], [0, p.Yb], [-p.w * 0.55, p.Y], [p.w * 0.55, p.Y], [-p.w * 0.55, p.Yb], [p.w * 0.55, p.Yb]];
@@ -1853,7 +1855,7 @@ function tintGet(key, make) {
 function tintedSprite(set, v, tone) {
   if (tone >= 16) return tintGet(set + ':' + v + ':' + tone, () => { const b = tintedSprite(set, v, tone & 15), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d'); x.drawImage(b, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(0,0,0,${0.09 * (tone >> 4)})`; x.fillRect(0, 0, c.width, c.height); return c; });   // AA3
   const S = TSP.sets[set], r = S.r[v], col = tone === 15 ? 'S' : TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
-  return tintGet(set + ':' + v + ':' + tone, () => tintCanvas(S.src === 'wf' && TSP.wf ? TSP.wf : TSP.atlas, r[0], r[1], r[2], r[3], col, S.anchor, S.tint, S.sat));
+  return tintGet(set + ':' + v + ':' + tone, () => tintCanvas(S.src === 'wf' && TSP.wf ? TSP.wf : TSP.atlas, r[0], r[1], r[2], r[3], col, S.anchor, S.tint, S.sat, S.rel));
 }
 function tintedTree(con, idx, tone) {
   const N = ICO.N, col = tone === 15 ? 'S' : TSP.tones && tone >= 0 ? TSP.tones[tone] : null;
@@ -1966,9 +1968,11 @@ function tchWorkerMain() {
     if (tone0 >= 16) { const b = tint(set, v, tone0 & 15), r0 = S[set].r[v]; c = new OffscreenCanvas(r0[2], r0[3]); const x = c.getContext('2d'); x.drawImage(b, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgba(0,0,0,${0.09 * (tone0 >> 4)})`; x.fillRect(0, 0, r0[2], r0[3]); T.set(key, c); return c; }   // AA3: глубже в массиве — темнее
     const tone = tone0;
     const st = S[set], r = st.r[v], sw = r[2], sh = r[3], col = tone === 15 ? 'S' : TONES && tone >= 0 ? TONES[tone] : null, tb = st.tint, T0 = tb ? tb[0] : 0.15, T1 = tb ? tb[1] : 0.6, an = st.anchor;
-    c = new OffscreenCanvas(sw, sh); const x = c.getContext('2d');
-    if (!col) { x.drawImage(A, r[0], r[1], sw, sh, 0, 0, sw, sh); T.set(key, c); return c; }
-    const im = AD.getImageData(r[0], r[1], sw, sh), d = im.data, cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
+    c = new OffscreenCanvas(sw, sh); const x = c.getContext('2d'); const rel = st.rel, col2 = rel && !col ? [0.6, 0.56, 0.36] : col;
+    if (!col2) { x.drawImage(A, r[0], r[1], sw, sh, 0, 0, sw, sh); T.set(key, c); return c; }
+    const im = AD.getImageData(r[0], r[1], sw, sh), d = im.data;
+    if (rel && col2 !== 'S') { for (let o = 0; o < d.length; o += 4) { const k = 1 + (d[o] / 255 - 0.5) * rel; d[o] = 255 * Math.min(1, col2[0] * k); d[o + 1] = 255 * Math.min(1, col2[1] * k); d[o + 2] = 255 * Math.min(1, col2[2] * k); } x.putImageData(im, 0, 0); T.set(key, c); return c; }   // холм — выступ земли
+    const cl = col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11 + 1e-4;
     if (col === 'S') { for (let o = 0; o < d.length; o += 4) { const l = (d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11); d[o] = Math.min(255, d[o] * 0.3 + 0.7 * (l * 1.07 + 15)); d[o + 1] = Math.min(255, d[o + 1] * 0.3 + 0.7 * (l * 0.95 + 8)); d[o + 2] = d[o + 2] * 0.3 + 0.7 * l * 0.76; } x.putImageData(im, 0, 0); T.set(key, c); return c; }   // U8: сепия
     for (let yy = 0; yy < sh; yy++) {
       const t = clamp(((yy + 0.5) / sh - 0.15) / Math.max(0.2, an - 0.15), 0, 1), w0 = T0 + (T1 - T0) * t * t * (3 - 2 * t);
@@ -2674,15 +2678,15 @@ function selFrame(now) {
   if (!show) { if (cv.width) { cv.width = 0; SELL.key = ''; } return; }
   const wrap = $('mapwrap'), dpr = Math.min(2, window.devicePixelRatio || 1), Wd = wrap.clientWidth, Hd = wrap.clientHeight, v = UI.view;
   const hs = HZ.P && UI.selHold != null ? UI.selHold : null, hh_ = HZ.P && UI.hovHold != null && UI.hovHold !== hs ? UI.hovHold : null;
-  const key = [v.x, v.y, v.z, UI.sel, UI.selProv, UI.selArmy, RIVS.hitsV ? RIVS.hitsV.n : 0, Wd, Hd, PIX.bb ? 1 : 0, hs, hh_, hs != null && G.prov ? holdOwner(hs) : ''].join('|'); if (key === SELL.key) return; SELL.key = key;
+  const key = [v.x, v.y, v.z, UI.sel, UI.selProv, UI.selArmy, RIVS.hitsV ? RIVS.hitsV.n : 0, Wd, Hd, PIX.bb ? 1 : 0, hs, hh_, hs != null && G.prov ? holdOwner(hs) + holdRad(hs) : ''].join('|'); if (key === SELL.key) return; SELL.key = key;
   const t0 = performance.now();
   if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(Hd * dpr)) { cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); cv.style.width = Wd + 'px'; cv.style.height = Hd + 'px'; }
   const x = cv.getContext('2d'), z = v.z; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
   if (UI.sel || UI.selProv != null || UI.selArmy || hs != null || hh_ != null) {
     x.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); x.lineJoin = 'round'; if (UI.sel || UI.selProv != null || UI.selArmy) paintSelection(x, z);
-    if (hs != null) { const o = holdOwner(hs), F = o && FACTIONS[o]; x.globalAlpha = 0.2; x.fillStyle = F ? F.color : '#ccc'; x.fill(HZ.P[hs]); x.globalAlpha = 1;   // AC2: зона выбранного владения — цвет хозяина 0,2 и светлый контур 4 px
-      x.strokeStyle = 'rgba(255,246,214,0.95)'; x.lineWidth = 4 / z; x.stroke(HZ.P[hs]); }
-    if (hh_ != null) { x.strokeStyle = 'rgba(255,246,214,0.75)'; x.lineWidth = 3 / z; x.stroke(HZ.P[hh_]); }   // наведение — 3 px
+    if (hs != null) { const o = holdOwner(hs), F = o && FACTIONS[o]; x.globalAlpha = 0.2; x.fillStyle = F ? F.color : '#ccc'; x.fill(holdPath(hs)); x.globalAlpha = 1;   // AC2: зона выбранного владения — цвет хозяина 0,2 и светлый контур 4 px
+      x.strokeStyle = 'rgba(255,246,214,0.95)'; x.lineWidth = 4 / z; x.stroke(holdPath(hs)); }
+    if (hh_ != null) { x.strokeStyle = 'rgba(255,246,214,0.75)'; x.lineWidth = 3 / z; x.stroke(holdPath(hh_)); }   // наведение — 3 px
     const h = (hs != null && (RIVS.hits || []).find(b => b.i === hs)) || UI.sel && (RIVS.hits || []).find(b => b.rid === UI.sel), hv = RIVS.hitsV;   // AF1: выбранное владение — рамка его таблички   // рамка таблички выбранного города (табличка — в слое карты)
     if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const k = z / hv.z;   // таблички поселений (они в слое карты) — поверх выделения: их места вырезаются
       for (const b of RIVS.hits) { const cx = v.x + ((b.x0 + b.x1) / 2 - hv.x) * k, cy = v.y + ((b.y0 + b.y1) / 2 - hv.y) * k, w = b.x1 - b.x0, hh = b.y1 - b.y0; x.clearRect(cx - w / 2, cy - hh / 2, w, hh); } }

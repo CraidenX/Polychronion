@@ -12,7 +12,7 @@ const SPD = { cav: 1.3, siege: 0.6 };
 function armySpd(a) { if (!a || !a.units || !a.units.length) return 1; let s = 9; for (const u of a.units) s = Math.min(s, SPD[u.type] || 1); return s; }
 function holdInit(z) {
   const n = z.zones.length, C = 16, M = (typeof MAPINFO !== 'undefined' && MAPINFO.W) ? MAPINFO : { W: 5298, H: 2899 };
-  HZ.h = z.h; HZ.n = z.n || []; HZ.r = z.r; HZ.bb = z.zones.map(q => q.bb); HZ.poly = z.zones.map(q => q.poly); HZ.m = new Array(n); HZ.prov2k = {};
+  HZ.h = z.h; HZ.n = z.n || []; HZ.r = z.r; HZ.rk = z.rk || null; HZ.r0 = z.r0 || 6; HZ.rmax = z.rmax || z.r; HZ.pc = new Map(); HZ.bb = z.zones.map(q => q.bb); HZ.poly = z.zones.map(q => q.poly); HZ.m = new Array(n); HZ.prov2k = {};
   HZ.C = C; HZ.GW = Math.ceil(M.W / C); HZ.GH = Math.ceil(M.H / C); HZ.grid = new Map();
   for (let k = 0; k < n; k++) {
     const [x0, y0, w, h] = HZ.bb[k], m = new Uint8Array(w * h), rl = z.zones[k].m ? z.zones[k].m.split(',') : [];
@@ -24,11 +24,30 @@ function holdInit(z) {
   }
   HZ.seat = null; HZ.ok = true;
 }
-// номер зоны в точке карты (или −1)
+// уровень и «построено» владения: из игры (G.hlv / G.hbuilt — когда поселения начнут расти), иначе — из данных карты
+const HKIND = ['город', 'крепость', 'монастырь'];
+function holdLevel(k) { return G && G.hlv && G.hlv[k] != null ? G.hlv[k] : HZ.h[k][6]; }
+function holdBuilt(k) { return G && G.hbuilt && G.hbuilt[k] != null ? !!G.hbuilt[k] : !!HZ.h[k][3]; }
+// радиус зоны сейчас: по ступени вида (rk); маска зоны нарезана под наибольшую ступень — зона растёт вместе с поселением
+function holdRad(k) { if (!HZ.rk) return HZ.r[k]; if (!holdBuilt(k)) return HZ.r0; const L = HZ.rk[HKIND[HZ.h[k][5]]] || [8]; return L[Math.max(0, Math.min(L.length - 1, holdLevel(k)))]; }
+// номер зоны в точке карты (или −1); в наслоении — та, чьё «расстояние / радиус» меньше
 function zoneAt(x, y) {
   if (!HZ.ok) return -1; const px = Math.floor(x), py = Math.floor(y), L = HZ.grid.get(Math.floor(py / HZ.C) * HZ.GW + Math.floor(px / HZ.C)); if (!L) return -1;
-  for (const k of L) { const [x0, y0, w, h] = HZ.bb[k], i = px - x0, j = py - y0; if (i >= 0 && j >= 0 && i < w && j < h && HZ.m[k][j * w + i]) return k; }
-  return -1;
+  let best = -1, bs = 1e9;
+  for (const k of L) { const [x0, y0, w, h] = HZ.bb[k], i = px - x0, j = py - y0; if (i < 0 || j < 0 || i >= w || j >= h || !HZ.m[k][j * w + i]) continue;
+    const r = holdRad(k), d = Math.hypot(px + 0.5 - HZ.h[k][1], py + 0.5 - HZ.h[k][2]); if (d > r + 0.5) continue; const sc = d / r; if (sc < bs) { bs = sc; best = k; } }
+  return best;
+}
+// контур зоны сейчас: контур наибольшей зоны, точки за кругом нынешнего радиуса — на окружность (зона звездообразна от центра)
+function holdPoly(k) {
+  const r = holdRad(k), c = HZ.pc.get(k); if (c && c.r === r) return c.L;
+  const cx = HZ.h[k][1], cy = HZ.h[k][2], L = (HZ.poly[k] || []).map(a => { const o = new Array(a.length);
+    for (let i = 0; i < a.length; i += 2) { const dx = a[i] - cx, dy = a[i + 1] - cy, d = Math.hypot(dx, dy), f = d > r ? r / d : 1; o[i] = cx + dx * f; o[i + 1] = cy + dy * f; } return o; });
+  HZ.pc.set(k, { r, L, P: null }); return L;
+}
+function holdPath(k) {   // Path2D нынешнего контура (интерфейс)
+  holdPoly(k); const c = HZ.pc.get(k); if (c.P) return c.P; const p = new Path2D();
+  for (const a of c.L) { p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); } return c.P = p;
 }
 const holdName = k => HZ.n[k] || ('место ' + k);
 const holdOwner = k => G.prov ? G.prov[HZ.h[k][0]] : null;
