@@ -173,7 +173,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 142, "date": "09.12.2026 05:49"};
+const GAME_VERSION = {"v": 143, "date": "09.12.2026 06:12"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -4450,7 +4450,7 @@ function settleArmies() {
 //   Подписей земель нет нигде.
 // W2: подписи внутри границ — по буквам (mklabelsfit.py → MAPINFO.lfit): у каждой буквы позиция, угол и высота в px карты, игра масштабирует.
 //   Держава сверяется с текущими владениями (sig) и названием; изменившиеся пересчитываются здесь тем же способом (lfitCalc).
-const LADDER = { st: [0, 1.6], pv: [1.6, 1e9], plate: 3, detail: 5 };   // названия провинций — с 1,6× и до самого большого приближения
+const LADDER = { st: [0, 1.6], pv: [1.6, 5], plate: 3, detail: 5 };
 const smooth01 = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const fadeIn = (z, b) => b <= 0 ? 1 : smooth01((z - b * 0.9) / (b * 0.2)), fadeOut = (z, b) => 1 - fadeIn(z, b);
 const LBLR = { st: { font: '700', mn: 3, mx: 30, cap: 30 }, pv: { font: '400', mn: 3, mx: 10.5, bold: 0.045, cap: 18 } };   // Y1: cap — потолок высоты буквы на экране (px)   // X3: державы — до 30 px карты; Y4: провинции — до 10,5 px (+17 %), чуть толще (обводка цветом букв 4,5 % кегля)
@@ -4593,9 +4593,25 @@ function lblShrink(t, k) {
   return out;
 }
 function lblBox(t) { if (t.bx) return t; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const g of t.g) { x0 = Math.min(x0, g[1]); y0 = Math.min(y0, g[2]); x1 = Math.max(x1, g[1]); y1 = Math.max(y1, g[2]); } t.bx = [x0 - t.h, y0 - t.h, x1 + t.h, y1 + t.h]; return t; }
+// AD7: подпись региона — прямой горизонтальной строкой в середине, если так она целиком (≥ 96 %) внутри своего региона; иначе — чуть мельче;
+// не влезает и так — остаётся дугой из сборки (изгиб — только у маленьких и вытянутых регионов). Межбуквенный шаг — как в сборке
+function lblStraight(t, g) {
+  if (!PIX.ids || !t.g || !t.g.length) return t;
+  const P = MAPINFO.provs, W = PIX.w, H = PIX.h, sc = PIX.s, ids = PIX.ids, L = lblLines(t);
+  const inReg = (x, y) => { const px = Math.floor(x / sc), py = Math.floor(y / sc); if (px < 0 || py < 0 || px >= W || py >= H) return false; const v = ids[py * W + px]; return !!v && !!P[v - 1] && P[v - 1][0] === g; };
+  let mx = 0, my = 0; for (const q of t.g) { mx += q[1]; my += q[2]; } mx /= t.g.length; my /= t.g.length;
+  for (const k of [1, 0.85, 0.72]) {
+    const h = t.h * k, gap = h * 1.25, out = []; let tot = 0, ins = 0;
+    L.forEach((ln, j) => { const len = ln.s[ln.s.length - 1] * k, y = my + (j - (L.length - 1) / 2) * gap, x0 = mx - len / 2;
+      for (let i = ln.a; i < ln.b; i++) out.push([t.g[i][0], x0 + ln.s[i - ln.a] * k, y, 0]);
+      for (let yy = y - h * 0.4; yy <= y + h * 0.4; yy += 1.5) for (let xx = x0 - h * 0.4; xx <= x0 + len + h * 0.4; xx += 1.5) { tot++; if (inReg(xx, yy)) ins++; } });
+    if (tot && ins >= tot * 0.96) return Object.assign({}, t, { g: out, h, ln: undefined, bx: undefined, nc: false, straight: true });
+  }
+  return t;
+}
 function provLabels() {
   if (PIX.pvl) return PIX.pvl; const LF = (MAPINFO.lfit && MAPINFO.lfit.pv) || {}, out = [];
-  for (const g in LF) { const id = ID_BY_IDX[+g]; if (id) out.push(lblBox(Object.assign({ lv: 'pv', id }, LF[g]))); }
+  for (const g in LF) { const id = ID_BY_IDX[+g]; if (id) out.push(lblBox(lblStraight(Object.assign({ lv: 'pv', id }, LF[g]), +g))); }
   return PIX.pvl = out;
 }
 function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -4606,7 +4622,7 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     if (a <= 0.01) return;
     for (const t of list) {
       const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
-      const fsC = t.h * z; if (fsC < LBL_MIN_SCR) continue;
+      const fsC = t.h * z; if (fsC < LBL_MIN_SCR + 1) { if (t.lv === 'st') far.push(t); continue; }
       const cap = LBLR[t.lv].cap, kq = fsC > cap ? cap / fsC : 1, gl = t.nc ? t.g : lblShrink(t, kq);   // Y1 (nc — сборка не нашла места для сжатия: буквы мельче на тех же местах): потолок — буквы мельче и ближе к центру
       const fs = Math.min(fsC, cap) * dpr; let fill, halo;
       if (t.lv === 'st') { fill = stLabelCol(t.f); halo = 'rgba(248,240,220,0.88)'; }
@@ -4620,7 +4636,20 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       }
     }
   };
+  const far = [];
   pass(stateLabels(), aS); pass(provLabels(), aP);
+  if (far.length && aS > 0.01) {   // AD7: держава при сильном отдалении — прямой подписью постоянного размера в середине её подписи; крупные — первыми, без наложений
+    const fit = [], sz = t => (t.bx[2] - t.bx[0]) * (t.bx[3] - t.bx[1]);
+    far.sort((a, b) => sz(b) - sz(a)); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = aS; if ('letterSpacing' in ctx) ctx.letterSpacing = (1.5 * dpr) + 'px';
+    for (const t of far) {
+      let mx = 0, my = 0; for (const q of t.g) { mx += q[1]; my += q[2]; } mx /= t.g.length; my /= t.g.length;
+      const X = dpr * (v.x + mx * z), Y = dpr * (v.y + my * z), fs = clamp(t.h * z * 1.5, 9, 12) * dpr;
+      ctx.font = `700 ${fs.toFixed(1)}px Georgia,serif`; const w = ctx.measureText(t.t || '').width, r = [X - w / 2 - 3 * dpr, Y - fs * 0.7, X + w / 2 + 3 * dpr, Y + fs * 0.7];
+      if (fit.some(q => q[0] < r[2] && q[2] > r[0] && q[1] < r[3] && q[3] > r[1])) continue; fit.push(r);
+      ctx.lineWidth = Math.max(2 * dpr, fs / 4); ctx.strokeStyle = 'rgba(248,240,220,0.9)'; ctx.strokeText(t.t || '', X, Y); ctx.fillStyle = stLabelCol(t.f); ctx.fillText(t.t || '', X, Y);
+    }
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  }
   ctx.restore();
 }
 // W4: политическая мини-карта — по текущим владельцам (как make_minimap.py): суша обесцвечена, заливка цветом державы, тёмные границы держав.
@@ -5127,15 +5156,14 @@ function paintVector() {
   if (polNow) { PM('карта: фон'); polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: горы-тень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
   riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: рельеф'); }
-  roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
-  bridgesDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: мосты через большие реки
-  settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // K5: временные значки поселений
+  if (UI.roadsOn) roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: дороги');   // AD7: опыт — дороги выключены (UI.roadsOn = true — вернуть)   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
+  settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: поселения');   // K5: временные значки поселений
   // (тонировка G6 заменена заливкой I4 — polFill поверх итоговой картинки)   // политическая карта: тонировка цветом державы (плавно при переключении)   // «Местность»: рельеф и рощи — каждый кадр, с коротким переходом
   if (TSP.st === 2 && z * dpr >= 1.2 && !(geoU(z) > 0)) { ctx.save(); ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); modelsDraw(ctx, vx0, vy0, vx1, vy1, false); ctx.restore(); }   // монастыри Афона — и издали, и на политической карте (модель уже запечена в плитки)
   ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y);
   ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
   if (VEC.cls) viewLayer(BORL, VEC.key + '|' + UI.mapMode + '|' + UI.sborder + '|' + (VEC.coast ? 1 : 0) + '|' + (PIX.outer ? 1 : 0), ctx, z, dpr, v, vx0, vy0, vx1, vy1, borStrokes);   // AD6: берег и границы — один готовый слой в точном стиле (не подменяется при движении)
-  PM('карта: дороги, границы');
+  PM('карта: берег, границы');
   passTowersDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v);
   landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // уникальные горы вблизи — поверх границ (границы под ними)
   if (G && G.prov && PIX.ids && !POLF.pre) { POLF.pre = 1; setTimeout(() => { try { polTex(); } catch (e) {} }, 300); setTimeout(() => { try { polBgImg(); } catch (e) {} }, 4000); }   // слой держав — заранее, до первого переключения
@@ -5511,7 +5539,7 @@ function armyFrame0(now) {
   if (!anim && sig === RIDER.sig && now - (RIDER.full || 0) < 1000) return;
   RIDER.sig = sig; RIDER.full = now;
   x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
-  bridgesDraw(x, vx0, vy0, vx1, vy1, z, dpr, v);   // AD3: мосты — здесь (поверх моря), а не в слое волн половинного разрешения
+  if (UI.roadsOn) bridgesDraw(x, vx0, vy0, vx1, vy1, z, dpr, v);   // AD3: мосты — здесь (поверх моря), а не в слое волн половинного разрешения
   const L = G.armies.filter(a => a.units.length).map(a => { const g = NAV.ok ? armyGround(a) : armyXY(a); return { a, x: g[0], y: g[1] }; });
   // мягкое расталкивание: цель — разнести центры до 8 px, сдвиг догоняет цель плавно
   for (const p of L) { let tx = 0, ty = 0;
