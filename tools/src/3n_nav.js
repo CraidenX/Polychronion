@@ -234,7 +234,7 @@ const navLift = (x, y) => {   // Z5: видимая высота (px карты)
 // скрыть отладочные поля маршрута от сохранения (JSON)
 function navHide(r) { if (r) for (const k of ['fine', 'sqs', 'keep', 'ms', 'msCoarse', 'nodes', 'px', 'exp', 'R', 'coarse']) if (k in r) Object.defineProperty(r, k, { value: r[k], enumerable: false, writable: true, configurable: true }); return r; }
 // текущая дробная часть дня (часы интерфейса; в безголовом прогоне — 0)
-const navFrac = a => (typeof dayFrac === 'function') ? dayFrac(a) : 0;   // AB1: не зависит от паузы
+const navFrac = a => SUBT.f != null ? SUBT.f * armySpd(a) : (typeof dayFrac === 'function') ? dayFrac(a) : 0;   // AC3: внутри проверки — её доля дня; × скорость войска   // AB1: не зависит от паузы
 // Z4: склейка — уже пройденный за сегодня кусок старого маршрута (от a.rt до a.rt + fr) и новый маршрут из текущей точки
 function routeSplice(old, rt0, fr, nr) {
   const X = [], Y = [], T = [], [x0, y0, lo] = routeAt(old, rt0), [x1, y1, lo1, hi1] = routeAt(old, rt0 + fr);

@@ -5,11 +5,12 @@ const fs = require('fs'), vm = require('vm');
 try { if (!process.env.NOGRID) { const b = fs.readFileSync(__dirname + '/../grid.bin'); globalThis.__GRID_BUF__ = b.buffer.slice(b.byteOffset, b.byteOffset + b.length); } } catch (e) { }
 try { if (!process.env.NONAV) { const b = fs.readFileSync(__dirname + '/../nav.bin'); globalThis.__NAV_BUF__ = b.buffer.slice(b.byteOffset, b.byteOffset + b.length); globalThis.__INFLATE__ = u => new Uint8Array(require('zlib').inflateSync(u)); } } catch (e) { }   // Z3: растр проходимости 1 px
 try { if (!process.env.NOROADS) globalThis.__RN__ = JSON.parse(fs.readFileSync(__dirname + '/../roadnet.json', 'utf8')).links; } catch (e) { }   // U10: связи дорог
+try { if (!process.env.NOHZ) globalThis.__HZ__ = JSON.parse(fs.readFileSync(__dirname + '/../holdzones.json', 'utf8')); } catch (e) { }   // AC: зоны охвата владений
 const src = fs.readFileSync(__dirname + '/game.js', 'utf8');
 vm.runInThisContext(src + `
 if (globalThis.__RN__ && GRID.ok) roadNetSet(globalThis.__RN__);
 globalThis.ROAD_STATS = () => ({ works: (G.roadWorks || []).length, built: Object.keys(G.roadLv || {}).length, lv: Object.values(G.roadLv || {}), hist: RN.hist ? RN.hist.length : 0, fee: (() => { const o = {}; if (RN.hist) for (const k of RN.hist) { const I = linkInfo(k), w = roadOwner(k); if (I.lv >= 2 && w) o[w] = (o[w] || 0) + ROADB.upkeep[I.lv] * I.km / 40 / 4; } return o; })() });
-globalThis.GRID_STATS = () => ({ ok: GRID.ok, plans: GRID.plans, fails: GRID.fails, meets: GRID.meets, nav: NAV.ok, navPlans: NAV.plans, navFails: NAV.fails, navMsAvg: NAV.plans ? +(NAV.ms / NAV.plans).toFixed(1) : 0, navMsMax: +NAV.msMax.toFixed(1), why: NAV.why });
+globalThis.GRID_STATS = () => ({ hzTaken: HZ.taken || 0, hzFrag: G.prov ? G.prov.filter((o, k) => { const P = MAPINFO.provs[k]; return P && P[0] >= 0 && o !== R(REGION_DEFS[P[0]][0]).owner; }).length : 0, ok: GRID.ok, plans: GRID.plans, fails: GRID.fails, meets: GRID.meets, nav: NAV.ok, navPlans: NAV.plans, navFails: NAV.fails, navMsAvg: NAV.plans ? +(NAV.ms / NAV.plans).toFixed(1) : 0, navMsMax: +NAV.msMax.toFixed(1), why: NAV.why });
 globalThis.API = { get G(){return G}, newGame, runPrologue, endTurn, myArmies, myRegions, R, NEIGH, atWar, armyPower, garPower, setArmyPath, recruit, courtHeroes, hire, setMission, assignGeneral, genOf, computeIncome, playerStorm, factionAlive, FACTIONS, UNIT, linkOk, canEnter, defPower, newArmyAt, RNAME, setEvChooser: f => { eventChooser = f; }, BAL, siegeTurns, heroArmy, ANATOLIA, manualBuild };`);
 const A = globalThis.API;
 const N = +process.argv[2] || 10, POL = process.argv[3] || 'smart';

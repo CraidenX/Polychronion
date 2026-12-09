@@ -425,9 +425,10 @@ function setupPanZoom() {
     if (tipRaf) return; const cx = e.clientX, cy = e.clientY;
     tipRaf = requestAnimationFrame(() => { tipRaf = 0; provTip(cx, cy); pvMove({ clientX: cx, clientY: cy });
       const r0 = w.getBoundingClientRect(), px = cx - r0.left, py = cy - r0.top, h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1), hv = h ? h.i : null;   // V3: наведение на табличку — вторая строка
-      if (hv !== RIVS.hov) { RIVS.hov = hv; scheduleVector(); } });
+      if (hv !== RIVS.hov) { RIVS.hov = hv; scheduleVector(); }
+      const hk = h ? h.i : holdAtScreen(px, py); if (hk !== UI.hovHold) UI.hovHold = hk; });   // AC2: наведение на владение — контур
   });
-  w.addEventListener('pointerleave', () => { $('ptip').classList.add('hidden'); PV.want = null; PV.r = null; PV.show = false; pvTip(null); if (RIVS.hov != null) { RIVS.hov = null; scheduleVector(); } });
+  w.addEventListener('pointerleave', () => { UI.hovHold = null; $('ptip').classList.add('hidden'); PV.want = null; PV.r = null; PV.show = false; pvTip(null); if (RIVS.hov != null) { RIVS.hov = null; scheduleVector(); } });
   $('zin').onclick = e => { e.stopPropagation(); zoomAt(1.3, w.clientWidth / 2, w.clientHeight / 2); };
   $('zout').onclick = e => { e.stopPropagation(); zoomAt(1 / 1.3, w.clientWidth / 2, w.clientHeight / 2); };
   $('zfit').onclick = e => { e.stopPropagation(); fitMap(); };
@@ -500,10 +501,13 @@ function provTip(cx, cy) {
 // AB2: войско под точкой экрана — по прямоугольнику картинки всадника (верхний — последний нарисованный)
 function riderAt(px, py) { const D = RIDER.drawn || []; for (let i = D.length - 1; i >= 0; i--) { const [id, x0, y0, w, h] = D[i]; if (px >= x0 + w * 0.15 && px <= x0 + w * 0.85 && py >= y0 + h * 0.25 && py <= y0 + h) return G.armies.find(a => a.id === id) || null; } return null; }
 // AB2: левая кнопка — только выбор (войско, город, провинция); пустое место — снять выбор
+// AC2: владение под точкой экрана — в его зоне охвата (значок и место вокруг него)
+function holdAtScreen(px, py) { if (!HZ.ok) return null; const k = zoneAt((px - UI.view.x) / UI.view.z, (py - UI.view.y) / UI.view.z); return k >= 0 ? k : null; }
 function mapClick(e) {
   const r0 = $('mapwrap').getBoundingClientRect(), px = e.clientX - r0.left, py = e.clientY - r0.top;
-  { const ra = riderAt(px, py); if (ra) { clickArmy(ra.id); return; } }
+  { const ra = riderAt(px, py); if (ra) { UI.selHold = null; clickArmy(ra.id); return; } }
   { const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);   // U6: табличка поселения: ⚑ — войско в городе, остальное — регион
+    UI.selHold = h ? h.i : holdAtScreen(px, py);   // AC2: выбор владения — по табличке или значку (его зоне)
     if (h && h.rid) { if (h.ax != null && px >= h.ax && h.arm.length) { const mine = h.arm.map(id => G.armies.find(a => a.id === id)).filter(a => a && a.owner === 'byz'); clickArmy((mine[0] || G.armies.find(a => a.id === h.arm[0])).id); return; } UI.selProv = null; selectRegion(h.rid); return; } }
   const t = e.target.closest('.ar,.rm');
   if (t) { if (t.dataset.army) clickArmy(+t.dataset.army); else if (t.dataset.reg) { UI.selProv = null; selectRegion(t.dataset.reg); } return; }
@@ -521,7 +525,7 @@ function mapClick(e) {
   else if (outerAtClient(e.clientX, e.clientY) >= 0) { UI.selOuter = outerAtClient(e.clientX, e.clientY); UI.sel = null; UI.selArmy = null; UI.selProv = null; SFX.play('select'); selChanged(); }
   else deselect();
 }
-function deselect() { UI.selOuter = -1; UI.sel = null; UI.selArmy = null; UI.selProv = null; UI.follow = false; PV.r = null; PV.show = false; pvTip(null); selChanged(); }
+function deselect() { UI.selHold = null; UI.selOuter = -1; UI.sel = null; UI.selArmy = null; UI.selProv = null; UI.follow = false; PV.r = null; PV.show = false; pvTip(null); selChanged(); }
 function selectRegion(id) { UI.sel = id; UI.selArmy = null; UI.follow = false; PV.r = null; pvTip(null); selChanged(); }
 // AD1: смена выделения — без полной перерисовки: классы меток, боковая панель; контур — в своём слое (selFrame)
 function selChanged() {
@@ -546,6 +550,12 @@ function mapOrder(e) {
   let rid = null, prov = null, cell = null, xy = null;
   const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
   const rm = e.target.closest && e.target.closest('.rm');
+  const hk = HZ.ok && GRID.ok ? (h ? h.i : holdAtScreen(px, py)) : null;
+  if (hk != null && !add) {   // AC2: по владению (табличка, значок, его зона) — идти к нему: у врага — осада, бой с гарнизоном или занятие
+    if (goHold(a, hk)) { a.pursue = null; a.wps = []; SFX.play('army'); const o = holdOwner(hk); toast(`${a.name}: к владению «${holdName(hk)}»${o && atWar('byz', o) ? ' — взять' : ''}.${UI.speed ? '' : ' Время на паузе: нажмите 1–5.'}`); UI.selProv = null; renderAll(); }
+    else { const rg = holdRid(hk); toast(rg && !canEnter('byz', rg) ? `С державой «${fshort(R(rg).owner)}» нет войны — войти нельзя.` : 'Туда не пройти.'); }
+    return;
+  }
   if (h && h.rid) rid = RID(h.rid); else if (rm && rm.dataset.reg) rid = RID(rm.dataset.reg);
   if (rid) { if (GRID.ok) { const c = cityCell(rid); xy = cellXY(c); } }   // к городу (осада / вход)
   else {
@@ -593,6 +603,7 @@ function pvPump() {
   let xy, rid;
   const h = (RIVS.hits || []).slice().reverse().find(b => px >= b.x0 && px <= b.x1 && py >= b.y0 && py <= b.y1);
   if (ra && atWar('byz', ra.owner)) { xy = armyGround(ra); rid = RID(ra.region); }
+  else if (HZ.ok && (h || holdAtScreen(px, py) != null)) { const k = h ? h.i : holdAtScreen(px, py); rid = holdRid(k) || RID(a.region); xy = [HZ.h[k][1], HZ.h[k][2]]; }   // AC2: к владению
   else if (h && h.rid) { rid = RID(h.rid); xy = cellXY(cityCell(rid)); }
   else { const mx = (px - UI.view.x) / UI.view.z, my = (py - UI.view.y) / UI.view.z, qx = Math.floor(mx / PIX.s), qy = Math.floor(my / PIX.s);
     const v = PIX.ids && qx >= 0 && qy >= 0 && qx < PIX.w && qy < PIX.h ? idsNear(qx, qy) : 0; if (!v) { PV.r = null; PV.show = false; pvTip('Туда не пройти', w.cx, w.cy, true); return; }
@@ -1287,6 +1298,7 @@ function rivLoad() {
       const out = []; for (const e of cj.lines) { let x = e[0] / 10, y = e[1] / 10; const all = [x, y]; for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; all.push(x, y); }
         for (let s = 0; s < all.length - 2; s += 78) { const pts = all.slice(s, s + 80); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); } out.push({ pts, x0, y0, x1, y1 }); } }
       VEC.coast0 = out; VEC.coast = null; VEC.cache = null; scheduleVector(); }).catch(() => {});
+    fetch('holdzones.json').then(r => r.json()).then(z => { holdInit(z); HZ.P = HZ.poly.map(L => { const p = new Path2D(); for (const a of L) { p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); } return p; }); }).catch(() => {});   // AC: зоны охвата владений
     fetch('settlezones.json').then(r => r.json()).then(z => { RIVS.sz = z.zones; RIVS.lv = z.levels; for (const q of z.zones) if (q) q.P = q.poly.map(a => { const p = new Path2D(); p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); return p; }); scheduleVector(); }).catch(() => {});
     for (const e of j.edges) { const a = Float32Array.from(e.p); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < a.length; i += 2) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); } RIVS.lines.push({ a, w: e.w, b: e.b, o: e.o, bb: [x0, y0, x1, y1] }); }
     RIVS.br = b.bridges || []; RIVS.st = 2; VEC.key = ''; RIVS.bh = null; scheduleVector();
@@ -2549,12 +2561,16 @@ function selFrame(now) {
   const show = G && GRID.ok && NAV.ok && UI.tab === 'map' && !$('app').classList.contains('hidden') && !document.hidden;
   if (!show) { if (cv.width) { cv.width = 0; SELL.key = ''; } return; }
   const wrap = $('mapwrap'), dpr = Math.min(2, window.devicePixelRatio || 1), Wd = wrap.clientWidth, Hd = wrap.clientHeight, v = UI.view;
-  const key = [v.x, v.y, v.z, UI.sel, UI.selProv, UI.selArmy, RIVS.hitsV ? RIVS.hitsV.n : 0, Wd, Hd, PIX.bb ? 1 : 0].join('|'); if (key === SELL.key) return; SELL.key = key;
+  const hs = HZ.P && UI.selHold != null ? UI.selHold : null, hh_ = HZ.P && UI.hovHold != null && UI.hovHold !== hs ? UI.hovHold : null;
+  const key = [v.x, v.y, v.z, UI.sel, UI.selProv, UI.selArmy, RIVS.hitsV ? RIVS.hitsV.n : 0, Wd, Hd, PIX.bb ? 1 : 0, hs, hh_, hs != null && G.prov ? holdOwner(hs) : ''].join('|'); if (key === SELL.key) return; SELL.key = key;
   const t0 = performance.now();
   if (cv.width !== Math.round(Wd * dpr) || cv.height !== Math.round(Hd * dpr)) { cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); cv.style.width = Wd + 'px'; cv.style.height = Hd + 'px'; }
   const x = cv.getContext('2d'), z = v.z; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
-  if (UI.sel || UI.selProv != null || UI.selArmy) {
-    x.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); x.lineJoin = 'round'; paintSelection(x, z);
+  if (UI.sel || UI.selProv != null || UI.selArmy || hs != null || hh_ != null) {
+    x.setTransform(dpr * z, 0, 0, dpr * z, dpr * v.x, dpr * v.y); x.lineJoin = 'round'; if (UI.sel || UI.selProv != null || UI.selArmy) paintSelection(x, z);
+    if (hs != null) { const o = holdOwner(hs), F = o && FACTIONS[o]; x.globalAlpha = 0.2; x.fillStyle = F ? F.color : '#ccc'; x.fill(HZ.P[hs]); x.globalAlpha = 1;   // AC2: зона выбранного владения — цвет хозяина 0,2 и светлый контур 4 px
+      x.strokeStyle = 'rgba(255,246,214,0.95)'; x.lineWidth = 4 / z; x.stroke(HZ.P[hs]); }
+    if (hh_ != null) { x.strokeStyle = 'rgba(255,246,214,0.75)'; x.lineWidth = 3 / z; x.stroke(HZ.P[hh_]); }   // наведение — 3 px
     const h = UI.sel && (RIVS.hits || []).find(b => b.rid === UI.sel), hv = RIVS.hitsV;   // рамка таблички выбранного города (табличка — в слое карты)
     if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const k = z / hv.z;   // таблички поселений (они в слое карты) — поверх выделения: их места вырезаются
       for (const b of RIVS.hits) { const cx = v.x + ((b.x0 + b.x1) / 2 - hv.x) * k, cy = v.y + ((b.y0 + b.y1) / 2 - hv.y) * k, w = b.x1 - b.x0, hh = b.y1 - b.y0; x.clearRect(cx - w / 2, cy - hh / 2, w, hh); } }
@@ -3090,15 +3106,16 @@ let clockAcc = 0, clockLast = 0;
 const DAYRUN = { on: false, rt: new Map() };
 function dayFrac(a) {
   // до расчёта дня дробь может чуть перейти за 1 (кадр, в котором наступил новый день): без упора и без рывка после расчёта
-  const f = Math.min(2, clockAcc);
-  if (DAYRUN.on && a) { const r0 = DAYRUN.rt.get(a); if (r0 !== undefined && (a.rt || 0) !== r0[0] || r0 && a.route !== r0[1]) return Math.max(0, Math.min(1, clockAcc - 1)); }
-  return f;
+  const f = Math.min(2, clockAcc), k = a ? armySpd(a) : 1;   // AC3: × скорость войска (время маршрута — в днях хода пехоты)
+  if (DAYRUN.on && a) { const r0 = DAYRUN.rt.get(a); if (r0 !== undefined && (a.rt || 0) !== r0[0] || r0 && a.route !== r0[1]) return Math.max(0, Math.min(1, clockAcc - 1)) * k; }
+  return f * k;
 }
 function clockFrame(now) {
   requestAnimationFrame(clockFrame);
   const dt = clockLast ? Math.min(0.25, (now - clockLast) / 1000) : 0; clockLast = now;
   if (!G || G.over || !UI.speed || busy || $('app').classList.contains('hidden') || !$('modal').classList.contains('hidden') || !$('battle').classList.contains('hidden')) return;
   clockAcc += dt * DAYS_PER_SEC[UI.speed];
+  if (HZ.ok && GRID.ok && SUBT.k < 19 && Math.floor(Math.min(clockAcc, 0.999) * 20) > SUBT.k) { subTicks(); return; }   // AC3: проверки столкновений 20 раз в день
   if (clockAcc >= 1) runDay();
   else if (GRID.ok && G.armies.some(a => a.route)) moveMarkers();   // плавное движение войск между днями
 }
@@ -3114,6 +3131,13 @@ function dayRedraw() {
 // сохранение — не чаще раза в 3 с (и при паузе / уходе со страницы)
 function saveSoon() { if (UI.saveT) return; UI.saveT = setTimeout(() => { UI.saveT = 0; save(); }, 3000); }
 if (!HEADLESS) { addEventListener('visibilitychange', () => { if (document.hidden && G) save(); }); addEventListener('pagehide', () => { if (G) save(); }); }
+async function subTicks() {
+  busy = true; let ev = false;
+  try { const K = Math.min(19, Math.floor(Math.min(clockAcc, 0.999) * 20)); while (SUBT.k < K && G && !G.over) { SUBT.k++; if (await holdTick(SUBT.k / 20)) ev = true; } }
+  finally { busy = false; }
+  if (!G) return; if (G.over) { save(); renderAll(); showFinale(); return; }
+  if (ev) { saveSoon(); dayRedraw(); scheduleVector(); } else if (G.armies.some(a => a.route)) moveMarkers();
+}
 async function runDay() {
   DAYRUN.on = true; DAYRUN.rt.clear(); for (const a of G.armies) DAYRUN.rt.set(a, [a.rt || 0, a.route]);
   if (typeof navResume === 'function') navResume();

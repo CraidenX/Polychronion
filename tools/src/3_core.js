@@ -104,7 +104,10 @@ function startLeg(a) {
 }
 async function dayTick() {
   if (typeof roadsApply === "function") roadsApply();   // U10: уровни дорог из сохранения — в сетку
-  G.day = (G.day || 0) + 1;
+  // AC3: проверки столкновений внутри дня (0,05 … 0,95), ещё не сделанные интерфейсом по часам; затем ход дня и проверка в его конце
+  if (HZ.ok && GRID.ok) { for (let k = SUBT.k + 1; k < 20; k++) { SUBT.k = k; await holdTick(k / 20); if (G.over) return; } }
+  SUBT.k = 0; SUBT.f = null;
+  G.day = (G.day || 0) + 1; G.tday = (G.tday || 0) + 1;
   if (G.day % AI_EVERY === 0) { await aiMoves(); if (G.over) return; }
   for (const a of G.armies.slice()) {
     if (!G.armies.includes(a) || !a.units.length) continue;
@@ -131,6 +134,7 @@ async function dayTick() {
     }
     if (!a.leg && a.path.length && G.armies.includes(a)) startLeg(a);
   }
+  if (HZ.ok && GRID.ok) await holdTick(0);
 }
 const dateNum = (y, s) => y * 4 + s;
 const nowNum = () => dateNum(G.year, G.season);
@@ -493,7 +497,7 @@ function cityCell(rid) {
   return CITY[rid] = snapCell(cellAt(p[0], p[1]), g.main[rid]);
 }
 const MEET = 2;   // встреча и бой — враги в пределах 2 клеток (~10 км); осада — в тех же пределах от города
-const nearCity = (a, rid) => !GRID.ok || cellDist(armyCell(a), cityCell(rid)) <= MEET;
+const nearCity = (a, rid) => { if (!GRID.ok) return true; const z = typeof HZ !== 'undefined' && HZ.ok ? inSeatZone(a, rid) : null; return z != null ? z : cellDist(armyCell(a), cityCell(rid)) <= MEET; };   // AC3: у главного владения — в его зоне
 // клетка войска: если не задана или не в его регионе — у города региона (новое войско, отступление, событие)
 function armyCell(a) {
   if (!GRID.ok) return 0;
@@ -616,7 +620,7 @@ function planRoute(a, goal) {
   return buildRoute(x0, y0, pullString(cells, allow), sail);
 }
 function routeDaysLeft(a) { const r = a.route; if (r && r.hold && a.goalXY) { const p = r.x.length - 1; return Math.hypot((a.goalXY[0] - r.x[p]) * 0.63, (a.goalXY[1] - r.y[p]) * 0.82) * 1.3 / MARCH_KM; }   // путь ещё считается — оценка по прямой
-  return r ? Math.max(0, r.t[r.t.length - 1] - (a.rt || 0)) : 0; }
+  return r ? Math.max(0, r.t[r.t.length - 1] - (a.rt || 0)) / armySpd(a) : 0; }
 // точка маршрута в момент t (дней от начала): координаты и направление
 function routeAt(r, t) {
   const T = r.t, n = T.length; if (t <= 0) return [r.x[0], r.y[0], 0, 0];
@@ -630,16 +634,17 @@ const gridFoe = (a, c) => G.armies.find(x => x !== a && atWar(a.owner, x.owner) 
 // день войска: время идёт на сутки, войско проходит по кривой; по пути — вход в регионы (stepArmy: захват) и встречи (бой)
 async function gridDay(a) {
   armyCell(a);
-  if (a.pursue != null && NAV.ok) {   // AB2: преследование — цель сместилась больше чем на 6 px от точки приказа — новый путь к ней
+  const hz = HZ.ok;   // AC3: встречи, бои и захват — в holdTick (20 раз в день); здесь только ход
+  if (!hz && a.pursue != null && NAV.ok) {   // AB2: преследование — цель сместилась больше чем на 6 px от точки приказа — новый путь к ней
     const t = G.armies.find(x => x.id === a.pursue);
     if (!t || !t.units.length || !atWar(a.owner, t.owner)) a.pursue = null;
     else { const q = t.pos || cellXY(armyCell(t)); if (!a.goalXY || Math.hypot(q[0] - a.goalXY[0], q[1] - a.goalXY[1]) > 6) { const c = cellAt(q[0], q[1]), pv = cellProv(c); if (pv >= 0) setArmyPath(a, provReg(pv), pv, c, [q[0], q[1]]); } }
   }
-  { const foe = gridFoe(a, a.cell); if (foe) { const won = await fieldBattle(a, foe, R(provReg(cellProv(a.cell)) || a.region)); GRID.meets = (GRID.meets || 0) + 1; if (G.over) return; a.route = null; if (!won || !G.armies.includes(a)) { a.path = []; return; } } }
+  if (!hz) { const foe = gridFoe(a, a.cell); if (foe) { const won = await fieldBattle(a, foe, R(provReg(cellProv(a.cell)) || a.region)); GRID.meets = (GRID.meets || 0) + 1; if (G.over) return; a.route = null; if (!won || !G.armies.includes(a)) { a.path = []; return; } } }
   if (!a.path.length) { a.route = null; return; }                    // «стоять»: остаётся там, где стоит
   if (a.route && !a.route.t) a.route = null;   // старое сохранение
   if (!a.route) { const r = planRoute(a, a.goal); if (!r) { a.path = []; a.route = null; return; } a.route = r; a.rt = 0; a.siege = 0; }
-  const R0 = a.route, t0 = a.rt || 0, t1 = t0 + 1; a.rt = t1;
+  const R0 = a.route, t0 = a.rt || 0, t1 = t0 + armySpd(a); a.rt = t1;   // AC3: скорость — по самому медленному отряду
   const [, , i0] = routeAt(R0, t0), [, , i1] = routeAt(R0, t1);
   for (let i = i0 + 1; i <= Math.min(i1 + 1, R0.x.length - 1); i++) {
     if (R0.t[i] > t1) break;
@@ -649,13 +654,13 @@ async function gridDay(a) {
       const rt = provReg(np);
       if (rt !== RID(a.region)) {
         if (a.owner === 'byz' && !canEnter('byz', rt)) { a.path = []; a.route = null; a.pos = [R0.x[i - 1], R0.y[i - 1]]; return; }
-        await stepArmy(a, rt); if (G.over) return;
+        if (hz) { a.region = rt; a.moved = true; } else await stepArmy(a, rt); if (G.over) return;   // AC3: проход — без захвата
         if (!G.armies.includes(a) || RID(a.region) !== rt) { a.path = []; a.route = null; return; }
       }
       a.prov = np;
     }
     a.cell = nc; a.pos = [R0.x[i], R0.y[i]];
-    const foe = gridFoe(a, nc);
+    const foe = hz ? null : gridFoe(a, nc);
     if (foe) {
       const won = await fieldBattle(a, foe, R(provReg(np >= 0 ? np : a.prov) || a.region)); if (G.over) return;
       GRID.meets = (GRID.meets || 0) + 1; a.route = null; if (!won || !G.armies.includes(a)) { a.path = []; return; }
@@ -692,10 +697,11 @@ function splitArmy(a, idx) {
   transferUnits(a, n, idx); return n;
 }
 function setArmyPath(a, to, prov, cell, xy) {
+  if (GRID.ok && cell == null && prov == null && HZ.ok) { const k = holdSeat(to); if (k >= 0) { const x = HZ.h[k][1], y = HZ.h[k][2], c = cellAt(x, y), pv = cellProv(c); if (pv >= 0) { const ok = setArmyPath(a, to, pv, c, [x, y]); if (ok) a.goalHold = k; return ok; } } }   // AC3: цель-регион — его главное владение
   to = RID(to); const old = a.route, rt0 = a.rt || 0, oldPath = a.path, oldStop = a.stopping; a.route = null; a.stopping = false;
   const keepOld = () => { if (NAV.ok) { a.route = old; a.path = oldPath; a.stopping = oldStop; } return false; };   // Z4: неудачный приказ не сбивает текущий
   if (GRID.ok) {   // сетка: приказ в точку — клетка щелчка; щелчок по городу (или цель ИИ — регион) — к городу региона: осада/вход
-    armyCell(a);
+    armyCell(a); a.goalHold = null;
     const pg = provGraph(), goal = cell != null ? snapCell(cell, prov != null ? prov : cellProv(cell)) : (prov != null ? snapCell(cellAt(MAPINFO.provs[prov][1], MAPINFO.provs[prov][2]), prov) : cityCell(to));
     const gp = cellProv(goal); if (gp < 0) return keepOld();
     a.goalXY = NAV.ok ? (xy && cell != null ? [xy[0], xy[1]] : cellXY(goal)) : null;
@@ -979,6 +985,7 @@ function siegeTurns(r) { return [1, 2, 3, 4, 5, 7, 9][r.fort] || 2; }
 function capture(r, by) {
   const old = r.owner;
   r.owner = by; r.siege = 0; r.garrison = 150; r.devast = 30;
+  if (HZ.ok && G.prov) { const k = holdSeat(r.id); r._po = by; if (k >= 0) G.prov[HZ.h[k][0]] = by; if (G.hs) delete G.hs[k]; }   // AC3: земля меняет хозяина только со взятием её владения
   r.mood = by === 'byz' ? (GREEK_REGIONS.includes(r.id) ? 45 : 28) : 30;
   dropGovernor(r.id);
   G.armies.forEach(a => { if (a.region === r.id) a.siege = 0; });
@@ -1070,9 +1077,11 @@ function removeArmy(a) {
   G.armies = G.armies.filter(x => x !== a);
 }
 function heroXpBattle(a, won) { const g = genOf(a); if (g && g.id) gainXp(g, won ? 40 : 15); }
-async function fieldBattle(att, def, r) {
+async function fieldBattle(att, def, r, o = {}) {
   G.lastEnemy = att.owner === 'byz' ? def.owner : att.owner;
   const input = battleInput(att, def, r, false);
+  if (o.place) input.place = o.place;
+  if (o.bonus) { input.defender.ruler = (input.defender.ruler || 0) + 3; input.defBonus = true; }   // AC3: защитник у своего владения: +6 % к удару, +6 к духу
   const res = await runBattle(input);
   const aWon = res.winner === 'attacker';
   applySurvivors(att, res.attacker.survivors, aWon); applySurvivors(def, res.defender.survivors, !aWon);
@@ -1081,7 +1090,7 @@ async function fieldBattle(att, def, r) {
   battleStats(att.owner, def.owner, aWon, input.place, res);
   if (!att.units.length) removeArmy(att);
   if (!def.units.length) removeArmy(def);
-  if (aWon) { if (G.armies.includes(def)) retreatArmy(def, r.id); }
+  if (aWon && !o.noRetreat) { if (G.armies.includes(def)) retreatArmy(def, r.id); }
   return aWon;
 }
 async function stormBattle(att, r) {
@@ -1240,6 +1249,7 @@ async function aiMoves() {
       if (extra >= (f === 'osman' ? 7 : 4) && best && R(best).owner !== f) best = null;
       if (best && D.trade && !SEA_PORTS.includes(best)) best = null;
       if (best && bs > need) setArmyPath(a, best);
+      else if (HZ.ok) { const k = aiHoldTarget(a, 90); if (k >= 0) goHold(a, k); }   // AC3: зачистка — враждебные владения в своём регионе и рядом
       if (G.over) return;
     }
   }
