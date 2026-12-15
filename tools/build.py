@@ -14,7 +14,19 @@ MAP = INPUTS / "map-data.json"
 SCENARIO = INPUTS / "scenario-data.json"
 MODULES = (
     "2_data.js", "3_core.js", "3n_nav.js", "3h_hold.js",
-    "4_events.js", "5_battle.js", "6_ui.js",
+    "4_events.js", "5_battle.js",
+    "6_ui/00_shared.js",
+    "6_ui/10_audio.js",
+    "6_ui/20_loading.js",
+    "6_ui/30_map_interaction.js",
+    "6_ui/40_map_base.js",
+    "6_ui/50_map_features.js",
+    "6_ui/60_terrain_cache.js",
+    "6_ui/70_map_animation.js",
+    "6_ui/80_clock.js",
+    "6_ui/90_panels.js",
+    "6_ui/95_battle_view.js",
+    "6_ui/99_persistence.js",
 )
 TAIL = '\n</script>\n<script src="minimap.js"></script>\n</body>\n</html>\n'
 
