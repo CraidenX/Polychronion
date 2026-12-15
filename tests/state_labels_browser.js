@@ -94,6 +94,12 @@ const server=http.createServer((req,res)=>{
             bulgaria:now.has('bulgaria')?{fs:now.get('bulgaria').fs,coverage:inkCoverage(now.get('bulgaria'),z)}:null};
         }
         const refs=PIX.labelMotion.targets;
+        const normalize=s=>s.replace(/\s/g,'');
+        for(const [f,ref] of refs) {
+          const e=entries.find(e=>e.f===f);
+          const expected=e.area>=100000?e.name:e.short;
+          check(normalize(ref.p.gl.map(g=>g[0]).join(''))===normalize(expected),name+': wrong name '+f);
+        }
         for (const f of ['byz','bulgaria']) if (ownerArea(f)>=120000 && refs.has(f)) {
           for (const [z,s] of Object.entries(sizes)) {
             if (+z>=refs.get(f).z && s[f]) check(s[f].coverage>=.60,name+': border spill '+f+' at '+z+': '+s[f].coverage);
@@ -120,6 +126,14 @@ const server=http.createServer((req,res)=>{
       });
       console.log('CURVED LABELS '+JSON.stringify(shapes));
       check(shapes.some(s=>s.kind==='arc'&&s.angleRange>.10),'no curved label selected');
+      const labelText=(result,f)=>result.refs.get(f)?.p.gl.map(g=>g[0]).join('').replace(/\s/g,'');
+      check(labelText(base,'trebizond')==='ТРАПЕЗУНД','small Trebizond name');
+      check(labelText(base,'byz')==='РОМЕЙСКАЯИМПЕРИЯ','large Byzantium name');
+      // Deliberately grow Trebizond across the size threshold, then restore.
+      restore();G.prov=G.prov.map(f=>f==='rum_east'?'trebizond':f);
+      const expanded=checkMap('Trebizond becomes a major power');
+      check(labelText(expanded,'trebizond')==='ТРАПЕЗУНДСКАЯИМПЕРИЯ','expanded Trebizond did not gain full name');
+      restore();
       // Extend the Black Sea coastal state westward, and reshape Eastern Rum.
       restore();
       const trebs=MAPINFO.provs.map((p,k)=>({p,k})).filter(q=>q.p[0]>=0&&initialOwners[q.k]==='trebizond');
@@ -157,6 +171,7 @@ const server=http.createServer((req,res)=>{
       const remnant=checkMap('Byzantium reduced to Constantinople');
       check(remnant.row.byzArea<base.row.byzArea&&remnant.refs.has('byz'),'remnant missing');
       check(remnant.row.byzSpan<base.row.byzSpan,'remnant label did not contract');
+      check(labelText(remnant,'byz')==='РОМАНИЯ','small Byzantium name');
       restore();shrink([konst,thessal]);
       const split=checkMap('fragmented Byzantium');
       check(split.refs.has('byz')&&split.row.byzArea<base.row.byzArea,'fragmented state missing');
@@ -168,6 +183,8 @@ const server=http.createServer((req,res)=>{
       restore();const restored=checkMap('restore 1261');
       check(restored.row.byzArea===base.row.byzArea&&restored.row.bulArea===base.row.bulArea,'restore area');
       check(restored.refs.has('bulgaria')&&restored.row.byzSpan===base.row.byzSpan,'restored layout differs');
+      check(labelText(restored,'trebizond')==='ТРАПЕЗУНД','restored Trebizond name');
+      console.log('OK: title changes with territorial size, not zoom; full/short names restored');
       return out;
     });
     assert.deepEqual(errors,[],'browser errors');
