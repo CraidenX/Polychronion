@@ -92,11 +92,7 @@ def assemble(map_text, scenario_text, version):
 
 
 def release_version():
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
-    if git("rev-parse", "--is-shallow-repository") == "true":
-        raise ValueError("release numbering requires full Git history (git fetch --unshallow)")
-    number = int(git("rev-list", "--count", "HEAD")) + 1
+    number = int(json.loads(read(ROOT / "version.json"))["v"]) + 1
     zone = datetime.timezone(datetime.timedelta(hours=4))
     return {"v": number, "date": datetime.datetime.now(zone).strftime("%d.%m.%Y %H:%M")}
 
