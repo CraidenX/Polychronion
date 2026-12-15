@@ -176,7 +176,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 163, "date": "15.12.2026 17:20"};
+const GAME_VERSION = {"v": 164, "date": "15.12.2026 17:30"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -4854,13 +4854,15 @@ function stateLabels() {   // подписи держав по текущим в
     });
   }
   for (const f in own) {
-    const sg = lfitSig(own[f]), nm = fname(f).toUpperCase(), lands = own[f].join(',');
-    const key = JSON.stringify([lands,nm,fshort(f)]); let L = null;
+    const sg = lfitSig(own[f]), lands = own[f].join(',');
+    const area=own[f].reduce((sum,k)=>sum+(P[k][3]||0),0);
+    const nm=stateLabelName({area,name:fname(f).toUpperCase(),short:stateLabelShort(f,fshort(f)||fname(f),G.fshort&&G.fshort[f])});
+    const key = JSON.stringify([lands,nm]); let L = null;
     const initial = PIX.lfitInitial[f];
     if (LF[f] && initial && initial.join(',') === lands && LF[f].sig === sg &&
-        (LF[f].t === nm || LF[f].t === (fshort(f) || '').toUpperCase())) L = LF[f];
+        LF[f].t === nm) L = LF[f];
     else if (C[f] && C[f].key === key) L = C[f].L;
-    else { L = lfitState(f, own[f], [fname(f), fshort(f)].filter((t, i, a) => t && a.indexOf(t) === i)); C[f] = { key, L }; }
+    else { L = lfitState(f, own[f], [nm]); C[f] = { key, L }; }
     if (L) list.push(Object.assign({ lv: 'st', f }, L));
   }
   for (const t of list) lblBox(t);
@@ -4945,7 +4947,18 @@ function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, d
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
 }
 // Adaptive faction labels: layout in CSS pixels, independent of device pixel ratio.
-const STATE_LABEL = { min: 7.5, max: 34, gap: 0.65, minArea: 52, majorArea: 120000 };
+const STATE_LABEL = { min: 7.5, max: 34, gap: 0.65, minArea: 52, majorArea: 120000, fullNameArea: 100000 };
+// Map names differ from diplomatic short names (which may be demonyms).
+// The area threshold is in world-map square units, never screen pixels.
+const STATE_MAP_SHORT = {byz:'Романия', bulgaria:'Болгария', serbia:'Сербия',
+  seljuk:'Западный Рум', rum_east:'Восточный Рум', ilkhan:'Ильханат',
+  osman:'Осман', makri:'Ликия'};
+function stateLabelShort(f, fallback, customShort) {
+  return (customShort || STATE_MAP_SHORT[f] || fallback).toUpperCase();
+}
+function stateLabelName(e) {
+  return e.area >= STATE_LABEL.fullNameArea ? e.name : (e.short || e.name);
+}
 function stateLabelIntersects(a, b) {
   return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 }
@@ -5002,7 +5015,7 @@ function stateLabelEntries() {
     e.anchors.sort((a, b) => b[2] - a[2]);
     e.anchors = e.anchors.slice(0, 8);
     e.name = fname(e.f).toUpperCase();
-    e.short = (fshort(e.f) || e.name).toUpperCase();
+    e.short = stateLabelShort(e.f,fshort(e.f)||e.name,G.fshort&&G.fshort[e.f]);
     return e;
   });
   PIX.stateEntries = { fitted, entries };
@@ -5162,7 +5175,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = [], wa
     };
     let done = false;
     const hint=STATE_LABEL_STYLE[e.f];
-    const names = [...new Set([e.name, t && t.t, e.short].filter(Boolean))];
+    const names = [stateLabelName(e)];
     for (const factor of [1, 0.85, 0.72, 0.60, 0.48, 0]) {
       const fs = factor ? Math.floor(desired * factor * 2) / 2 : STATE_LABEL.min;
       if (fs < STATE_LABEL.min) continue;
@@ -5172,7 +5185,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = [], wa
       const offer=c=>{
         if(c&&!stateLabelEnvelopeConflicts(c,placed))options.push(c);
       };
-      if (t && t.g.length && t.h > 0) {
+      if (t && t.t === names[0] && t.g.length && t.h > 0) {
         const natural = t.h * z, k = fs / natural, center = point(mx,my);
         if (k <= 3.5) {
           const gl = t.g.map(([c,x,y,a]) => [c,center[0]+(x-mx)*z*k,center[1]+(y-my)*z*k,a*Math.PI/180]);
@@ -5204,7 +5217,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = [], wa
         }
       }
       const score=c=>c.coverage+.28*c.sea-2.0*c.foreign+
-        (hint&&c.kind===hint?.22:0)+(c.gl.length>=e.name.length?.05:0);
+        (hint&&c.kind===hint?.22:0);
       // Never use a new expressive form if a substantial part lies on
       // foreign land. Existing straight/fit options remain a last resort
       // for tiny, densely packed states, where readability needs compromise.

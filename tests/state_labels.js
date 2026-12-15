@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(root, 'tools/src/6_ui/50_map_features.j
 const start = source.indexOf('const STATE_LABEL =');
 const end = source.indexOf('function labelsDraw(', start);
 assert.ok(start >= 0 && end > start);
-const layout = vm.runInNewContext(source.slice(start, end) + '\n({stateLabelLayout,stateLabelConflicts,stateLabelFrame,stateLabelProject,stateLabelEnvelopeConflicts})', {
+const layout = vm.runInNewContext(source.slice(start, end) + '\n({stateLabelLayout,stateLabelConflicts,stateLabelFrame,stateLabelProject,stateLabelEnvelopeConflicts,stateLabelName,stateLabelShort})', {
   clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
   smooth01: v => { v=Math.max(0,Math.min(1,v)); return v*v*(3-2*v); }
 });
@@ -51,9 +51,11 @@ const owner = (x,y) => {
   if (X<0||Y<0||X>=w||Y>=h) return null;
   return map.provs[ids[Y*w+X]-1]?.[6] || null;
 };
+const data=fs.readFileSync(path.join(root,'tools/src/2_data.js'),'utf8');
+const factions=vm.runInNewContext(data.slice(data.indexOf('const FACTIONS ='),data.indexOf('\n};',data.indexOf('const FACTIONS ='))+3)+'\nFACTIONS');
 const entries = Object.entries(map.lfit.st).map(([f,t]) => {
   const pp = map.provs.filter(p => p[0] >= 0 && p[6] === f).sort((a,b)=>b[3]-a[3]);
-  return { f, curve:t, name:t.t, short:t.t.split(' ')[0],
+  return { f, curve:t, name:factions[f].name.toUpperCase(), short:layout.stateLabelShort(f,factions[f].short),
     area:pp.reduce((s,p)=>s+p[3],0), anchors:pp.slice(0,8).map(p=>[p[1],p[2],p[3]]) };
 });
 function verify(bounds,z,v,minimum) {
@@ -135,3 +137,14 @@ for(let i=0;i<=samples;i++){
 assert.ok(ciliciaAt!==null,'Cilicia never appeared');
 assert.ok(seen.size>=40,'too few states over zoom sweep: '+seen.size);
 console.log('OK: '+(samples+1)+' increasing zoom samples; '+seen.size+' states; Cilicia visible from '+ciliciaAt.toFixed(3)+'; no disappearance, opacity reversal or overlap');
+
+assert.equal(layout.stateLabelName({area:99999,name:'FULL',short:'SHORT'}),'SHORT');
+assert.equal(layout.stateLabelName({area:100000,name:'FULL',short:'SHORT'}),'FULL');
+assert.equal(layout.stateLabelShort('byz','Ромеи'),'РОМАНИЯ');
+assert.equal(layout.stateLabelShort('byz','Ромеи','Новая Романия'),'НОВАЯ РОМАНИЯ');
+const normalize=s=>s.replace(/\s/g,'');
+for(const [f,ref] of sweepState.targets) {
+  const e=entries.find(e=>e.f===f);
+  assert.equal(normalize(ref.p.gl.map(g=>g[0]).join('')),normalize(layout.stateLabelName(e)),f+' inconsistent map name');
+}
+console.log('OK: single area-based name per state, independent of scale');
