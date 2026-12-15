@@ -408,6 +408,7 @@ function lfitState(f, lands, text) {   // держава по текущим з�
   let S = 2; while ((x1 - x0) * (y1 - y0) / (S * S) > 90000) S++;   // крупная держава — сетка грубее (пересчёт ≲ 0,3 с)
   x0 -= x0 % S; y0 -= y0 % S;
   const W = Math.floor((x1 - x0) / S) + 1, H = Math.floor((y1 - y0) / S) + 1, m = new Uint8Array(W * H);
+  if (W < 2 || H < 2) return null; // tiny holdings use the atlas fallback anchors
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const gx = x0 + x * S + 1, gy = y0 + y * S + 1; if (gx >= PIX.w || gy >= PIX.h) continue; const v = PIX.ids[gy * PIX.w + gx]; if (v && set.has(v - 1)) m[y * W + x] = 1; }
   if (R) {   // Y3: можно выйти на ничьё (за край зоны, море) не дальше R px карты — двухпроходная фаска (≈ евклидово)
     const d = new Float32Array(W * H).fill(1e9), r = R / S;
@@ -424,12 +425,25 @@ function lfitState(f, lands, text) {   // держава по текущим з�
   return { t: t.toUpperCase(), h: r.h * S, g: r.g.map(([c, x, y, a]) => [c, x0 + x * S, y0 + y * S, a]) };
 }
 function stateLabels() {   // подписи держав по текущим владениям: из сборки, если земли и название те же; иначе — пересчёт (только изменившиеся)
-  const sig0 = G.prov.join('|') + '#' + Object.keys(FACTIONS).map(f => fname(f) + '/' + fshort(f)).join('|'); if (PIX.stl && PIX.stl.sig === sig0) return PIX.stl.list;
+  const sig0 = JSON.stringify([G.prov, Object.keys(FACTIONS).map(f => [fname(f), fshort(f)])]); if (PIX.stl && PIX.stl.sig === sig0) return PIX.stl.list;
   const P = MAPINFO.provs, own = {}, LF = (MAPINFO.lfit && MAPINFO.lfit.st) || {}, C = PIX.lfc || (PIX.lfc = {}), list = [];
   G.prov.forEach((f, k) => { if (f && f !== 'free' && f !== 'rebel' && FACTIONS[f] && P[k] && P[k][0] >= 0) (own[f] = own[f] || []).push(k); });
+  // A checksum alone can collide when provinces are exchanged. Reuse the
+  // offline fit only for the exact starting lands; cache dynamic fits by exact ownership.
+  if (!PIX.lfitInitial) {
+    PIX.lfitInitial = {};
+    P.forEach((p,k) => {
+      if (!p || p[0] < 0) return;
+      const f = p[6] || REGION_DEFS[p[0]][2];
+      if (f) (PIX.lfitInitial[f] ||= []).push(k);
+    });
+  }
   for (const f in own) {
-    const sg = lfitSig(own[f]), nm = fname(f).toUpperCase(), key = sg + '#' + nm + '#' + fshort(f); let L = null;
-    if (LF[f] && LF[f].sig === sg && (LF[f].t === nm || LF[f].t === (fshort(f) || '').toUpperCase())) L = LF[f];
+    const sg = lfitSig(own[f]), nm = fname(f).toUpperCase(), lands = own[f].join(',');
+    const key = JSON.stringify([lands,nm,fshort(f)]); let L = null;
+    const initial = PIX.lfitInitial[f];
+    if (LF[f] && initial && initial.join(',') === lands && LF[f].sig === sg &&
+        (LF[f].t === nm || LF[f].t === (fshort(f) || '').toUpperCase())) L = LF[f];
     else if (C[f] && C[f].key === key) L = C[f].L;
     else { L = lfitState(f, own[f], [fname(f), fshort(f)].filter((t, i, a) => t && a.indexOf(t) === i)); C[f] = { key, L }; }
     if (L) list.push(Object.assign({ lv: 'st', f }, L));
@@ -516,7 +530,7 @@ function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, d
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
 }
 // Adaptive faction labels: layout in CSS pixels, independent of device pixel ratio.
-const STATE_LABEL = { min: 7.5, max: 40, gap: 0.65, minArea: 52 };
+const STATE_LABEL = { min: 7.5, max: 34, gap: 0.65, minArea: 52, majorArea: 120000 };
 function stateLabelIntersects(a, b) {
   return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 }
@@ -614,7 +628,8 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
     metrics.set(key, result); return result;
   };
   const make = (e, gl, fs, kind) => {
-    const rects = []; let own = 0, n = 0;
+    const rects = []; let own = 0, n = 0, inkOwn = 0, inkN = 0, cx = 0, cy = 0;
+    const major = e.area >= STATE_LABEL.majorArea;
     // The measured, rotated glyph box includes the halo plus a small visual gap.
     const pad = Math.max(0.75, fs / 10) + STATE_LABEL.gap;
     for (const [c, x, y, angle] of gl) {
@@ -622,9 +637,19 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
       const m = measure(c, fs), ca = Math.abs(Math.cos(angle)), sa = Math.abs(Math.sin(angle));
       const hx = m.hx * ca + m.hy * sa + pad, hy = m.hx * sa + m.hy * ca + pad;
       rects.push([x - hx, y - hy, x + hx, y + hy]);
-      n++; if (owner(x, y) === e.f) own++;
+      n++; cx += x; cy += y; if (owner(x, y) === e.f) own++;
+      if (major) {
+        // Sample the rotated ink footprint, excluding the decorative halo.
+        // A center-only check allowed most of a large name to spill over a border.
+        const co=Math.cos(angle), si=Math.sin(angle);
+        for (const u of [-0.75,0,0.75]) for (const w of [-0.75,0,0.75]) {
+          const X=x+u*m.hx*co-w*m.hy*si, Y=y+u*m.hx*si+w*m.hy*co;
+          inkN++; if (owner(X,Y) === e.f) inkOwn++;
+        }
+      }
     }
     if (!n || own / n < (kind === 'curve' ? 0.42 : 0.48)) return null;
+    if (major && (owner(cx/n,cy/n)!==e.f || own/n<0.72 || inkOwn/inkN<0.66)) return null;
     const box = stateLabelBounds(rects);
     if (box[0] < bounds[0] + 2 || box[1] < bounds[1] + 2 ||
         box[2] > bounds[2] - 2 || box[3] > bounds[3] - 2) return null;
@@ -717,7 +742,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
 // Camera-independent atlas. The map is laid out at a few reference scales,
 // and each state keeps the first successful world anchor. Zoom only changes
 // projection and visibility; there is no delayed reflow or replacement timer.
-const STATE_LABEL_LEVELS = [0.20, 0.29, 0.46, 0.75, 1.25];
+const STATE_LABEL_LEVELS = [0.20, 0.29, 0.46, 0.75, 1.25, 2.1, 3.5];
 function stateLabelIdentity(e) { return e.name + '|' + e.short + '|' + e.area; }
 function stateLabelRef(p,z,v,tier=0) {
   // The average of glyph-box centers is inside the convex envelope, ensuring
