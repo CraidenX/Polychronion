@@ -62,7 +62,7 @@ function verify(bounds,z,v,minimum) {
   assert.equal(new Set(labels.map(p=>p.f)).size,labels.length);
   for (let i=0;i<labels.length;i++) {
     const p=labels[i];
-    assert.ok(p.fs>=7.5 && p.fs<=40);
+    assert.ok(p.fs>=7.5 && p.fs<=34);
     assert.ok(p.box[0]>=bounds[0] && p.box[1]>=bounds[1] && p.box[2]<=bounds[2] && p.box[3]<=bounds[3]);
     assert.equal(layout.stateLabelConflicts(p,labels.slice(0,i)),false,'overlapping state labels');
   }

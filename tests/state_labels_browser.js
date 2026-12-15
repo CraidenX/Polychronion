@@ -1,0 +1,149 @@
+// Real browser, actual game runtime, actual province raster and native Canvas metrics.
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const http=require('node:http');
+const path=require('node:path');
+const {chromium}=require('playwright-core');
+const root=path.resolve(__dirname,'..');
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.json':'application/json','.bin':'application/octet-stream'};
+const server=http.createServer((req,res)=>{
+  const name=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+  const file=path.resolve(root,'.'+(name==='/'?'/index.html':name));
+  if(!file.startsWith(root+path.sep)){res.writeHead(403);res.end();return;}
+  fs.stat(file,(err,st)=>{
+    if(err||!st.isFile()){res.writeHead(404);res.end();return;}
+    res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream'});
+    fs.createReadStream(file).pipe(res);
+  });
+});
+(async()=>{
+  let browser;
+  try {
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(String(e)));
+    // Isolate the label renderer from unrelated animated layers. The full
+    // published game script still runs, including newGame/capture/stateLabels.
+    await page.addInitScript(()=>{globalThis.__HEADLESS__=true;});
+    await page.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'load'});
+    const results=await page.evaluate(async()=>{
+      const check=(v,m)=>{if(!v)throw new Error(m);};
+      const raster=new Image(); raster.src='ids.png'; await raster.decode();
+      const c=document.createElement('canvas');c.width=raster.width;c.height=raster.height;
+      const raw=c.getContext('2d',{willReadFrequently:true});raw.drawImage(raster,0,0);
+      const d=raw.getImageData(0,0,c.width,c.height).data;
+      PIX.w=c.width;PIX.h=c.height;PIX.s=MAPINFO.idsScale||2;
+      PIX.ids=new Uint16Array(c.width*c.height);
+      const bb=new Int32Array((MAPINFO.provs.length+1)*4);
+      for(let k=0;k<bb.length;k+=4){bb[k]=bb[k+1]=1e9;bb[k+2]=bb[k+3]=-1;}
+      for(let i=0;i<PIX.ids.length;i++){
+        const id=PIX.ids[i]=d[i*4]*256+d[i*4+1];if(!id)continue;
+        const x=i%PIX.w,y=Math.floor(i/PIX.w),o=id*4;
+        bb[o]=Math.min(bb[o],x);bb[o+1]=Math.min(bb[o+1],y);
+        bb[o+2]=Math.max(bb[o+2],x);bb[o+3]=Math.max(bb[o+3],y);
+      }
+      PIX.bb=bb;
+      const cv=document.createElement('canvas');cv.width=1280;cv.height=800;
+      const ctx=cv.getContext('2d');ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+      newGame();
+      const initial=JSON.stringify(G), initialOwners=G.prov.slice(), out=[];
+      const ownerArea=f=>MAPINFO.provs.reduce((s,p,k)=>s+(p[0]>=0&&G.prov[k]===f?p[3]:0),0);
+      const worldSpan=ref=>Math.hypot(ref.p.box[2]-ref.p.box[0],ref.p.box[3]-ref.p.box[1])/ref.z;
+      const inkCoverage=(label,z)=>{
+        let own=0,total=0;
+        ctx.font='700 '+label.fs+'px Georgia,serif';
+        for(const [ch,x,y,a] of label.gl) {
+          if(ch===' ')continue;
+          const m=ctx.measureText(ch),hx=Math.max(m.width/2,Math.abs(m.actualBoundingBoxLeft),Math.abs(m.actualBoundingBoxRight));
+          const hy=Math.max(label.fs*.53,Math.abs(m.actualBoundingBoxAscent),Math.abs(m.actualBoundingBoxDescent));
+          for(const u of [-.75,0,.75])for(const w of [-.75,0,.75]){
+            const X=x+u*hx*Math.cos(a)-w*hy*Math.sin(a),Y=y+u*hx*Math.sin(a)+w*hy*Math.cos(a);
+            total++;if(ownerAtMap(X/z,Y/z)===label.f)own++;
+          }
+        }
+        return own/total;
+      };
+      const restore=()=>{G=JSON.parse(initial);};
+      function checkMap(name) {
+        const begin=performance.now(), entries=stateLabelEntries();
+        const own=new Set(G.prov.filter((f,k)=>MAPINFO.provs[k][0]>=0&&FACTIONS[f]&&f!=='free'&&f!=='rebel'));
+        check(entries.length===own.size,name+': wrong faction count');
+        for(const e of entries)check(e.area===ownerArea(e.f),name+': incorrect area '+e.f);
+        const sizes={}, seen=new Map();
+        for(const z of [.2,.29,.46,.75,1.25,2.1,3.5,4,8,16]){
+          const v={x:0,y:0,z};ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);
+          const labels=drawAdaptiveStateLabels(ctx,[0,0,MAPINFO.W*z,MAPINFO.H*z],z,1,v,1);
+          const now=new Map(labels.map(p=>[p.f,p]));
+          check(now.size===labels.length,name+': duplicate state');
+          for(const [f,alpha] of seen)check(now.has(f)&&now.get(f).opacity+1e-8>=alpha,name+': lost label '+f+' at '+z);
+          for(let i=0;i<labels.length;i++){
+            const l=labels[i];check(own.has(l.f),name+': stale owner '+l.f);
+            check(l.fs<=34+1e-8,name+': oversized '+l.f);
+            check(!stateLabelEnvelopeConflicts(l,labels.slice(0,i)),name+': overlap at '+z);
+            seen.set(l.f,l.opacity);
+          }
+          sizes[z]={count:labels.length,byz:now.has('byz')?{fs:now.get('byz').fs,coverage:inkCoverage(now.get('byz'),z)}:null,
+            bulgaria:now.has('bulgaria')?{fs:now.get('bulgaria').fs,coverage:inkCoverage(now.get('bulgaria'),z)}:null};
+        }
+        const refs=PIX.labelMotion.targets;
+        for (const f of ['byz','bulgaria']) if (ownerArea(f)>=120000 && refs.has(f)) {
+          for (const [z,s] of Object.entries(sizes)) {
+            if (+z>=refs.get(f).z && s[f]) check(s[f].coverage>=.60,name+': border spill '+f+' at '+z+': '+s[f].coverage);
+          }
+        }
+        const row={name,states:own.size,labels:refs.size,ms:Math.round(performance.now()-begin),sizes,
+          byzArea:ownerArea('byz'),bulArea:ownerArea('bulgaria'),
+          byzSpan:refs.has('byz')?worldSpan(refs.get('byz')):0,
+          bulSpan:refs.has('bulgaria')?worldSpan(refs.get('bulgaria')):0};
+        out.push(row);return {row,refs,entries};
+      }
+      const base=checkMap('1261');
+      check(base.refs.has('byz')&&base.refs.has('bulgaria'),'starting major label missing');
+      for(const f of ['byz','bulgaria']){
+        const label=base.row.sizes[0.2][f];
+        check(label&&label.coverage>=.66,'initial border coverage '+f+': '+JSON.stringify(label));
+        check(base.row.sizes[16][f].coverage>=.90,'close border coverage '+f);
+      }
+      // Use the actual capture and sync path for a regional conquest.
+      capture(R('tarnovo'),'byz');syncProv();
+      const captureCase=checkMap('capture Tarnovo');
+      check(captureCase.row.byzArea>base.row.byzArea&&captureCase.row.bulArea<base.row.bulArea,'capture did not change territory');
+      check(captureCase.entries!==base.entries,'capture did not invalidate label cache');
+      // Annexation and subsequent restoration; a defeated state must disappear.
+      restore();G.prov=G.prov.map(f=>f==='bulgaria'?'byz':f);
+      for(const region of Object.values(G.regions))if(region.owner==='bulgaria'){region.owner='byz';region._po='byz';}
+      const annex=checkMap('annex Bulgaria');
+      check(!annex.refs.has('bulgaria')&&annex.row.bulArea===0,'annexed label survived');
+      check(annex.row.byzArea===base.row.byzArea+base.row.bulArea,'annex area incorrect');
+      // Reduce Byzantium to Constantinople, then test a fragmented two-region state.
+      restore();
+      const konst=REGION_IDX[RID('konst')], thessal=REGION_IDX[RID('thessal')];
+      const shrink=keep=>{
+        G.prov=initialOwners.map((f,k)=>f==='byz'&&!keep.includes(MAPINFO.provs[k][0])?'bulgaria':f);
+        for(const r of Object.values(G.regions))if(r.owner==='byz'&&!keep.includes(REGION_IDX[r.id])){r.owner='bulgaria';r._po='bulgaria';}
+      };
+      shrink([konst]);
+      const remnant=checkMap('Byzantium reduced to Constantinople');
+      check(remnant.row.byzArea<base.row.byzArea&&remnant.refs.has('byz'),'remnant missing');
+      check(remnant.row.byzSpan<base.row.byzSpan,'remnant label did not contract');
+      restore();shrink([konst,thessal]);
+      const split=checkMap('fragmented Byzantium');
+      check(split.refs.has('byz')&&split.row.byzArea<base.row.byzArea,'fragmented state missing');
+      // Renaming both forms must invalidate the fit, even without territorial change.
+      restore();G.fnames.byz='Новая Романия';G.fshort.byz='Романия';
+      const renamed=checkMap('renamed Byzantium');
+      check(renamed.refs.has('byz')&&['НОВАЯ РОМАНИЯ','РОМАНИЯ'].includes(renamed.refs.get('byz').p.gl.map(g=>g[0]).join('').replace(/ +/g,' ').trim())||
+        renamed.refs.has('byz')&&renamed.refs.get('byz').p.gl.map(g=>g[0]).join('').replace(/\s/g,'')==='НОВАЯРОМАНИЯ','stale renamed text');
+      restore();const restored=checkMap('restore 1261');
+      check(restored.row.byzArea===base.row.byzArea&&restored.row.bulArea===base.row.bulArea,'restore area');
+      check(restored.refs.has('bulgaria')&&restored.row.byzSpan===base.row.byzSpan,'restored layout differs');
+      return out;
+    });
+    assert.deepEqual(errors,[],'browser errors');
+    for(const row of results) console.log('BROWSER LABEL SCENARIO '+JSON.stringify(row));
+    console.log('OK: native browser canvas, actual capture, annexation, remnant, fragmentation, rename, restoration');
+  } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(err=>{console.error(err);process.exitCode=1;});
