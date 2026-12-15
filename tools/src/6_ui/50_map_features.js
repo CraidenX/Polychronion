@@ -516,7 +516,7 @@ function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, d
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
 }
 // Adaptive faction labels: layout in CSS pixels, independent of device pixel ratio.
-const STATE_LABEL = { min: 8.5, max: 30, gap: 1.4, minArea: 125 };
+const STATE_LABEL = { min: 7.5, max: 40, gap: 0.65, minArea: 52 };
 function stateLabelIntersects(a, b) {
   return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 }
@@ -569,9 +569,9 @@ function stateLabelSamples(bounds, z, v, ownerAt) {
   for (const s of out.values()) { s.x /= s.points.length; s.y /= s.points.length; }
   return out;
 }
-function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous = new Map()) {
+function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
   if (!(z > 0) || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return [];
-  const samples = stateLabelSamples(bounds, z, v, ownerAt), placed = [], metrics = new Map();
+  const samples = stateLabelSamples(bounds, z, v, ownerAt), placed = reserved.slice(), metrics = new Map();
   const point = (x, y) => [v.x + x * z, v.y + y * z];
   const owner = (x, y) => ownerAt((x - v.x) / z, (y - v.y) / z);
   const measure = (c, fs) => {
@@ -595,7 +595,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous = new Ma
       rects.push([x - hx, y - hy, x + hx, y + hy]);
       n++; if (owner(x, y) === e.f) own++;
     }
-    if (!n || own / n < (kind === 'curve' ? 0.45 : 0.50)) return null;
+    if (!n || own / n < (kind === 'curve' ? 0.42 : 0.48)) return null;
     const box = stateLabelBounds(rects);
     if (box[0] < bounds[0] + 2 || box[1] < bounds[1] + 2 ||
         box[2] > bounds[2] - 2 || box[3] > bounds[3] - 2) return null;
@@ -612,7 +612,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous = new Ma
         if (diff < best) { best = diff; rows = [a, b]; }
       }
     }
-    const ca = Math.cos(angle), sa = Math.sin(angle), gap = fs * 0.12, gl = [];
+    const ca = Math.cos(angle), sa = Math.sin(angle), gap = fs * (fs >= 13 ? 0.24 : 0.10), gl = [];
     rows.forEach((row, j) => {
       const chars = [...row], widths = chars.map(c => measure(c, fs).w);
       const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, chars.length - 1);
@@ -626,7 +626,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous = new Ma
     const s = samples.get(e.f), projected = e.area * z * z;
     const area = Math.min(projected, (bounds[2]-bounds[0])*(bounds[3]-bounds[1])*0.45);
     return { e, s, area, priority: e.f === 'byz' ? 1 : 0 };
-  }).filter(o => o.e.area * z * z >= STATE_LABEL.minArea * (previous.has(o.e.f) ? 0.75 : 1))
+  }).filter(o => o.e.area * z * z >= STATE_LABEL.minArea)
     .sort((a, b) => b.priority - a.priority || b.e.area - a.e.area || a.e.f.localeCompare(b.e.f));
   for (const { e, s, area } of sorted) {
     const t = e.curve, anchors = [], addAnchor = (x, y) => {
@@ -650,45 +650,31 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous = new Ma
       for (const p of near.slice(0, 5)) addAnchor(...p);
     }
     for (const p of e.anchors) addAnchor(...point(p[0], p[1]));
-    if (!anchors.length && !t && !previous.has(e.f)) continue;
-    const desired = Math.min(STATE_LABEL.max, Math.max(STATE_LABEL.min, 8 + Math.sqrt(area) * 0.065));
+    if (!anchors.length && !t) continue;
+    // Stronger typographic hierarchy. Test larger letters before resorting to
+    // a tiny full name; the short form may be more legible on a narrow state.
+    const desired = Math.min(STATE_LABEL.max, Math.max(STATE_LABEL.min, 6 + Math.sqrt(area) * 0.115));
     const accept = candidate => {
       if (!candidate || stateLabelConflicts(candidate, placed)) return false;
       placed.push(candidate); return true;
     };
-    // Hysteresis: a valid previous arrangement wins over any new candidate.
-    // Keep its world reference, rather than repeatedly rounding/rebasing during zoom.
-    const prev = previous.get(e.f);
-    if (prev && prev.identity === stateLabelIdentity(e)) {
-      const candidate = make(e,prev.gl,prev.fs,prev.kind);
-      if (candidate) {
-        candidate.ref = prev.ref;
-        if (accept(candidate)) continue;
-      }
-    }
     let done = false;
-    if (t && t.g.length && t.h > 0) {
-      const natural = t.h * z, preferred = Math.min(desired, natural * 2);
-      for (const factor of [1, 0.88, 0.76]) {
-        const fs = Math.floor(preferred * factor * 2) / 2;
-        if (fs < STATE_LABEL.min) continue;
-        const k = fs / natural, center = point(mx, my);
-        const gl = t.g.map(([c, x, y, a]) => [c, center[0] + (x - mx) * z * k,
-          center[1] + (y - my) * z * k, a * Math.PI / 180]);
-        if (accept(make(e, gl, fs, 'curve'))) { done = true; break; }
+    const names = [...new Set([e.name, t && t.t, e.short].filter(Boolean))];
+    for (const factor of [1, 0.85, 0.72, 0.60, 0.48, 0]) {
+      const fs = factor ? Math.floor(desired * factor * 2) / 2 : STATE_LABEL.min;
+      if (fs < STATE_LABEL.min) continue;
+      if (t && t.g.length && t.h > 0) {
+        const natural = t.h * z, k = fs / natural, center = point(mx,my);
+        if (k <= 3.5) {
+          const gl = t.g.map(([c,x,y,a]) => [c,center[0]+(x-mx)*z*k,center[1]+(y-my)*z*k,a*Math.PI/180]);
+          if (accept(make(e,gl,fs,'curve'))) { done = true; break; }
+        }
       }
-    }
-    if (done) continue;
-    // Full name first, then smaller/shorter names. One placement per state.
-    const names = [...new Set([e.name, e.short].filter(Boolean))];
-    for (const name of names) {
-      for (const factor of [1, 0.88, 0.76, 0]) {
-        const fs = factor ? Math.floor(desired * factor * 2) / 2 : STATE_LABEL.min;
-        if (fs < STATE_LABEL.min) continue;
-        for (const [x, y] of anchors.slice(0, 8)) {
-          for (const [a, two] of [[0, false], [0, true], [angle, false]]) {
-            const gl = straight(name, fs, x, y, a, two);
-            if (gl && accept(make(e, gl, fs, two ? 'two-line' : 'straight'))) { done = true; break; }
+      for (const name of names) {
+        for (const [x,y] of anchors.slice(0,10)) {
+          for (const [a,two] of [[angle,false],[0,false],[0,true]]) {
+            const gl = straight(name,fs,x,y,a,two);
+            if (gl && accept(make(e,gl,fs,two?'two-line':'straight'))) { done=true; break; }
           }
           if (done) break;
         }
@@ -697,90 +683,71 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous = new Ma
       if (done) break;
     }
   }
-  return placed;
+  return placed.slice(reserved.length);
 }
-// Temporal layout: a placement is anchored in world coordinates, not in the viewport.
-// Reuse an accepted placement across camera changes. Reflow only after a short pause
-// or a major change of view. A replacement fades out before the next one fades in.
-const STATE_LABEL_MOTION = { settle: 180, maxReflow: 360, fade: 190, edge: 12, clearance: 4 };
+// Camera-independent atlas. The map is laid out at a few reference scales,
+// and each state keeps the first successful world anchor. Zoom only changes
+// projection and visibility; there is no delayed reflow or replacement timer.
+const STATE_LABEL_LEVELS = [0.20, 0.29, 0.46, 0.75, 1.25];
 function stateLabelIdentity(e) { return e.name + '|' + e.short + '|' + e.area; }
-function stateLabelRef(p, z, v) { return { p, z, x: v.x, y: v.y }; }
-function stateLabelProject(ref, z, v) {
-  const p = ref.p, cx = (p.box[0] + p.box[2]) / 2, cy = (p.box[1] + p.box[3]) / 2;
-  const x = v.x + (cx - ref.x) * z / ref.z, y = v.y + (cy - ref.y) * z / ref.z;
-  // Sublinear font growth, with the original screen-size limits; pure panning never resizes text.
-  const fs = clamp(p.fs * Math.pow(z / ref.z, 0.65), STATE_LABEL.min, STATE_LABEL.max), k = fs / p.fs;
-  const gl = p.gl.map(([c, gx, gy, a]) => [c, x + (gx - cx) * k, y + (gy - cy) * k, a]);
-  // Fixed halo/clearance does not shrink with glyphs, so retain a conservative margin.
-  const pad = Math.max(0, (1 - k) * (STATE_LABEL.gap + 0.75));
-  const rects = p.rects.map(q => [x + (q[0] - cx) * k - pad, y + (q[1] - cy) * k - pad,
-    x + (q[2] - cx) * k + pad, y + (q[3] - cy) * k + pad]);
-  return { ...p, gl, fs, rects, box: stateLabelBounds(rects), ref };
+function stateLabelRef(p,z,v,tier=0) { return {p,z,x:v.x,y:v.y,tier}; }
+function stateLabelProject(ref,z,v) {
+  const p=ref.p, cx=(p.box[0]+p.box[2])/2, cy=(p.box[1]+p.box[3])/2;
+  const x=v.x+(cx-ref.x)*z/ref.z, y=v.y+(cy-ref.y)*z/ref.z;
+  const fs=clamp(p.fs*Math.pow(z/ref.z,0.86),STATE_LABEL.min,STATE_LABEL.max), k=fs/p.fs;
+  const gl=p.gl.map(([c,gx,gy,a])=>[c,x+(gx-cx)*k,y+(gy-cy)*k,a]);
+  const pad=Math.max(0,(1-k)*(STATE_LABEL.gap+0.75));
+  const rects=p.rects.map(q=>[x+(q[0]-cx)*k-pad,y+(q[1]-cy)*k-pad,
+    x+(q[2]-cx)*k+pad,y+(q[3]-cy)*k+pad]);
+  return {...p,gl,fs,rects,box:stateLabelBounds(rects),ref};
 }
 function stateLabelClearance(p, accepted) {
-  const d = STATE_LABEL_MOTION.clearance, b = p.box;
-  let gap = d;
-  for (const q of accepted) {
-    if (!stateLabelIntersects([b[0]-d,b[1]-d,b[2]+d,b[3]+d], q.box)) continue;
-    for (const r of p.rects) for (const s of q.rects) {
-      const sep = Math.max(s[0]-r[2],r[0]-s[2],s[1]-r[3],r[1]-s[3]);
-      gap = Math.min(gap, sep);
-      if (gap <= 0) return 0;
+  const d=2.5,b=p.box; let gap=d;
+  for(const q of accepted) {
+    if(!stateLabelIntersects([b[0]-d,b[1]-d,b[2]+d,b[3]+d],q.box)) continue;
+    for(const r of p.rects) for(const s of q.rects) {
+      gap=Math.min(gap,Math.max(s[0]-r[2],r[0]-s[2],s[1]-r[3],r[1]-s[3]));
+      if(gap<=0)return 0;
     }
   }
-  return smooth01(gap / d);
+  return smooth01(gap/d);
 }
-function stateLabelFrame(ctx, state, entries, bounds, z, v, ownerAt, now) {
-  const camera = { x: v.x, y: v.y, z, w: bounds[2]-bounds[0], h: bounds[3]-bounds[1] };
-  const last = state.camera;
-  const moved = !last || Math.abs(camera.x-last.x) > 0.01 || Math.abs(camera.y-last.y) > 0.01 ||
-    Math.abs(camera.z-last.z) > 0.00001 || Math.abs(camera.w-last.w) > 0.01 || Math.abs(camera.h-last.h) > 0.01;
-  if (moved) { state.movedAt = now; state.dirty = true; }
-  state.camera = camera;
-  const first = !state.targets, dataChanged = state.entries !== entries, anchor = state.layoutCamera;
-  const major = anchor && (Math.abs(Math.log(z/anchor.z)) > 0.40 ||
-    Math.hypot((camera.x-anchor.x), (camera.y-anchor.y)) > Math.max(180, Math.min(camera.w,camera.h)*0.45) ||
-    Math.abs(camera.w-anchor.w) > 120 || Math.abs(camera.h-anchor.h) > 120);
-  const settled = now - state.movedAt >= STATE_LABEL_MOTION.settle;
-  if (first || dataChanged || (state.dirty && (settled || (major && now-state.layoutAt >= STATE_LABEL_MOTION.maxReflow)))) {
-    const previous = new Map();
-    if (state.targets) for (const [f, ref] of state.targets) previous.set(f, stateLabelProject(ref,z,v));
-    const layout = stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, previous);
-    state.targets = new Map(layout.map(p => [p.f, p.ref || stateLabelRef(p,z,v)]));
-    state.entries = entries; state.layoutAt = now; state.layoutCamera = camera; state.dirty = false;
-    state.layoutCount = (state.layoutCount || 0) + 1;
+function stateLabelAtlas(ctx,entries,world,ownerAt) {
+  const refs=new Map(), v={x:0,y:0};
+  for(let tier=0;tier<STATE_LABEL_LEVELS.length;tier++) {
+    const z=STATE_LABEL_LEVELS[tier], pending=entries.filter(e=>!refs.has(e.f));
+    if(!pending.length)break;
+    const reserved=[...refs.values()].map(ref=>stateLabelProject(ref,z,v));
+    const layout=stateLabelLayout(ctx,pending,[0,0,world.W*z,world.H*z],z,v,ownerAt,reserved);
+    for(const p of layout) refs.set(p.f,stateLabelRef(p,z,v,tier));
   }
-  const dt = state.time == null ? 0 : clamp(now-state.time,0,50), rate = dt / STATE_LABEL_MOTION.fade;
-  state.time = now;
-  const active = state.active || (state.active = new Map());
-  for (const [f,a] of active) {
-    if (state.targets.get(f) === a.ref) a.alpha = Math.min(1, a.alpha + rate);
-    else { a.alpha = Math.max(0, a.alpha-rate); if (a.alpha === 0) active.delete(f); }
-  }
-  for (const [f,ref] of state.targets) if (!active.has(f)) active.set(f,{ref,alpha:first ? 1 : 0});
-  const candidates = [...active.values()].map(a => ({...stateLabelProject(a.ref,z,v), opacity:a.alpha}))
-    .sort((a,b) => (b.f==='byz')-(a.f==='byz') || b.area-a.area || a.f.localeCompare(b.f));
-  const visible = [];
-  for (const p of candidates) {
-    const b = p.box, edge = Math.min(b[0]-bounds[0],b[1]-bounds[1],bounds[2]-b[2],bounds[3]-b[3]);
-    const areaAlpha = smooth01((p.area*z*z-STATE_LABEL.minArea*0.65)/(STATE_LABEL.minArea*0.35));
-    const alpha = p.opacity * smooth01(edge/STATE_LABEL_MOTION.edge) * areaAlpha * stateLabelClearance(p,visible);
-    // Even in the middle of a transition, never draw two intersecting labels.
-    if (alpha > 0.01 && !stateLabelConflicts(p,visible)) visible.push({...p,opacity:alpha});
-  }
-  const animating = [...active].some(([f,a]) => state.targets.get(f)!==a.ref || a.alpha<1);
-  const delay = state.dirty ? Math.max(1, STATE_LABEL_MOTION.settle-(now-state.movedAt)) : 0;
-  return { visible, animating, delay };
+  return refs;
 }
-
+function stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAt,world) {
+  if(!state.targets || state.entries!==entries || state.world!==world) {
+    state.targets=stateLabelAtlas(ctx,entries,world,ownerAt);
+    state.entries=entries; state.world=world; state.layoutCount=(state.layoutCount||0)+1;
+  }
+  const candidates=[...state.targets.values()].map(ref=>stateLabelProject(ref,z,v))
+    .sort((a,b)=>(b.f==='byz')-(a.f==='byz') || a.ref.tier-b.ref.tier || b.area-a.area || a.f.localeCompare(b.f));
+  // Resolve globally, including off-screen names: panning must not affect
+  // which of two neighbours wins a collision. The canvas clips the edges.
+  const occupied=[],visible=[];
+  for(const p of candidates) {
+    const areaAlpha=smooth01((p.area*z*z-STATE_LABEL.minArea*0.55)/(STATE_LABEL.minArea*0.45));
+    const zoomAlpha=p.ref.tier===0 ? 1 : smooth01((z/p.ref.z-0.82)/0.18);
+    const opacity=areaAlpha*zoomAlpha*stateLabelClearance(p,occupied);
+    if(opacity<=0.01 || stateLabelConflicts(p,occupied))continue;
+    occupied.push(p);
+    if(stateLabelIntersects(p.box,bounds))visible.push({...p,opacity});
+  }
+  return {visible};
+}
 function drawAdaptiveStateLabels(ctx, bounds, z, dpr, v, alpha) {
   const entries = stateLabelEntries();
   const state = PIX.labelMotion || (PIX.labelMotion = {});
-  const frame = stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAtMap,performance.now());
+  const frame = stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAtMap,MAPINFO);
   const placed = frame.visible;
-  if (frame.animating) scheduleVector();
-  clearTimeout(PIX.labelMotionTimer);
-  PIX.labelMotionTimer = frame.delay ? setTimeout(scheduleVector,frame.delay+5) : 0;
   for (const p of placed) {
     ctx.globalAlpha = alpha * p.opacity;
     const fs = p.fs * dpr;
@@ -820,8 +787,6 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     const bounds = [v.x + vx0 * z, v.y + vy0 * z, v.x + vx1 * z, v.y + vy1 * z];
     const placed = drawAdaptiveStateLabels(ctx, bounds, z, dpr, v, aS);
     for (const p of placed) drawn.push([p.rects.map(r => r.map(x => x * dpr)), 1]);
-  } else {
-    clearTimeout(PIX.labelMotionTimer); PIX.labelMotionTimer = 0; PIX.labelMotion = null;
   }
   if (aP > 0.01) for (const t of provLabels()) {   // регионы
     const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
