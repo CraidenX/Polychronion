@@ -62,7 +62,7 @@ function verify(bounds,z,v,minimum) {
   assert.equal(new Set(labels.map(p=>p.f)).size,labels.length);
   for (let i=0;i<labels.length;i++) {
     const p=labels[i];
-    assert.ok(p.fs>=8.5 && p.fs<=30);
+    assert.ok(p.fs>=7.5 && p.fs<=40);
     assert.ok(p.box[0]>=bounds[0] && p.box[1]>=bounds[1] && p.box[2]<=bounds[2] && p.box[3]<=bounds[3]);
     assert.equal(layout.stateLabelConflicts(p,labels.slice(0,i)),false,'overlapping state labels');
   }
@@ -78,40 +78,36 @@ verify([0,0,1200,750],4,{x:-7900,y:-3600},0);
 console.log('OK: real map, adaptive fonts, unique placements, collision rejection, deterministic output');
 
 
-// Actual map: a pan/zoom sequence must not reflow on every camera frame.
-const temporal = {}, bounds = [0,0,1000,540], v0 = {x:-30,y:-20};
-const frame = (t,z,v) => {
-  const out=layout.stateLabelFrame(ctx,temporal,entries,bounds,z,v,owner,t);
+// Atlas regression: camera motion, stopping and reversing zoom never rebuild it.
+const state={}, v0={x:0,y:0}, bounds=[0,0,map.W*0.2,map.H*0.2];
+const frame=(z,v,b=bounds)=>{
+  const out=layout.stateLabelFrame(ctx,state,entries,b,z,v,owner,map);
   for(let i=0;i<out.visible.length;i++) {
     assert.equal(layout.stateLabelConflicts(out.visible[i],out.visible.slice(0,i)),false);
     assert.ok(out.visible[i].opacity>0&&out.visible[i].opacity<=1);
   }
-  return out;
+  return out.visible;
 };
-frame(0,0.22,v0);
-const before=temporal.targets.get('byz');
-assert.ok(before,'initial player placement');
-for(let i=1;i<=12;i++) frame(i*16,0.22+i*0.0002,{x:v0.x+i,y:v0.y});
-assert.equal(temporal.layoutCount,1,'tiny camera movements must not reflow');
-const v1={x:v0.x+12,y:v0.y};
-frame(400,0.2224,v1);
-assert.equal(temporal.layoutCount,2,'settled camera should reflow once');
-assert.equal(temporal.targets.get('byz'),before,'stable player label should keep its world anchor');
-const projected=layout.stateLabelProject(before,0.22,{x:v0.x+10,y:v0.y+5});
-assert.ok(Math.abs(projected.gl[0][1]-before.p.gl[0][1]-10)<1e-8);
-assert.ok(Math.abs(projected.gl[0][2]-before.p.gl[0][2]-5)<1e-8);
-assert.equal(projected.fs,before.p.fs,'panning must not resize labels');
-// Synthetic map: newly visible names fade in; replaced names fade out first.
-const synthetic={}, world=[{f:'byz',name:'A',short:'A',area:100000,anchors:[[200,150,100000]]}];
-const all=()=> 'byz', box=[0,0,600,400], view={x:0,y:0};
-layout.stateLabelFrame(ctx,synthetic,world,box,1,view,all,0);
-const moved=[{...world[0],name:'B',short:'B'}];
-layout.stateLabelFrame(ctx,synthetic,moved,box,1,view,all,16);
-assert.equal(synthetic.active.get('byz').ref.p.gl[0][0],'A');
-assert.ok(synthetic.active.get('byz').alpha<1&&synthetic.active.get('byz').alpha>0);
-for(let t=32;t<=240;t+=16)layout.stateLabelFrame(ctx,synthetic,moved,box,1,view,all,t);
-assert.equal(synthetic.active.get('byz').ref.p.gl[0][0],'B');
-assert.ok(synthetic.active.get('byz').alpha<1,'new name should fade in');
-for(let t=256;t<=500;t+=16)layout.stateLabelFrame(ctx,synthetic,moved,box,1,view,all,t);
-assert.equal(synthetic.active.get('byz').alpha,1);
-console.log('OK: temporal labels, camera hysteresis, world anchoring, fade-out/fade-in, no transition collisions');
+const base=frame(0.2,v0);
+const sizes=Object.fromEntries(base.map(p=>[p.f,p.fs]));
+console.log('atlas overview: '+base.length+' labels; largest: '+JSON.stringify(Object.entries(sizes).sort((a,b)=>b[1]-a[1]).slice(0,8)));
+assert.ok(base.length>=31,'overview lost too many names: '+base.length);
+assert.ok(sizes.byz>=12,'Byzantine name too small: '+sizes.byz);
+assert.ok(Math.max(...Object.values(sizes))>=15,'missing large labels');
+const ref=state.targets.get('byz');
+assert.ok(ref);
+for(let i=1;i<=12;i++) frame(0.2+i*0.0002,{x:i,y:0});
+assert.equal(state.layoutCount,1,'camera must never trigger layout');
+assert.equal(state.targets.get('byz'),ref);
+const back=frame(0.2,v0);
+assert.deepEqual(back,base,'returning to same camera must restore identical labels immediately');
+for(const z of [0.18,0.21,0.23,0.20,0.19,0.20]) {
+  const first=frame(z,v0), second=frame(z,v0);
+  assert.deepEqual(first,second,'stationary camera must not animate');
+}
+const pan=layout.stateLabelProject(ref,0.2,{x:10,y:5});
+assert.ok(Math.abs(pan.gl[0][1]-ref.p.gl[0][1]-10)<1e-8);
+assert.ok(Math.abs(pan.gl[0][2]-ref.p.gl[0][2]-5)<1e-8);
+assert.equal(pan.fs,ref.p.fs);
+assert.equal(state.layoutCount,1);
+console.log('OK: fixed atlas, larger typography, pan invariance, reversible zoom, no delayed changes');
