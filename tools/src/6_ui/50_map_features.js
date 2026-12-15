@@ -424,14 +424,14 @@ function lfitState(f, lands, text) {   // держава по текущим з�
   return { t: t.toUpperCase(), h: r.h * S, g: r.g.map(([c, x, y, a]) => [c, x0 + x * S, y0 + y * S, a]) };
 }
 function stateLabels() {   // подписи держав по текущим владениям: из сборки, если земли и название те же; иначе — пересчёт (только изменившиеся)
-  const sig0 = G.prov.join('|') + '#' + Object.keys(FACTIONS).map(f => fname(f)).join('|'); if (PIX.stl && PIX.stl.sig === sig0) return PIX.stl.list;
+  const sig0 = G.prov.join('|') + '#' + Object.keys(FACTIONS).map(f => fname(f) + '/' + fshort(f)).join('|'); if (PIX.stl && PIX.stl.sig === sig0) return PIX.stl.list;
   const P = MAPINFO.provs, own = {}, LF = (MAPINFO.lfit && MAPINFO.lfit.st) || {}, C = PIX.lfc || (PIX.lfc = {}), list = [];
   G.prov.forEach((f, k) => { if (f && f !== 'free' && f !== 'rebel' && FACTIONS[f] && P[k] && P[k][0] >= 0) (own[f] = own[f] || []).push(k); });
   for (const f in own) {
-    const sg = lfitSig(own[f]), nm = fname(f).toUpperCase(), key = sg + '#' + nm; let L = null;
-    if (LF[f] && LF[f].sig === sg && (LF[f].t === nm || LF[f].t === (FACTIONS[f].short || '').toUpperCase())) L = LF[f];
+    const sg = lfitSig(own[f]), nm = fname(f).toUpperCase(), key = sg + '#' + nm + '#' + fshort(f); let L = null;
+    if (LF[f] && LF[f].sig === sg && (LF[f].t === nm || LF[f].t === (fshort(f) || '').toUpperCase())) L = LF[f];
     else if (C[f] && C[f].key === key) L = C[f].L;
-    else { L = lfitState(f, own[f], [fname(f), FACTIONS[f].short].filter((t, i, a) => t && a.indexOf(t) === i)); C[f] = { key, L }; }
+    else { L = lfitState(f, own[f], [fname(f), fshort(f)].filter((t, i, a) => t && a.indexOf(t) === i)); C[f] = { key, L }; }
     if (L) list.push(Object.assign({ lv: 'st', f }, L));
   }
   for (const t of list) lblBox(t);
@@ -515,11 +515,203 @@ function viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, keyOf, textOf, sty, a0, d
   }
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
 }
+// Adaptive faction labels: layout in CSS pixels, independent of device pixel ratio.
+const STATE_LABEL = { min: 8.5, max: 30, gap: 1.4, minArea: 125 };
+function stateLabelIntersects(a, b) {
+  return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+}
+function stateLabelBounds(rects) {
+  return rects.reduce((b, r) => [Math.min(b[0], r[0]), Math.min(b[1], r[1]),
+    Math.max(b[2], r[2]), Math.max(b[3], r[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+}
+function stateLabelConflicts(candidate, placed) {
+  return placed.some(p => stateLabelIntersects(candidate.box, p.box) &&
+    candidate.rects.some(r => p.rects.some(q => stateLabelIntersects(r, q))));
+}
+function stateLabelEntries() {
+  const fitted = stateLabels();
+  if (PIX.stateEntries && PIX.stateEntries.fitted === fitted) return PIX.stateEntries.entries;
+  const by = new Map(fitted.map(t => [t.f, { f: t.f, curve: t, area: 0, anchors: [] }]));
+  MAPINFO.provs.forEach((p, k) => {
+    const f = G.prov[k];
+    if (!p || p[0] < 0 || !f || f === 'free' || f === 'rebel' || !FACTIONS[f]) return;
+    if (!by.has(f)) by.set(f, { f, curve: null, area: 0, anchors: [] });
+    const e = by.get(f);
+    e.area += p[3] || 0;
+    e.anchors.push([p[1], p[2], p[3] || 0]);
+  });
+  const entries = [...by.values()].map(e => {
+    e.anchors.sort((a, b) => b[2] - a[2]);
+    e.anchors = e.anchors.slice(0, 8);
+    e.name = fname(e.f).toUpperCase();
+    e.short = (fshort(e.f) || e.name).toUpperCase();
+    return e;
+  });
+  PIX.stateEntries = { fitted, entries };
+  return entries;
+}
+function stateLabelSamples(bounds, z, v, ownerAt) {
+  // World-aligned sampling keeps anchors stable while panning.
+  const step = Math.pow(2, Math.round(Math.log2(24 / z)));
+  const out = new Map();
+  for (let y = Math.floor((bounds[1] - v.y) / z / step) * step + step / 2;
+       v.y + y * z < bounds[3]; y += step) {
+    for (let x = Math.floor((bounds[0] - v.x) / z / step) * step + step / 2;
+         v.x + x * z < bounds[2]; x += step) {
+      const X = v.x + x * z, Y = v.y + y * z;
+      if (X < bounds[0] || Y < bounds[1]) continue;
+      const f = ownerAt(x, y); if (!f) continue;
+      let s = out.get(f);
+      if (!s) out.set(f, s = { points: [], x: 0, y: 0, area: 0 });
+      s.points.push([X, Y]); s.x += X; s.y += Y; s.area += (step * z) ** 2;
+    }
+  }
+  for (const s of out.values()) { s.x /= s.points.length; s.y /= s.points.length; }
+  return out;
+}
+function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt) {
+  if (!(z > 0) || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return [];
+  const samples = stateLabelSamples(bounds, z, v, ownerAt), placed = [], metrics = new Map();
+  const point = (x, y) => [v.x + x * z, v.y + y * z];
+  const owner = (x, y) => ownerAt((x - v.x) / z, (y - v.y) / z);
+  const measure = (c, fs) => {
+    const key = fs + '|' + c;
+    if (metrics.has(key)) return metrics.get(key);
+    ctx.font = '700 ' + fs + 'px Georgia,serif';
+    const m = ctx.measureText(c), w = m.width;
+    const hx = Math.max(w / 2, Math.abs(m.actualBoundingBoxLeft || 0), Math.abs(m.actualBoundingBoxRight || 0));
+    const hy = Math.max(fs * 0.53, Math.abs(m.actualBoundingBoxAscent || 0), Math.abs(m.actualBoundingBoxDescent || 0));
+    const result = { w, hx, hy };
+    metrics.set(key, result); return result;
+  };
+  const make = (e, gl, fs, kind) => {
+    const rects = []; let own = 0, n = 0;
+    // The measured, rotated glyph box includes the halo plus a small visual gap.
+    const pad = Math.max(0.75, fs / 10) + STATE_LABEL.gap;
+    for (const [c, x, y, angle] of gl) {
+      if (c === ' ') continue;
+      const m = measure(c, fs), ca = Math.abs(Math.cos(angle)), sa = Math.abs(Math.sin(angle));
+      const hx = m.hx * ca + m.hy * sa + pad, hy = m.hx * sa + m.hy * ca + pad;
+      rects.push([x - hx, y - hy, x + hx, y + hy]);
+      n++; if (owner(x, y) === e.f) own++;
+    }
+    if (!n || own / n < (kind === 'curve' ? 0.45 : 0.50)) return null;
+    const box = stateLabelBounds(rects);
+    if (box[0] < bounds[0] + 2 || box[1] < bounds[1] + 2 ||
+        box[2] > bounds[2] - 2 || box[3] > bounds[3] - 2) return null;
+    return { f: e.f, gl, fs, rects, box, kind };
+  };
+  const straight = (text, fs, x, y, angle, two) => {
+    let rows = [text];
+    if (two) {
+      const words = text.split(/\s+/); if (words.length < 2) return null;
+      let best = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+        const diff = Math.abs(a.length - b.length);
+        if (diff < best) { best = diff; rows = [a, b]; }
+      }
+    }
+    const ca = Math.cos(angle), sa = Math.sin(angle), gap = fs * 0.12, gl = [];
+    rows.forEach((row, j) => {
+      const chars = [...row], widths = chars.map(c => measure(c, fs).w);
+      const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, chars.length - 1);
+      let offset = -total / 2; const dy = (j - (rows.length - 1) / 2) * fs * 1.18;
+      chars.forEach((c, i) => { const dx = offset + widths[i] / 2;
+        gl.push([c, x + dx * ca - dy * sa, y + dx * sa + dy * ca, angle]); offset += widths[i] + gap; });
+    });
+    return gl;
+  };
+  const sorted = entries.map(e => {
+    const s = samples.get(e.f), projected = e.area * z * z;
+    const area = Math.min(projected, s ? s.area : projected);
+    return { e, s, area, priority: e.f === 'byz' ? 1 : 0 };
+  }).filter(o => o.e.area * z * z >= STATE_LABEL.minArea)
+    .sort((a, b) => b.priority - a.priority || b.area - a.area || a.e.f.localeCompare(b.e.f));
+  for (const { e, s, area } of sorted) {
+    const t = e.curve, anchors = [], addAnchor = (x, y) => {
+      if (x < bounds[0] || x > bounds[2] || y < bounds[1] || y > bounds[3] ||
+          owner(x, y) !== e.f || anchors.some(p => Math.hypot(p[0] - x, p[1] - y) < 5)) return;
+      anchors.push([x, y]);
+    };
+    let mx = 0, my = 0, angle = 0;
+    if (t && t.g.length) {
+      for (const q of t.g) { mx += q[1]; my += q[2]; }
+      mx /= t.g.length; my /= t.g.length;
+      addAnchor(...point(mx, my));
+      const first = t.g[0], last = t.g[t.g.length - 1];
+      angle = clamp(Math.atan2(last[2] - first[2], last[1] - first[1]), -Math.PI / 4, Math.PI / 4);
+    }
+    if (s) {
+      addAnchor(s.x, s.y);
+      // Try the closest owned sample to the visible centroid, then alternative interior points.
+      const near = s.points.slice().sort((a, b) => (a[0] - s.x) ** 2 + (a[1] - s.y) ** 2 -
+        ((b[0] - s.x) ** 2 + (b[1] - s.y) ** 2));
+      for (const p of near.slice(0, 5)) addAnchor(...p);
+    }
+    for (const p of e.anchors) addAnchor(...point(p[0], p[1]));
+    if (!anchors.length && !t) continue;
+    const desired = Math.min(STATE_LABEL.max, Math.max(STATE_LABEL.min, 8 + Math.sqrt(area) * 0.065));
+    const accept = candidate => {
+      if (!candidate || stateLabelConflicts(candidate, placed)) return false;
+      placed.push(candidate); return true;
+    };
+    let done = false;
+    if (t && t.g.length && t.h > 0) {
+      const natural = t.h * z, preferred = Math.min(desired, natural * 2);
+      for (const factor of [1, 0.88, 0.76]) {
+        const fs = Math.floor(preferred * factor * 2) / 2;
+        if (fs < STATE_LABEL.min) continue;
+        const k = fs / natural, center = point(mx, my);
+        const gl = t.g.map(([c, x, y, a]) => [c, center[0] + (x - mx) * z * k,
+          center[1] + (y - my) * z * k, a * Math.PI / 180]);
+        if (accept(make(e, gl, fs, 'curve'))) { done = true; break; }
+      }
+    }
+    if (done) continue;
+    // Full name first, then smaller/shorter names. One placement per state.
+    const names = [...new Set([e.name, e.short].filter(Boolean))];
+    for (const name of names) {
+      for (const factor of [1, 0.88, 0.76, 0]) {
+        const fs = factor ? Math.floor(desired * factor * 2) / 2 : STATE_LABEL.min;
+        if (fs < STATE_LABEL.min) continue;
+        for (const [x, y] of anchors.slice(0, 8)) {
+          for (const [a, two] of [[0, false], [0, true], [angle, false]]) {
+            const gl = straight(name, fs, x, y, a, two);
+            if (gl && accept(make(e, gl, fs, two ? 'two-line' : 'straight'))) { done = true; break; }
+          }
+          if (done) break;
+        }
+        if (done) break;
+      }
+      if (done) break;
+    }
+  }
+  return placed;
+}
+function drawAdaptiveStateLabels(ctx, bounds, z, dpr, v, alpha) {
+  const entries = stateLabelEntries();
+  const placed = stateLabelLayout(ctx, entries, bounds, z, v, ownerAtMap);
+  ctx.globalAlpha = alpha;
+  for (const p of placed) {
+    const fs = p.fs * dpr;
+    ctx.font = '700 ' + fs + 'px Georgia,serif';
+    ctx.lineWidth = Math.max(1.5 * dpr, fs / 5);
+    ctx.strokeStyle = 'rgba(248,240,220,0.88)'; ctx.fillStyle = stLabelCol(p.f);
+    for (const [c, x, y, a] of p.gl) {
+      if (c === ' ') continue;
+      ctx.setTransform(1, 0, 0, 1, x * dpr, y * dpr); ctx.rotate(a);
+      ctx.strokeText(c, 0, 0); ctx.fillText(c, 0, 0);
+    }
+  }
+  return placed;
+}
+
 function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   if (!MAPINFO.provs || !G || !G.prov || !PIX.ids) return;
   const md = UI.lblMode || 'std';
-  const dS = md === 'st' ? fadeIn(z, 2.2) : 0, dP = md === 'pv' ? fadeIn(z, LADDER.pv[1]) : 0;   // режимы: с 2,2× (державы) и 5× (регионы) — подпись по видимой части
-  const aS = md === 'st' ? 1 - dS : fadeOut(z, LADDER.st[1]), aP = fadeIn(z, LADDER.pv[0]) * (md === 'pv' ? 1 - dP : fadeOut(z, LADDER.pv[1]));
+  const dP = md === 'pv' ? fadeIn(z, LADDER.pv[1]) : 0;   // режимы: с 2,2× (державы) и 5× (регионы) — подпись по видимой части
+  const aS = md === 'st' ? 1 : md === 'pv' ? 0 : fadeOut(z, LADDER.st[1]), aP = md === 'st' ? 0 : fadeIn(z, LADDER.pv[0]) * (md === 'pv' ? 1 - dP : fadeOut(z, LADDER.pv[1]));
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   const drawn = [];   // прямоугольники уже нарисованных подписей держав (экран) и их непрозрачность: перекрытие — плавное гашение, без скачков
   const glyphs = (t, gl, fs, a) => {
@@ -534,44 +726,25 @@ function labelsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
       if (bw) { ctx.lineWidth = bw; ctx.strokeStyle = fill; ctx.strokeText(c, 0, 0); ctx.lineWidth = lw; }
     }
   };
-  // державы. Крупные (буква подписи ≥ 12 px карты) — всегда одна и та же изогнутая подпись: издали она лишь раздвигается от своей середины,
-  //   чтобы буквы были не мельче 9 px (до ×2,6), — тот же наклон и место на любом приближении, без смены вида. Мелкие (название почти не
-  //   влезает) — издали прямой подписью, переход плавный по размеру букв 7–11 px. Перекрытие (по буквам) плавно гасит меньшую державу.
+  // One global layout for states at every zoom; no overlapping translucent names.
   if (aS > 0.01) {
-    const L = [], FMIN = 9, SMAX = 2.6;
-    for (const t of stateLabels()) {
-      const big = t.h >= 12, fsC = t.h * z, sc = big && fsC < FMIN ? Math.min(SMAX, FMIN / fsC) : 1, b = t.bx;
-      let mx = 0, my = 0; for (const q of t.g) { mx += q[1]; my += q[2]; } mx /= t.g.length; my /= t.g.length;
-      const e = (sc - 1) * Math.max(b[2] - b[0], b[3] - b[1]) / 2; if (b[2] + e < vx0 || b[0] - e > vx1 || b[3] + e < vy0 || b[1] - e > vy1) continue;
-      L.push({ t, big, fsC, sc, wC: big ? 1 : smooth01((fsC - LBL_MIN_SCR) / 4), cap: LBLR.st.cap, mx, my, ar: (b[2] - b[0]) * (b[3] - b[1]) });
-    }
-    L.sort((a, b) => b.ar - a.ar);
-    for (const o of L) {
-      const { t, fsC, wC, cap, sc, mx, my } = o;
-      if (wC > 0.01 && fsC * sc >= 5) {   // изогнутая
-        const kq = fsC > cap ? cap / fsC : 1, g0 = t.nc ? t.g : lblShrink(t, kq), fs = Math.min(fsC * sc, cap) * dpr;
-        const gl = sc > 1 ? g0.map(([c, x, y, an]) => [c, mx + (x - mx) * sc, my + (y - my) * sc, an]) : g0;
-        const rs = []; for (const g of gl) { if (g[0] === ' ') continue; const X = dpr * (v.x + g[1] * z), Y = dpr * (v.y + g[2] * z); rs.push([X - fs * 0.42, Y - fs * 0.5, X + fs * 0.42, Y + fs * 0.5]); }
-        const a = aS * wC * clamp(1 - ovRects(rs, drawn) * 3.2, 0, 1);
-        if (a > 0.01) { glyphs(t, gl, fs, a); drawn.push([rs, a / aS]); }
-      }
-      if (wC < 0.99) {   // мелкие издали: прямая, 8–11 px
-        const X = dpr * (v.x + mx * z), Y = dpr * (v.y + my * z), fs = clamp(fsC * 1.1, 8, 11) * dpr;
-        ctx.setTransform(1, 0, 0, 1, 0, 0); if ('letterSpacing' in ctx) ctx.letterSpacing = (1.2 * dpr) + 'px';
-        ctx.font = `700 ${fs.toFixed(1)}px Georgia,serif`; const w = ctx.measureText(t.t || '').width, rs = [[X - w / 2 - 3 * dpr, Y - fs * 0.6, X + w / 2 + 3 * dpr, Y + fs * 0.6]];
-        const a = aS * (1 - wC) * clamp(1 - ovRects(rs, drawn) * 3.2, 0, 1);
-        if (a > 0.01) { ctx.globalAlpha = a; ctx.lineWidth = Math.max(2 * dpr, fs / 4); ctx.strokeStyle = 'rgba(248,240,220,0.9)'; ctx.strokeText(t.t || '', X, Y); ctx.fillStyle = stLabelCol(t.f); ctx.fillText(t.t || '', X, Y); drawn.push([rs, a / aS]); }
-        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
-      }
-    }
+    const bounds = [v.x + vx0 * z, v.y + vy0 * z, v.x + vx1 * z, v.y + vy1 * z];
+    const placed = drawAdaptiveStateLabels(ctx, bounds, z, dpr, v, aS);
+    for (const p of placed) drawn.push([p.rects.map(r => r.map(x => x * dpr)), 1]);
   }
   if (aP > 0.01) for (const t of provLabels()) {   // регионы
     const b = t.bx; if (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1) continue;
     const fsC = t.h * z; if (fsC < LBL_MIN_SCR + 1) continue;
     const cap = LBLR.pv.cap, kq = fsC > cap ? cap / fsC : 1, gl = t.nc ? t.g : lblShrink(t, kq);
-    glyphs(t, gl, Math.min(fsC, cap) * dpr, aP);
+    const fs = Math.min(fsC, cap) * dpr;
+    const rs = gl.filter(g => g[0] !== ' ').map(g => {
+      const x = dpr * (v.x + g[1] * z), y = dpr * (v.y + g[2] * z), r = fs * 0.85 + 2 * dpr;
+      return [x-r, y-r, x+r, y+r];
+    });
+    if (drawn.some(([qs]) => rs.some(r => qs.some(q => stateLabelIntersects(r, q))))) continue;
+    glyphs(t, gl, fs, aP);
   }
-  if (dS > 0.01) { const T = {}; for (const t of stateLabels()) T[t.f] = t.t; viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, k => { const f = G.prov[k]; return f && FACTIONS[f] && f !== 'free' && f !== 'rebel' && MAPINFO.provs[k] && MAPINFO.provs[k][0] >= 0 ? f : null; }, f => T[f] || fname(f).toUpperCase(), { font: '700', fs: 17, ls: 3, lw: 3.4, halo: 'rgba(248,240,220,0.9)', fill: f => stLabelCol(f) }, dS * 0.9, drawn); }
+
   if (dP > 0.01) { const T = {}; for (const t of provLabels()) T[t.id] = t.t; viewNames(ctx, vx0, vy0, vx1, vy1, z, dpr, v, k => { const p = MAPINFO.provs[k]; return p && p[0] >= 0 ? ID_BY_IDX[p[0]] : null; }, id => T[id] || (RNAME[id] || '').toUpperCase(), { font: '400', fs: 14, ls: 2.5, lw: 3, halo: 'rgba(245,235,210,0.85)', fill: () => '#3a2a1a' }, dP * 0.9, drawn); }
   ctx.restore();
 }

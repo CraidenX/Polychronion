@@ -30,3 +30,4 @@ jobs:
           node --check borders.js
           node --check minimap.js
           node tests/smoke.js
+          node tests/state_labels.js
