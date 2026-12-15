@@ -528,6 +528,35 @@ function stateLabelConflicts(candidate, placed) {
   return placed.some(p => stateLabelIntersects(candidate.box, p.box) &&
     candidate.rects.some(r => p.rects.some(q => stateLabelIntersects(r, q))));
 }
+// A convex envelope covers the entire name, not just individual letters.
+// Since all projected envelopes shrink in world coordinates as zoom increases,
+// names which fit at their activation zoom cannot collide at any greater zoom.
+function stateLabelHull(p) {
+  if (p.hull) return p.hull;
+  const pts=[];
+  for(const [x0,y0,x1,y1] of p.rects) pts.push([x0,y0],[x1,y0],[x1,y1],[x0,y1]);
+  pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  const half=points=>{const out=[];for(const q of points){while(out.length>=2&&cross(out[out.length-2],out[out.length-1],q)<=0)out.pop();out.push(q);}return out;};
+  const lo=half(pts), hi=half(pts.slice().reverse());
+  return p.hull=lo.slice(0,-1).concat(hi.slice(0,-1));
+}
+function stateLabelEnvelopesOverlap(a,b) {
+  if(!stateLabelIntersects(a.box,b.box))return false;
+  const A=stateLabelHull(a), B=stateLabelHull(b);
+  for(const poly of [A,B]) for(let i=0;i<poly.length;i++) {
+    const p=poly[i], q=poly[(i+1)%poly.length], nx=p[1]-q[1], ny=q[0]-p[0];
+    let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
+    for(const v of A){const d=v[0]*nx+v[1]*ny;amin=Math.min(amin,d);amax=Math.max(amax,d);}
+    for(const v of B){const d=v[0]*nx+v[1]*ny;bmin=Math.min(bmin,d);bmax=Math.max(bmax,d);}
+    if(amax<=bmin||bmax<=amin)return false;
+  }
+  return true;
+}
+function stateLabelEnvelopeConflicts(candidate,placed) {
+  return placed.some(p=>stateLabelEnvelopesOverlap(candidate,p));
+}
+
 function stateLabelEntries() {
   const fitted = stateLabels();
   if (PIX.stateEntries && PIX.stateEntries.fitted === fitted) return PIX.stateEntries.entries;
@@ -655,7 +684,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
     // a tiny full name; the short form may be more legible on a narrow state.
     const desired = Math.min(STATE_LABEL.max, Math.max(STATE_LABEL.min, 6 + Math.sqrt(area) * 0.115));
     const accept = candidate => {
-      if (!candidate || stateLabelConflicts(candidate, placed)) return false;
+      if (!candidate || stateLabelEnvelopeConflicts(candidate, placed)) return false;
       placed.push(candidate); return true;
     };
     let done = false;
@@ -690,27 +719,39 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
 // projection and visibility; there is no delayed reflow or replacement timer.
 const STATE_LABEL_LEVELS = [0.20, 0.29, 0.46, 0.75, 1.25];
 function stateLabelIdentity(e) { return e.name + '|' + e.short + '|' + e.area; }
-function stateLabelRef(p,z,v,tier=0) { return {p,z,x:v.x,y:v.y,tier}; }
+function stateLabelRef(p,z,v,tier=0) {
+  // The average of glyph-box centers is inside the convex envelope, ensuring
+  // homothetic scaling is nested in world coordinates.
+  let cx=0,cy=0;
+  for(const q of p.rects){cx+=(q[0]+q[2])/2;cy+=(q[1]+q[3])/2;}
+  return {p,z,x:v.x,y:v.y,tier,cx:cx/p.rects.length,cy:cy/p.rects.length};
+}
 function stateLabelProject(ref,z,v) {
-  const p=ref.p, cx=(p.box[0]+p.box[2])/2, cy=(p.box[1]+p.box[3])/2;
+  const p=ref.p, cx=ref.cx, cy=ref.cy;
   const x=v.x+(cx-ref.x)*z/ref.z, y=v.y+(cy-ref.y)*z/ref.z;
   const fs=clamp(p.fs*Math.pow(z/ref.z,0.86),STATE_LABEL.min,STATE_LABEL.max), k=fs/p.fs;
   const gl=p.gl.map(([c,gx,gy,a])=>[c,x+(gx-cx)*k,y+(gy-cy)*k,a]);
   const pad=Math.max(0,(1-k)*(STATE_LABEL.gap+0.75));
   const rects=p.rects.map(q=>[x+(q[0]-cx)*k-pad,y+(q[1]-cy)*k-pad,
     x+(q[2]-cx)*k+pad,y+(q[3]-cy)*k+pad]);
-  return {...p,gl,fs,rects,box:stateLabelBounds(rects),ref};
+  return {...p,gl,fs,rects,box:stateLabelBounds(rects),hull:undefined,ref};
 }
-function stateLabelClearance(p, accepted) {
-  const d=2.5,b=p.box; let gap=d;
-  for(const q of accepted) {
-    if(!stateLabelIntersects([b[0]-d,b[1]-d,b[2]+d,b[3]+d],q.box)) continue;
-    for(const r of p.rects) for(const s of q.rects) {
-      gap=Math.min(gap,Math.max(s[0]-r[2],r[0]-s[2],s[1]-r[3],r[1]-s[3]));
-      if(gap<=0)return 0;
-    }
+// Find a permanent collision-free activation threshold against earlier names.
+// Binary search is valid because the world-space envelopes only contract.
+function stateLabelActivation(ref,previous) {
+  const v={x:0,y:0};
+  const fits=z=>{
+    const p=stateLabelProject(ref,z,v);
+    return !previous.some(other=>stateLabelEnvelopesOverlap(p,stateLabelProject(other,z,v)));
+  };
+  let lo=ref.z*0.70, hi=ref.z;
+  if(fits(lo))hi=lo;
+  else for(let i=0;i<12;i++){
+    const m=(lo+hi)/2;
+    if(fits(m))hi=m;else lo=m;
   }
-  return smooth01(gap/d);
+  ref.start=Math.max(hi,ref.tier===0?ref.z*0.70:ref.z*0.82);
+  ref.full=Math.max(ref.z,ref.start+ref.z*0.04);
 }
 function stateLabelAtlas(ctx,entries,world,ownerAt) {
   const refs=new Map(), v={x:0,y:0};
@@ -719,7 +760,11 @@ function stateLabelAtlas(ctx,entries,world,ownerAt) {
     if(!pending.length)break;
     const reserved=[...refs.values()].map(ref=>stateLabelProject(ref,z,v));
     const layout=stateLabelLayout(ctx,pending,[0,0,world.W*z,world.H*z],z,v,ownerAt,reserved);
-    for(const p of layout) refs.set(p.f,stateLabelRef(p,z,v,tier));
+    for(const p of layout) {
+      const ref=stateLabelRef(p,z,v,tier);
+      stateLabelActivation(ref,[...refs.values()]);
+      refs.set(p.f,ref);
+    }
   }
   return refs;
 }
@@ -728,18 +773,16 @@ function stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAt,world) {
     state.targets=stateLabelAtlas(ctx,entries,world,ownerAt);
     state.entries=entries; state.world=world; state.layoutCount=(state.layoutCount||0)+1;
   }
-  const candidates=[...state.targets.values()].map(ref=>stateLabelProject(ref,z,v))
-    .sort((a,b)=>(b.f==='byz')-(a.f==='byz') || a.ref.tier-b.ref.tier || b.area-a.area || a.f.localeCompare(b.f));
-  // Resolve globally, including off-screen names: panning must not affect
-  // which of two neighbours wins a collision. The canvas clips the edges.
-  const occupied=[],visible=[];
-  for(const p of candidates) {
+  // Fixed activation thresholds; opacity can only increase with zoom.
+  // Panning and camera pauses never change the placement or visibility level.
+  const visible=[];
+  for(const ref of state.targets.values()) {
+    if(z<=ref.start)continue;
+    const p=stateLabelProject(ref,z,v);
     const areaAlpha=smooth01((p.area*z*z-STATE_LABEL.minArea*0.55)/(STATE_LABEL.minArea*0.45));
-    const zoomAlpha=p.ref.tier===0 ? 1 : smooth01((z/p.ref.z-0.82)/0.18);
-    const opacity=areaAlpha*zoomAlpha*stateLabelClearance(p,occupied);
-    if(opacity<=0.01 || stateLabelConflicts(p,occupied))continue;
-    occupied.push(p);
-    if(stateLabelIntersects(p.box,bounds))visible.push({...p,opacity});
+    const zoomAlpha=smooth01((z-ref.start)/(ref.full-ref.start));
+    const opacity=areaAlpha*zoomAlpha;
+    if(opacity>0.01&&stateLabelIntersects(p.box,bounds))visible.push({...p,opacity});
   }
   return {visible};
 }
