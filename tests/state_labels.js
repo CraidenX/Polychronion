@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(root, 'tools/src/6_ui/50_map_features.j
 const start = source.indexOf('const STATE_LABEL =');
 const end = source.indexOf('function labelsDraw(', start);
 assert.ok(start >= 0 && end > start);
-const layout = vm.runInNewContext(source.slice(start, end) + '\n({stateLabelLayout,stateLabelConflicts,stateLabelFrame,stateLabelProject})', {
+const layout = vm.runInNewContext(source.slice(start, end) + '\n({stateLabelLayout,stateLabelConflicts,stateLabelFrame,stateLabelProject,stateLabelEnvelopeConflicts})', {
   clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
   smooth01: v => { v=Math.max(0,Math.min(1,v)); return v*v*(3-2*v); }
 });
@@ -111,3 +111,27 @@ assert.ok(Math.abs(pan.gl[0][2]-ref.p.gl[0][2]-5)<1e-8);
 assert.equal(pan.fs,ref.p.fs);
 assert.equal(state.layoutCount,1);
 console.log('OK: fixed atlas, larger typography, pan invariance, reversible zoom, no delayed changes');
+
+
+// Exhaustive increasing zoom on the entire map, so viewport clipping cannot
+// disguise a disappearing name. A visible label must never vanish again.
+const sweepState={}, seen=new Map(), samples=240;
+let ciliciaAt=null;
+for(let i=0;i<=samples;i++){
+  const z=0.15*Math.pow(1.6/0.15,i/samples), box=[0,0,map.W*z,map.H*z];
+  const labels=layout.stateLabelFrame(ctx,sweepState,entries,box,z,v0,owner,map).visible;
+  const now=new Map(labels.map(p=>[p.f,p]));
+  for(const [f,alpha] of seen) {
+    assert.ok(now.has(f),'label disappeared while zooming in: '+f+' at '+z);
+    assert.ok(now.get(f).opacity+1e-8>=alpha,'opacity decreased: '+f+' at '+z);
+  }
+  for(let n=0;n<labels.length;n++) {
+    assert.equal(layout.stateLabelConflicts(labels[n],labels.slice(0,n)),false,'collision at '+z);
+    assert.equal(layout.stateLabelEnvelopeConflicts(labels[n],labels.slice(0,n)),false,'envelope collision at '+z);
+    seen.set(labels[n].f,labels[n].opacity);
+  }
+  if(now.has('armenia')&&ciliciaAt===null)ciliciaAt=z;
+}
+assert.ok(ciliciaAt!==null,'Cilicia never appeared');
+assert.ok(seen.size>=40,'too few states over zoom sweep: '+seen.size);
+console.log('OK: '+(samples+1)+' increasing zoom samples; '+seen.size+' states; Cilicia visible from '+ciliciaAt.toFixed(3)+'; no disappearance, opacity reversal or overlap');
