@@ -8,8 +8,9 @@ const source = fs.readFileSync(path.join(root, 'tools/src/6_ui/50_map_features.j
 const start = source.indexOf('const STATE_LABEL =');
 const end = source.indexOf('function labelsDraw(', start);
 assert.ok(start >= 0 && end > start);
-const layout = vm.runInNewContext(source.slice(start, end) + '\n({stateLabelLayout,stateLabelConflicts})', {
-  clamp: (v, a, b) => Math.max(a, Math.min(b, v))
+const layout = vm.runInNewContext(source.slice(start, end) + '\n({stateLabelLayout,stateLabelConflicts,stateLabelFrame,stateLabelProject})', {
+  clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+  smooth01: v => { v=Math.max(0,Math.min(1,v)); return v*v*(3-2*v); }
 });
 const ctx = {font: '', measureText(c) {
   const fs = Number(this.font.match(/([\d.]+)px/)[1]);
@@ -75,3 +76,42 @@ verify([0,0,1200,750],0.55,{x:-500,y:-100},3);
 verify([0,0,1200,750],1.2,{x:-2200,y:-800},1);
 verify([0,0,1200,750],4,{x:-7900,y:-3600},0);
 console.log('OK: real map, adaptive fonts, unique placements, collision rejection, deterministic output');
+
+
+// Actual map: a pan/zoom sequence must not reflow on every camera frame.
+const temporal = {}, bounds = [0,0,1000,540], v0 = {x:-30,y:-20};
+const frame = (t,z,v) => {
+  const out=layout.stateLabelFrame(ctx,temporal,entries,bounds,z,v,owner,t);
+  for(let i=0;i<out.visible.length;i++) {
+    assert.equal(layout.stateLabelConflicts(out.visible[i],out.visible.slice(0,i)),false);
+    assert.ok(out.visible[i].opacity>0&&out.visible[i].opacity<=1);
+  }
+  return out;
+};
+frame(0,0.22,v0);
+const before=temporal.targets.get('byz');
+assert.ok(before,'initial player placement');
+for(let i=1;i<=12;i++) frame(i*16,0.22+i*0.0002,{x:v0.x+i,y:v0.y});
+assert.equal(temporal.layoutCount,1,'tiny camera movements must not reflow');
+const v1={x:v0.x+12,y:v0.y};
+frame(400,0.2224,v1);
+assert.equal(temporal.layoutCount,2,'settled camera should reflow once');
+assert.equal(temporal.targets.get('byz'),before,'stable player label should keep its world anchor');
+const projected=layout.stateLabelProject(before,0.22,{x:v0.x+10,y:v0.y+5});
+assert.ok(Math.abs(projected.gl[0][1]-before.p.gl[0][1]-10)<1e-8);
+assert.ok(Math.abs(projected.gl[0][2]-before.p.gl[0][2]-5)<1e-8);
+assert.equal(projected.fs,before.p.fs,'panning must not resize labels');
+// Synthetic map: newly visible names fade in; replaced names fade out first.
+const synthetic={}, world=[{f:'byz',name:'A',short:'A',area:100000,anchors:[[200,150,100000]]}];
+const all=()=> 'byz', box=[0,0,600,400], view={x:0,y:0};
+layout.stateLabelFrame(ctx,synthetic,world,box,1,view,all,0);
+const moved=[{...world[0],name:'B',short:'B'}];
+layout.stateLabelFrame(ctx,synthetic,moved,box,1,view,all,16);
+assert.equal(synthetic.active.get('byz').ref.p.gl[0][0],'A');
+assert.ok(synthetic.active.get('byz').alpha<1&&synthetic.active.get('byz').alpha>0);
+for(let t=32;t<=240;t+=16)layout.stateLabelFrame(ctx,synthetic,moved,box,1,view,all,t);
+assert.equal(synthetic.active.get('byz').ref.p.gl[0][0],'B');
+assert.ok(synthetic.active.get('byz').alpha<1,'new name should fade in');
+for(let t=256;t<=500;t+=16)layout.stateLabelFrame(ctx,synthetic,moved,box,1,view,all,t);
+assert.equal(synthetic.active.get('byz').alpha,1);
+console.log('OK: temporal labels, camera hysteresis, world anchoring, fade-out/fade-in, no transition collisions');
