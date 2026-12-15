@@ -612,11 +612,18 @@ function stateLabelSamples(bounds, z, v, ownerAt) {
   for (const s of out.values()) { s.x /= s.points.length; s.y /= s.points.length; }
   return out;
 }
-function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
+// Optional preference, not a prescribed position. Every candidate must pass the
+// same territorial and global collision checks, even after a conquest.
+const STATE_LABEL_STYLE = {trebizond:'arc', rum_east:'tilted', armenia:'arc'};
+function stateLabelSeaAt(x,y) {
+  return typeof WV !== 'undefined' && !!WV.md && seaAt(x,y)>=128;
+}
+function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = [], waterAt = ()=>false) {
   if (!(z > 0) || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return [];
   const samples = stateLabelSamples(bounds, z, v, ownerAt), placed = reserved.slice(), metrics = new Map();
   const point = (x, y) => [v.x + x * z, v.y + y * z];
   const owner = (x, y) => ownerAt((x - v.x) / z, (y - v.y) / z);
+  const water = (x,y) => waterAt((x-v.x)/z,(y-v.y)/z);
   const measure = (c, fs) => {
     const key = fs + '|' + c;
     if (metrics.has(key)) return metrics.get(key);
@@ -628,7 +635,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
     metrics.set(key, result); return result;
   };
   const make = (e, gl, fs, kind) => {
-    const rects = []; let own = 0, n = 0, inkOwn = 0, inkN = 0, cx = 0, cy = 0;
+    const rects = []; let own = 0, n = 0, inkOwn = 0, inkSea = 0, inkForeign = 0, inkN = 0, cx = 0, cy = 0;
     const major = e.area >= STATE_LABEL.majorArea, inkPoints = [];
     // The measured, rotated glyph box includes the halo plus a small visual gap.
     const pad = Math.max(0.75, fs / 10) + STATE_LABEL.gap;
@@ -638,13 +645,14 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
       const hx = m.hx * ca + m.hy * sa + pad, hy = m.hx * sa + m.hy * ca + pad;
       rects.push([x - hx, y - hy, x + hx, y + hy]);
       n++; cx += x; cy += y; if (owner(x, y) === e.f) own++;
-      if (major) {
+      {
         // Sample the rotated ink footprint, excluding the decorative halo.
         // A center-only check allowed most of a large name to spill over a border.
         const co=Math.cos(angle), si=Math.sin(angle);
         for (const u of [-0.75,0,0.75]) for (const w of [-0.75,0,0.75]) {
           const X=x+u*m.hx*co-w*m.hy*si, Y=y+u*m.hx*si+w*m.hy*co;
-          inkN++; inkPoints.push([X,Y]); if (owner(X,Y) === e.f) inkOwn++;
+          inkN++; if(major)inkPoints.push([X,Y]); const o=owner(X,Y);
+          if(o===e.f)inkOwn++;else if(!o&&water(X,Y))inkSea++;else inkForeign++;
         }
       }
     }
@@ -664,7 +672,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
     const box = stateLabelBounds(rects);
     if (box[0] < bounds[0] + 2 || box[1] < bounds[1] + 2 ||
         box[2] > bounds[2] - 2 || box[3] > bounds[3] - 2) return null;
-    return { f: e.f, gl, fs, rects, box, kind, area: e.area, identity: stateLabelIdentity(e) };
+    return { f:e.f,gl,fs,rects,box,kind,area:e.area,identity:stateLabelIdentity(e), coverage:inkOwn/inkN, sea:inkSea/inkN, foreign:inkForeign/inkN };
   };
   const straight = (text, fs, x, y, angle, two) => {
     let rows = [text];
@@ -686,6 +694,20 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
         gl.push([c, x + dx * ca - dy * sa, y + dx * sa + dy * ca, angle]); offset += widths[i] + gap; });
     });
     return gl;
+  };
+  // Circular arc with uniformly spaced letter centers along the baseline.
+  // bend is the signed tangent at the end of the line (at most 26 degrees).
+  const arc=(text,fs,x,y,angle,bend)=>{
+    const chars=[...text], widths=chars.map(c=>measure(c,fs).w), gap=fs*(fs>=13?.24:.10);
+    const total=widths.reduce((a,b)=>a+b,0)+gap*Math.max(0,chars.length-1);
+    if(!total||chars.length<4)return null;
+    const R=total/(2*bend), co=Math.cos(angle),si=Math.sin(angle);
+    let offset=-total/2;
+    return chars.map((c,i)=>{
+      const u=(offset+widths[i]/2)/R, dx=R*Math.sin(u),dy=R*(1-Math.cos(u));
+      offset+=widths[i]+gap;
+      return [c,x+dx*co-dy*si,y+dx*si+dy*co,angle+u];
+    });
   };
   const sorted = entries.map(e => {
     const s = samples.get(e.f), projected = e.area * z * z;
@@ -724,26 +746,59 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
       placed.push(candidate); return true;
     };
     let done = false;
+    const hint=STATE_LABEL_STYLE[e.f];
     const names = [...new Set([e.name, t && t.t, e.short].filter(Boolean))];
     for (const factor of [1, 0.85, 0.72, 0.60, 0.48, 0]) {
       const fs = factor ? Math.floor(desired * factor * 2) / 2 : STATE_LABEL.min;
       if (fs < STATE_LABEL.min) continue;
+      // Preserve the established arrangement when it is already good. The
+      // hinted states and difficult placements get a wider set of forms.
+      const options=[];
+      const offer=c=>{
+        if(c&&!stateLabelEnvelopeConflicts(c,placed))options.push(c);
+      };
       if (t && t.g.length && t.h > 0) {
         const natural = t.h * z, k = fs / natural, center = point(mx,my);
         if (k <= 3.5) {
           const gl = t.g.map(([c,x,y,a]) => [c,center[0]+(x-mx)*z*k,center[1]+(y-my)*z*k,a*Math.PI/180]);
-          if (accept(make(e,gl,fs,'curve'))) { done = true; break; }
+          offer(make(e,gl,fs,'curve'));
         }
       }
       for (const name of names) {
         for (const [x,y] of anchors.slice(0,10)) {
           for (const [a,two] of [[angle,false],[0,false],[0,true]]) {
-            const gl = straight(name,fs,x,y,a,two);
-            if (gl && accept(make(e,gl,fs,two?'two-line':'straight'))) { done=true; break; }
+            const gl=straight(name,fs,x,y,a,two);
+            if(gl)offer(make(e,gl,fs,two?'two-line':Math.abs(a)>.05?'tilted':'straight'));
+            if(!hint&&options.length&&options[0].foreign<=.25)break;
           }
-          if (done) break;
+          if(!hint&&options.length&&options[0].foreign<=.25)break;
         }
-        if (done) break;
+        if(!hint&&options.length&&options[0].foreign<=.25)break;
+      }
+      if(!hint&&options.length&&options[0].foreign<=.25) {
+        placed.push(options[0]);done=true;break;
+      }
+      // Search both concavities and a small range of readable tilts. Prefer
+      // real land, allow water, and strongly penalize foreign/unowned land.
+      const angles=[...new Set([angle,angle-.18,angle+.18,-.22,.22,0].map(a=>clamp(a,-.52,.52)))];
+      for(const name of names)for(const [x,y] of anchors.slice(0,hint?8:4))for(const a of angles) {
+        if(Math.abs(a)>.07)offer(make(e,straight(name,fs,x,y,a,false),fs,'tilted'));
+        for(const bend of [-.42,-.22,.22,.42]) {
+          const gl=arc(name,fs,x,y,a,bend);
+          if(gl&&gl.every(g=>Math.abs(g[3])<=.90))offer(make(e,gl,fs,'arc'));
+        }
+      }
+      const score=c=>c.coverage+.28*c.sea-2.0*c.foreign+
+        (hint&&c.kind===hint?.22:0)+(c.gl.length>=e.name.length?.05:0);
+      // Never use a new expressive form if a substantial part lies on
+      // foreign land. Existing straight/fit options remain a last resort
+      // for tiny, densely packed states, where readability needs compromise.
+      const good=options.filter(c=>c.foreign<=.25);
+      good.sort((a,b)=>score(b)-score(a));
+      if(good.length){placed.push(good[0]);done=true;break;}
+      if(options.length&&factor===0){
+        const legacy=options.filter(c=>c.kind!=='arc').sort((a,b)=>score(b)-score(a));
+        if(legacy.length){placed.push(legacy[0]);done=true;break;}
       }
       if (done) break;
     }
@@ -789,13 +844,13 @@ function stateLabelActivation(ref,previous) {
   ref.start=Math.max(hi,ref.tier===0?ref.z*0.70:ref.z*0.82);
   ref.full=Math.max(ref.z,ref.start+ref.z*0.04);
 }
-function stateLabelAtlas(ctx,entries,world,ownerAt) {
+function stateLabelAtlas(ctx,entries,world,ownerAt,waterAt) {
   const refs=new Map(), v={x:0,y:0};
   for(let tier=0;tier<STATE_LABEL_LEVELS.length;tier++) {
     const z=STATE_LABEL_LEVELS[tier], pending=entries.filter(e=>!refs.has(e.f));
     if(!pending.length)break;
     const reserved=[...refs.values()].map(ref=>stateLabelProject(ref,z,v));
-    const layout=stateLabelLayout(ctx,pending,[0,0,world.W*z,world.H*z],z,v,ownerAt,reserved);
+    const layout=stateLabelLayout(ctx,pending,[0,0,world.W*z,world.H*z],z,v,ownerAt,reserved,waterAt);
     for(const p of layout) {
       const ref=stateLabelRef(p,z,v,tier);
       stateLabelActivation(ref,[...refs.values()]);
@@ -804,9 +859,9 @@ function stateLabelAtlas(ctx,entries,world,ownerAt) {
   }
   return refs;
 }
-function stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAt,world) {
-  if(!state.targets || state.entries!==entries || state.world!==world) {
-    state.targets=stateLabelAtlas(ctx,entries,world,ownerAt);
+function stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAt,world,waterAt=()=>false,waterToken=null) {
+  if(!state.targets || state.entries!==entries || state.world!==world || state.waterToken!==waterToken) {
+    state.targets=stateLabelAtlas(ctx,entries,world,ownerAt,waterAt); state.waterToken=waterToken;
     state.entries=entries; state.world=world; state.layoutCount=(state.layoutCount||0)+1;
   }
   // Fixed activation thresholds; opacity can only increase with zoom.
@@ -825,7 +880,7 @@ function stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAt,world) {
 function drawAdaptiveStateLabels(ctx, bounds, z, dpr, v, alpha) {
   const entries = stateLabelEntries();
   const state = PIX.labelMotion || (PIX.labelMotion = {});
-  const frame = stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAtMap,MAPINFO);
+  const frame = stateLabelFrame(ctx,state,entries,bounds,z,v,ownerAtMap,MAPINFO,stateLabelSeaAt,typeof WV!=='undefined'?WV.md:null);
   const placed = frame.visible;
   for (const p of placed) {
     ctx.globalAlpha = alpha * p.opacity;

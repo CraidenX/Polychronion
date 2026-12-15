@@ -46,6 +46,11 @@ const server=http.createServer((req,res)=>{
         bb[o+2]=Math.max(bb[o+2],x);bb[o+3]=Math.max(bb[o+3],y);
       }
       PIX.bb=bb;
+      const sea=new Image();sea.src='sea.png';await sea.decode();
+      c.width=sea.width;c.height=sea.height;raw.drawImage(sea,0,0);
+      const sd=raw.getImageData(0,0,c.width,c.height).data;
+      WV.mw=c.width;WV.mh=c.height;WV.md=new Uint8Array(c.width*c.height);
+      for(let i=0;i<WV.md.length;i++)WV.md[i]=sd[i*4+3];
       const cv=document.createElement('canvas');cv.width=1280;cv.height=800;
       const ctx=cv.getContext('2d');ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
       newGame();
@@ -107,6 +112,29 @@ const server=http.createServer((req,res)=>{
         check(label&&label.coverage>=.66,'initial border coverage '+f+': '+JSON.stringify(label));
         check(base.row.sizes[16][f].coverage>=.90,'close border coverage '+f);
       }
+      const shapes=['trebizond','rum_east','armenia'].map(f=>{
+        const ref=base.refs.get(f);check(ref,'missing preferred state '+f);
+        const p=ref.p, angles=p.gl.filter(g=>g[0]!==' ').map(g=>g[3]);
+        check(p.foreign<=.25,'foreign spill '+f+': '+p.foreign);
+        return {f,kind:p.kind,fs:p.fs,own:p.coverage,sea:p.sea,foreign:p.foreign,angleRange:Math.max(...angles)-Math.min(...angles)};
+      });
+      console.log('CURVED LABELS '+JSON.stringify(shapes));
+      check(shapes.some(s=>s.kind==='arc'&&s.angleRange>.10),'no curved label selected');
+      // Extend the Black Sea coastal state westward, and reshape Eastern Rum.
+      restore();
+      const trebs=MAPINFO.provs.map((p,k)=>({p,k})).filter(q=>q.p[0]>=0&&initialOwners[q.k]==='trebizond');
+      const west=Math.min(...trebs.map(q=>q.p[1]));
+      const add=MAPINFO.provs.map((p,k)=>({p,k})).filter(q=>q.p[0]>=0&&initialOwners[q.k]!=='trebizond'&&q.p[1]<west&&q.p[1]>west-180&&q.p[2]>850&&q.p[2]<1100);
+      for(const q of add)G.prov[q.k]='trebizond';
+      check(add.length>0,'no coastal expansion');
+      const coast=checkMap('Trebizond coastal expansion');
+      check(coast.refs.has('trebizond')&&coast.entries.find(e=>e.f==='trebizond').area>base.entries.find(e=>e.f==='trebizond').area,'coastal expansion not reflected');
+      restore();
+      const rum=MAPINFO.provs.map((p,k)=>({p,k})).filter(q=>q.p[0]>=0&&initialOwners[q.k]==='rum_east').sort((a,b)=>a.p[1]-b.p[1]);
+      for(const q of rum.slice(0,Math.floor(rum.length/3)))G.prov[q.k]='seljuk';
+      const east=checkMap('Eastern Rum reshaped');
+      check(east.refs.has('rum_east')&&east.entries.find(e=>e.f==='rum_east').area<base.entries.find(e=>e.f==='rum_east').area,'Rum area not updated');
+      restore();
       // Use the actual capture and sync path for a regional conquest.
       capture(R('tarnovo'),'byz');syncProv();
       const captureCase=checkMap('capture Tarnovo');
