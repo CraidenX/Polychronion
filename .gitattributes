@@ -1,0 +1,6 @@
+# Keep published HTML and build inputs reproducible on Windows and Linux.
+index.html text eol=lf
+version.json text eol=lf
+tools/src/** text eol=lf
+tools/build_inputs/*.json text eol=lf
+tools/build.py text eol=lf
