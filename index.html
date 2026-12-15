@@ -5044,7 +5044,7 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
   };
   const make = (e, gl, fs, kind) => {
     const rects = []; let own = 0, n = 0, inkOwn = 0, inkN = 0, cx = 0, cy = 0;
-    const major = e.area >= STATE_LABEL.majorArea;
+    const major = e.area >= STATE_LABEL.majorArea, inkPoints = [];
     // The measured, rotated glyph box includes the halo plus a small visual gap.
     const pad = Math.max(0.75, fs / 10) + STATE_LABEL.gap;
     for (const [c, x, y, angle] of gl) {
@@ -5059,12 +5059,23 @@ function stateLabelLayout(ctx, entries, bounds, z, v, ownerAt, reserved = []) {
         const co=Math.cos(angle), si=Math.sin(angle);
         for (const u of [-0.75,0,0.75]) for (const w of [-0.75,0,0.75]) {
           const X=x+u*m.hx*co-w*m.hy*si, Y=y+u*m.hx*si+w*m.hy*co;
-          inkN++; if (owner(X,Y) === e.f) inkOwn++;
+          inkN++; inkPoints.push([X,Y]); if (owner(X,Y) === e.f) inkOwn++;
         }
       }
     }
     if (!n || own / n < (kind === 'curve' ? 0.42 : 0.48)) return null;
-    if (major && (owner(cx/n,cy/n)!==e.f || own/n<0.72 || inkOwn/inkN<0.66)) return null;
+    if (major) {
+      cx/=n; cy/=n;
+      if (owner(cx,cy)!==e.f || own/n<0.72 || inkOwn/inkN<0.66) return null;
+      // The footprint contracts towards this anchor as zoom increases. In
+      // concave or newly split states, the path can cross a foreign enclave.
+      // Prefer an arrangement that stays on the state throughout contraction.
+      for (const k of [0.9,0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1]) {
+        let inside=0;
+        for (const [x,y] of inkPoints) if (owner(cx+(x-cx)*k,cy+(y-cy)*k)===e.f) inside++;
+        if (inside/inkN<0.64) return null;
+      }
+    }
     const box = stateLabelBounds(rects);
     if (box[0] < bounds[0] + 2 || box[1] < bounds[1] + 2 ||
         box[2] > bounds[2] - 2 || box[3] > bounds[3] - 2) return null;

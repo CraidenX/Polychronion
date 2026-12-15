@@ -89,6 +89,11 @@ const server=http.createServer((req,res)=>{
             bulgaria:now.has('bulgaria')?{fs:now.get('bulgaria').fs,coverage:inkCoverage(now.get('bulgaria'),z)}:null};
         }
         const refs=PIX.labelMotion.targets;
+        for (const f of ['byz','bulgaria']) if (ownerArea(f)>=120000 && refs.has(f)) {
+          for (const [z,s] of Object.entries(sizes)) {
+            if (+z>=refs.get(f).z && s[f]) check(s[f].coverage>=.60,name+': border spill '+f+' at '+z+': '+s[f].coverage);
+          }
+        }
         const row={name,states:own.size,labels:refs.size,ms:Math.round(performance.now()-begin),sizes,
           byzArea:ownerArea('byz'),bulArea:ownerArea('bulgaria'),
           byzSpan:refs.has('byz')?worldSpan(refs.get('byz')):0,
