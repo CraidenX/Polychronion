@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Polychronion · Terrain 2D Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#211e18;color:#eee4ca;font:15px system-ui,sans-serif}main{max-width:1450px;margin:auto;padding:20px}h1{font:30px Georgia,serif;margin:0 0 8px}p{color:#c9bda1;margin:8px 0 16px}button,select{background:#40392c;color:#eee4ca;border:1px solid #827253;border-radius:5px;padding:8px 12px;font:inherit;cursor:pointer}button.active{background:#a78a4e;color:#17140e}button:disabled,input:disabled{opacity:.5;cursor:wait}.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}.tools label{display:flex;gap:7px;align-items:center}input[type=range]{accent-color:#c5a263;width:130px}canvas{display:block;width:100%;height:auto;background:#102e47;border:1px solid #827253}small{color:#c9bda1}#status{min-height:1.5em}fieldset{border:1px solid #655b46;display:flex;flex-wrap:wrap;gap:12px;margin:12px 0;padding:10px}legend{color:#cbb587}
+</style></head><body><main>
+<h1>Polychronion · Terrain 2D Lab</h1><p>Южная Италия и Сицилия. Изолированная проба Canvas 2D на существующей карте. Слева оригинал, справа эксперимент.</p>
+<div class="tools"><button data-mode="split" class="active">Сравнение</button><button data-mode="old">Оригинал</button><button data-mode="new">Новый</button><label>Граница <input id="split" type="range" min="0" max="100" value="50"></label><label>Участок <select id="view"><option value="all">Неаполь – Сицилия</option><option value="naples">Неаполь и Везувий</option><option value="calabria">Калабрия и Мессина</option><option value="etna">Этна</option></select></label></div>
+<fieldset><legend>Экспериментальные слои</legend><label><input id="pigment" type="checkbox" checked> Акварельные пятна</label><label><input id="grain" type="checkbox" checked> Фактура грунта</label><label><input id="shade" type="checkbox" checked> Предгорья и тени</label><label>Сила <input id="strength" type="range" min="0" max="100" value="65"></label></fieldset>
+<canvas id="screen" width="1600" height="1360" aria-label="Сравнение двух вариантов рельефа"></canvas><p id="status" role="status">Загрузка тайлов и масок…</p><small>Проба работает с запеченной картой, без интерфейса и симуляции игры. Эффекты собираются один раз и повторно используются при сравнении. Никаких изменений основной карты или сохранений.</small>
+</main><script>
+'use strict';
+const MW=5298,MH=2899,T=512,S=2, B={x:200,y:900,w:800,h:680};
+const V={all:[200,900,800,680],naples:[245,925,350,297.5],calabria:[475,1120,360,306],etna:[330,1320,300,255]};
+const baseURL=location.protocol==='file:'?'https://craidenx.github.io/Polychronion/':new URL('./',location.href).href;
+const get=id=>document.getElementById(id),screen=get('screen'),ctx=screen.getContext('2d');
+const make=(w=B.w*S,h=B.h*S)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const old=make(),fresh=make(),pig=make(),grain=make(),shade=make(),land=make();
+const X=c=>c.getContext('2d');let mode='split',ready=false;
+function load(path){return new Promise((ok,no)=>{const im=new Image();if(location.protocol==='file:')im.crossOrigin='anonymous';im.onload=()=>ok(im);im.onerror=()=>no(new Error(path));im.src=new URL(path,baseURL).href})}
+function data(path){return fetch(new URL(path,baseURL)).then(r=>{if(!r.ok)throw Error(path);return r.json()})}
+function crop(c,im){X(c).drawImage(im,B.x*im.width/MW,B.y*im.height/MH,B.w*im.width/MW,B.h*im.height/MH,0,0,c.width,c.height)}
+function world(c){const x=X(c);x.setTransform(S,0,0,S,-B.x*S,-B.y*S);return x}
+function mask(c,m){const x=X(c);x.save();x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='destination-in';x.drawImage(m,0,0);x.restore()}
+function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
+function blot(x,px,py,rx,ry,col,alpha){x.save();x.translate(px,py);x.scale(rx,ry);let g=x.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba('+col+','+alpha+')');g.addColorStop(.4,'rgba('+col+','+(alpha*.55)+')');g.addColorStop(1,'rgba('+col+',0)');x.fillStyle=g;x.fillRect(-1,-1,2,2);x.restore()}
+function render(){if(!ready)return;const [px,py,w,h]=V[get('view').value],sx=(px-B.x)*S,sy=(py-B.y)*S,sw=w*S,sh=h*S;ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingQuality='high';const draw=c=>ctx.drawImage(c,sx,sy,sw,sh,0,0,screen.width,screen.height);draw(mode==='new'?fresh:old);if(mode==='split'){const cut=Math.round(screen.width*Number(get('split').value)/100);ctx.save();ctx.beginPath();ctx.rect(cut,0,screen.width-cut,screen.height);ctx.clip();draw(fresh);ctx.restore();ctx.strokeStyle='#f4dd9e';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cut,0);ctx.lineTo(cut,screen.height);ctx.stroke();ctx.font='bold 22px system-ui';ctx.fillStyle='#181811cc';ctx.fillRect(12,12,135,40);ctx.fillRect(screen.width-142,12,130,40);ctx.fillStyle='#fff4d5';ctx.fillText('Оригинал',22,39);ctx.fillText('Новый',screen.width-130,39)}}
+function combine(){if(!ready)return;const x=X(fresh);x.globalCompositeOperation='source-over';x.globalAlpha=1;x.drawImage(old,0,0);const a=Number(get('strength').value)/100;for(const [id,c,blend,f] of [['pigment',pig,'soft-light',.95],['grain',grain,'soft-light',.85],['shade',shade,'multiply',.8]]){if(!get(id).checked)continue;x.globalAlpha=a*f;x.globalCompositeOperation=blend;x.drawImage(c,0,0)}x.globalAlpha=1;x.globalCompositeOperation='source-over';render()}
+async function init(){
+  const kinds=['grass','steppe','maquis','sand'];const coords=[];for(let y=Math.floor(B.y/T);y<=Math.floor((B.y+B.h-1)/T);y++)for(let x=Math.floor(B.x/T);x<=Math.floor((B.x+B.w-1)/T);x++)coords.push([x,y]);
+  const [tiles,weights,textures,terrain]=await Promise.all([Promise.all(coords.map(async ([x,y])=>[x,y,await load('hi_wc/'+x+'_'+y+'.jpg')])),Promise.all(kinds.map(k=>load('detail_w_'+k+'.png'))),Promise.all(kinds.map(k=>load('detail_'+k+'.jpg'))),data('terrain_sprites.json')]);
+  const o=world(old);for(const [x,y,im] of tiles)o.drawImage(im,x*T,y*T,im.width/2,im.height/2);
+  const masks=weights.map(im=>{const c=make();crop(c,im);return c});const lm=X(land);
+  // landsoft is grayscale, not alpha. Convert it once; use climate alpha masks as fallback if pixel read is unavailable.
+  try{const im=await load('landsoft.png');crop(land,im);const d=lm.getImageData(0,0,land.width,land.height);for(let i=0;i<d.data.length;i+=4){const a=d.data[i];d.data[i]=d.data[i+1]=d.data[i+2]=255;d.data[i+3]=a}lm.putImageData(d,0,0)}catch(e){lm.clearRect(0,0,land.width,land.height);for(const m of masks)lm.drawImage(m,0,0)}
+  // Existing climate masks mix neutral grayscale ground detail. World coordinates anchor the repeated texture.
+  for(let i=0;i<kinds.length;i++){const c=make(),x=world(c),p=x.createPattern(textures[i],'repeat');p.setTransform(new DOMMatrix().scale(70/textures[i].width,70/textures[i].height));x.fillStyle=p;x.fillRect(B.x,B.y,B.w,B.h);mask(c,masks[i]);X(grain).drawImage(c,0,0)}
+  mask(grain,land);
+  // Broad, fixed pigment washes. No frame-dependent randomness.
+  const rnd=rng(73129),p=world(pig);for(let i=0;i<1700;i++){const px=B.x+rnd()*B.w,py=B.y+rnd()*B.h,r=4+Math.pow(rnd(),2)*42;const colors=['190,171,109','95,111,74','155,126,81','210,197,151','110,121,90'];blot(p,px,py,r,r*(.35+rnd()*.65),colors[Math.floor(rnd()*colors.length)],.12+rnd()*.19)}mask(pig,land);
+  // The actual mountain/hill positions, not invented elevations. Broad skirts + restrained down-right contact shadows.
+  const sh=world(shade);for(const a of terrain.items){const [set,,px,py,w]=a,kind=terrain.sets[set]?.kind;if(px<B.x-65||px>B.x+B.w+65||py<B.y-65||py>B.y+B.h+65||!['mountain','hill'].includes(kind))continue;const m=kind==='mountain';blot(sh,px,py+w*.04,w*(m?.78:.7),w*.28,'135,112,74',m?.20:.13);blot(sh,px+w*.17,py+w*.13,w*.53,w*.15,'75,72,49',m?.26:.14)}
+  for(const a of terrain.landmarks||[]){if(a.x<B.x-65||a.x>B.x+B.w+65||a.y<B.y-65||a.y>B.y+B.h+65)continue;blot(sh,a.x+a.w*.12,a.y+a.w*.13,a.w*.7,a.w*.25,'85,72,52',.24)}
+  mask(shade,land);ready=true;combine();get('status').textContent='Готово. Переключайте слои, силу и участки; исходные тайлы не изменяются.';
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(c=>c.classList.toggle('active',c===b));render()});
+get('split').oninput=render;get('view').onchange=render;get('strength').oninput=combine;for(const id of ['pigment','grain','shade'])get(id).onchange=combine;
+init().catch(e=>{get('status').textContent='Не удалось загрузить: '+e.message+'. Откройте страницу через локальный HTTP-сервер из корня репозитория.';console.error(e)});
+</script></body></html>
