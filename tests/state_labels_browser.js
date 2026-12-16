@@ -187,6 +187,36 @@ const server=http.createServer((req,res)=>{
       console.log('OK: title changes with territorial size, not zoom; full/short names restored');
       return out;
     });
+    const terrainResults=await page.evaluate(()=>{
+      const assert=(v,m)=>{if(!v)throw Error(m);};
+      const P=TCH.P, levels=TCH.LV, mode=2, cache=new Map();
+      const cv=document.createElement('canvas');cv.width=cv.height=P+2;
+      const x=cv.getContext('2d');x.fillStyle='#775533';x.fillRect(1,1,P,P);
+      const tile={cv,use:1};
+      cache.set('3:2:0:0',tile);
+      let src=tchTileSources(cache,P,levels,6,mode,1,1);
+      assert(src&&!src.exact&&src.tiles.length===1,'complete coarse fallback');
+      cache.clear();cache.set('12:2:0:0',tile);
+      assert(!tchTileSources(cache,P,levels,6,mode,0,0),'partial fine tiles accepted');
+      for(let a=0;a<2;a++)for(let b=0;b<2;b++)cache.set('12:2:'+a+':'+b,tile);
+      src=tchTileSources(cache,P,levels,6,mode,0,0);
+      assert(src&&src.tiles.length===4,'complete fine fallback missing');
+      cache.set('6:2:0:0',tile);
+      assert(tchTileSources(cache,P,levels,6,mode,0,0).exact,'exact tile not preferred');
+      assert(!tchTileSources(cache,P,levels,6,FSH,0,0),'wrong map mode used as fallback');
+      const target=document.createElement('canvas');target.width=target.height=P;
+      const c=target.getContext('2d');c.fillStyle='#00ff00';c.fillRect(0,0,P,P);
+      terrainLive(c,0,0,P/6,P/6,6,1,{x:0,y:0},{f:FSH,plan:[{cx:0,cy:0,L:6,tiles:[{L:6,x:0,y:0,e:tile}]}]});
+      let rgba=[...c.getImageData(128,128,1,1).data];
+      assert(rgba.join(',')==='119,85,51,255','terrain replacement not opaque '+rgba);
+      // The dry pass must not expose the clean background if a tile is pending.
+      const H={idx:{T:512},has:new Set(['0_0']),img:new Map([['0_0',{ok:false}]]),use:0};
+      assert(drawHiTiles(null,0,0,100,100,null,H)===false,'pending ground considered ready');
+      H.img.get('0_0').ok=true;
+      assert(drawHiTiles(null,0,0,100,100,null,H)===true,'loaded ground rejected');
+      return {coarse:true,partialRejected:true,exact:true,mode:true,opaque:true,groundGate:true};
+    });
+    console.log('TERRAIN CACHE '+JSON.stringify(terrainResults));
     assert.deepEqual(errors,[],'browser errors');
     for(const row of results) console.log('BROWSER LABEL SCENARIO '+JSON.stringify(row));
     console.log('OK: native browser canvas, actual capture, annexation, remnant, fragmentation, rename, restoration');

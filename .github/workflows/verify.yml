@@ -32,7 +32,7 @@ jobs:
           node tests/smoke.js
           node tests/state_labels.js
 
-      - name: Native browser territory and label tests
+      - name: Native browser territory, label and terrain cache tests
         run: |
           npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.51.1
           CHROME_BIN=$(command -v google-chrome) node tests/state_labels_browser.js

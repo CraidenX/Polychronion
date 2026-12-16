@@ -7,3 +7,7 @@ gen.json
 mapinfo*.json
 game.js
 ne/
+
+# Regenerated diagnostic reports
+/report.json
+/nav_report.txt
