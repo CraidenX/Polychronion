@@ -24,7 +24,7 @@ function mask(c,m){const x=X(c);x.save();x.setTransform(1,0,0,1,0,0);x.globalCom
 function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
 function blot(x,px,py,rx,ry,col,alpha){x.save();x.translate(px,py);x.scale(rx,ry);let g=x.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba('+col+','+alpha+')');g.addColorStop(.4,'rgba('+col+','+(alpha*.55)+')');g.addColorStop(1,'rgba('+col+',0)');x.fillStyle=g;x.fillRect(-1,-1,2,2);x.restore()}
 function render(){if(!ready)return;const [px,py,w,h]=V[get('view').value],sx=(px-B.x)*S,sy=(py-B.y)*S,sw=w*S,sh=h*S;ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingQuality='high';const draw=c=>ctx.drawImage(c,sx,sy,sw,sh,0,0,screen.width,screen.height);draw(mode==='new'?fresh:old);if(mode==='split'){const cut=Math.round(screen.width*Number(get('split').value)/100);ctx.save();ctx.beginPath();ctx.rect(cut,0,screen.width-cut,screen.height);ctx.clip();draw(fresh);ctx.restore();ctx.strokeStyle='#f4dd9e';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cut,0);ctx.lineTo(cut,screen.height);ctx.stroke();ctx.font='bold 22px system-ui';ctx.fillStyle='#181811cc';ctx.fillRect(12,12,135,40);ctx.fillRect(screen.width-142,12,130,40);ctx.fillStyle='#fff4d5';ctx.fillText('Оригинал',22,39);ctx.fillText('Новый',screen.width-130,39)}}
-function combine(){if(!ready)return;const x=X(fresh);x.globalCompositeOperation='source-over';x.globalAlpha=1;x.drawImage(old,0,0);const a=Number(get('strength').value)/100;for(const [id,c,blend,f] of [['pigment',pig,'soft-light',.95],['grain',grain,'soft-light',.85],['shade',shade,'multiply',.65],['materials',materials,'soft-light',.90],['relief',relief,'source-over',1],['water',water,'source-over',1]]){if(!get(id).checked)continue;x.globalAlpha=a*f;x.globalCompositeOperation=blend;x.drawImage(c,0,0)}x.globalAlpha=1;x.globalCompositeOperation='source-over';render()}
+function combine(){if(!ready)return;const x=X(fresh);x.globalCompositeOperation='source-over';x.globalAlpha=1;x.drawImage(old,0,0);const a=Number(get('strength').value)/100;for(const [id,c,blend,f] of [['relief',relief,'source-over',1],['pigment',pig,'soft-light',.95],['grain',grain,'soft-light',.85],['materials',materials,'soft-light',.90],['shade',shade,'multiply',.65],['water',water,'source-over',1]]){if(!get(id).checked)continue;x.globalAlpha=a*f;x.globalCompositeOperation=blend;x.drawImage(c,0,0)}x.globalAlpha=1;x.globalCompositeOperation='source-over';render()}
 
 // v0.2: tileable procedural materials, all generated with a fixed seed.
 // The tile is periodic in both axes; the sample is usable as a standalone PNG.
@@ -70,8 +70,8 @@ function addSwatch(spec,c){
  a.append(p,document.createTextNode(spec[1]));get('swatches').append(a);
 }
 function alphaPixels(c){return X(c).getImageData(0,0,c.width,c.height).data}
-function paintMaterial(c,tex,m,scale=70){
- const p=make(),x=world(p),pat=x.createPattern(tex,'repeat');pat.setTransform(new DOMMatrix().scale(scale/tex.width));x.fillStyle=pat;x.fillRect(B.x,B.y,B.w,B.h);mask(p,m);X(c).drawImage(p,0,0);
+function paintMaterial(c,tex,m,scale=70,opacity=1){
+ const p=make(),x=world(p),pat=x.createPattern(tex,'repeat');pat.setTransform(new DOMMatrix().scale(scale/tex.width));x.fillStyle=pat;x.fillRect(B.x,B.y,B.w,B.h);mask(p,m);const out=X(c);out.save();out.globalAlpha=opacity;out.drawImage(p,0,0);out.restore();
 }
 function buildV2(terrain,masks,seaImage){
  const tiles=MATERIALS.map((a,i)=>{const c=tile(a,2718+i*107);addSwatch(a,c);return c});
@@ -88,12 +88,12 @@ function buildV2(terrain,masks,seaImage){
  mask(mountMask,land);mask(vol,land);
  // Color detail stays below the relief correction; masks follow original climate.
  paintMaterial(materials,tiles[0],masks[0],58);paintMaterial(materials,tiles[1],masks[1],68);paintMaterial(materials,tiles[2],masks[2],51);
- paintMaterial(materials,tiles[5],mountMask,38);paintMaterial(materials,tiles[4],vol,45);mask(materials,land);
+ paintMaterial(materials,tiles[5],mountMask,38);paintMaterial(materials,tiles[3],mountMask,34,.38);paintMaterial(materials,tiles[4],vol,45);mask(materials,land);
  // Separate cached pixel pass: preserve source shapes, boost local contrast inside the real mountain footprints.
  const src=X(old).getImageData(0,0,old.width,old.height),d=src.data,w=old.width,h=old.height;
  const la=alphaPixels(land),ma=alphaPixels(mountMask),va=alphaPixels(vol);
  const sm=make();crop(sm,seaImage);const sea=alphaPixels(sm);
- const wc=X(water),rc=X(relief),ri=rc.createImageData(w,h),wi=wc.createImageData(w,h),ra=ri.data,wa=wi.data;
+ const wc=X(water),rc=X(relief),ri=rc.createImageData(w,h),wi=wc.createImageData(w,h),ra=ri.data,wa=wi.data,waterTile=X(tiles[6]).getImageData(0,0,512,512).data;
  const noise=periodic(591,47),wash=periodic(751,13),wash2=periodic(814,29);
  const lum=i=>d[i]*.299+d[i+1]*.587+d[i+2]*.114;
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
@@ -114,7 +114,7 @@ function buildV2(terrain,masks,seaImage){
   }
   if(wet>.01){
    const n=wash(u,v)*.62+wash2(u,v)*.28+noise(u,v)*.1,depth=clamp((L-46)/145,0,1);
-   const p=18*n, blend=ocean>.5?.54:.38;
+   const ti=(((y%512)*512)+(x%512))*4, p=18*n+(waterTile[ti+1]-124)*.22, blend=ocean>.5?.54:.38;
    const tr=20+55*depth+p,tg=72+83*depth+p,tb=114+73*depth+p;
    wa[i]=clamp(r*(1-blend)+tr*blend);wa[i+1]=clamp(g*(1-blend)+tg*blend);wa[i+2]=clamp(b*(1-blend)+tb*blend);
    wa[i+3]=Math.round(255*wet*.84);
