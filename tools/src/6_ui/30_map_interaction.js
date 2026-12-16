@@ -64,8 +64,6 @@ let regionGrid = null, borderSegs = null, ID_BY_IDX = null;
 // Попиксельная карта провинций: ids.png (номер провинции в цвете пикселя). Если браузер не даёт прочитать
 // пиксели (файл открыт с диска), остаётся запасная грубая сетка регионов.
 const PIX = { ids: null, w: 0, h: 0, s: 2, buf: null, provReg: null };
-// любое «PIX.vtKey = ''» (смена владельцев, режима карты, стиля гор) заодно сбрасывает чёткий слой
-{ let vk = PIX.vtKey; PIX.shInv = 1; Object.defineProperty(PIX, 'vtKey', { get: () => vk, set: v => { if (v === '') PIX.shInv++; vk = v; } }); }
 const MAXZ = 16;   // запас приближения — под будущие объекты на карте
 function initMap() {
   const M = MAPINFO; setTimeout(() => setMapMode(UI.mapMode), 0);   // кнопка режима и подписи — в том режиме, с которым открылась карта

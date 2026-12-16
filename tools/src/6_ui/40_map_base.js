@@ -14,19 +14,22 @@ function polBgImg() {   // W3: дальняя подложка политиче�
   return PIX.polOk ? PIX.polImg : null;
 }
 function drawHiTiles(ctx, vx0, vy0, vx1, vy1, toS, H = HI) {
-  const T = H.idx.T, tx0 = Math.floor(vx0 / T), ty0 = Math.floor(vy0 / T), tx1 = Math.floor((vx1 - 1) / T), ty1 = Math.floor((vy1 - 1) / T);
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingQuality = 'high';
+  const T = H.idx.T, tx0 = Math.floor(vx0 / T), ty0 = Math.floor(vy0 / T), tx1 = Math.floor((vx1 - 1e-6) / T), ty1 = Math.floor((vy1 - 1e-6) / T);
+  let ready=true;
+  if(ctx){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingQuality='high';}
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const key = tx + '_' + ty; if (!H.has.has(key)) continue;
     let e = H.img.get(key);
     if (!e) { const im = new Image(); e = { im, ok: false }; im.onload = () => { (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { e.ok = true; scheduleVector(); }); }; im.src = H.dir + '/' + key + '.jpg'; H.img.set(key, e); }   // распаковка — в фоне, не в кадре
     e.use = ++H.use;
-    if (!e.ok) continue;
+    if(!e.ok){ready=false;continue;}
+    if(!ctx)continue;
     const [a, b] = toS(tx * T, ty * T), [c, d] = toS(tx * T + e.im.naturalWidth / 2, ty * T + e.im.naturalHeight / 2);
     ctx.drawImage(e.im, a, b, c - a, d - b);
   }
-  ctx.restore();
-  if (H.img.size > 160) { const old = [...H.img.entries()].sort((p, q) => p[1].use - q[1].use).slice(0, H.img.size - 160); for (const [k] of old) H.img.delete(k); }   // все плитки обоих уровней держим распакованными: при движении подложка не мутнеет   // держим в памяти до 72 плиток (файлы всех плиток — в кэше браузера после предзагрузки)
+  if(ctx)ctx.restore();
+  if (H.img.size > 160) { const old = [...H.img.entries()].sort((p, q) => p[1].use - q[1].use).slice(0, H.img.size - 160); for (const [k] of old) H.img.delete(k); }   // decoded tile cache
+  return ready;
 }
 
 // резкая фактура земли вблизи (mkdetail.py): «рельеф» текстур в родном разрешении (повтор — 70 px карты, как в плитках) поверх плитки
@@ -76,7 +79,7 @@ function gdWorker() {   // K: слой резкой фактуры земли с
   };
   try {
     const w = new Worker(URL.createObjectURL(new Blob(['(' + src.toString() + ')()'], { type: 'text/javascript' })));
-    w.onmessage = e => { const d = e.data; GD.busy = 0; if (GD.old && GD.old.cv.close) GD.old.cv.close(); GD.old = GD.c; GD.ft = performance.now(); GD.c = { cv: d.bm, X0: d.X0, Y0: d.Y0, X1: d.X1, Y1: d.Y1, kz: d.kz }; scheduleVector(); };   // AG2: прежний слой уходит за 200 мс
+    w.onmessage = e => { const d=e.data;GD.busy=0;if(GD.c&&GD.c.cv.close)GD.c.cv.close();GD.c={cv:d.bm,X0:d.X0,Y0:d.Y0,X1:d.X1,Y1:d.Y1,kz:d.kz};scheduleVector(); };
     w.onerror = () => { GD.wst = -1; GD.busy = 0; };
     Promise.all(GD.K.flatMap(k => [createImageBitmap(GD.img[k]), createImageBitmap(GD.w[k])])).then(bms => {
       const img = {}, wi = {}; GD.K.forEach((k, i) => { img[k] = bms[i * 2]; wi[k] = bms[i * 2 + 1]; });
@@ -98,9 +101,6 @@ function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     else if (!moving || !c) detailBuild(vx0, vy0, vx1, vy1, kb); else { clearTimeout(GD.t); GD.t = setTimeout(scheduleVector, 180); } }
   const g = GD.c; if (!g) return;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true;
-  const ft = GD.old ? (performance.now() - GD.ft) / 200 : 1, w8 = ft >= 1 ? 1 : ft * ft * (3 - 2 * ft);
-  if (ft < 1) { const o = GD.old; ctx.globalAlpha = a * (1 - w8); ctx.drawImage(o.cv, dpr * v.x + o.X0 * kz, dpr * v.y + o.Y0 * kz, (o.X1 - o.X0) * kz, (o.Y1 - o.Y0) * kz); ctx.globalAlpha = a * w8; scheduleVector(); }
-  else if (GD.old) { if (GD.old.cv.close) GD.old.cv.close(); GD.old = null; }
   ctx.drawImage(g.cv, dpr * v.x + g.X0 * kz, dpr * v.y + g.Y0 * kz, (g.X1 - g.X0) * kz, (g.Y1 - g.Y0) * kz);   // во время приближения — растянутый прежний слой
   ctx.restore();
 }
@@ -194,38 +194,6 @@ function icoLoad() {
     gdLoad();
     PIX.vtKey = ''; scheduleVector(); if (G && typeof renderMarkers === 'function') renderMarkers();
   }).catch(() => { ICO.st = 3; });
-}
-// нарисовать участок [X0..X1)×[Y0..Y1) на холст c в масштабе S: деревья, нарисованные горы и холмы — в одной очереди от дальних к ближним (по y)
-function icoDraw(c, X0, Y0, X1, Y1, S) {
-  const M = 150, q = [];
-  const get = g => { if (!g) return; for (let cy = Math.floor((Y0 - 30) / ICO.CELL); cy <= Math.floor((Y1 + M) / ICO.CELL); cy++) for (let cx = Math.floor((X0 - M) / ICO.CELL); cx <= Math.floor((X1 + M) / ICO.CELL); cx++) { const a = g.get(cy * ICO.cw + cx); if (a) for (const v of a) q.push(v); } };
-  get(ICO.tg); get(ICO.mg); get(ICO.sg);
-  q.sort((p, r) => p.y - r.y);
-  c.save(); c.setTransform(S, 0, 0, S, -X0 * S, -Y0 * S); c.lineJoin = 'round'; c.lineCap = 'round'; c.imageSmoothingQuality = 'high';
-  const N = ICO.N, A = TSP.atlas;
-  for (const m of q) {
-    if (m.set) {   // нарисованный спрайт: ширина w (px карты), точка привязки — доля высоты от верха
-      const r = m.r, w = m.w, h = w * r[3] / r[2];
-      if (m.x + w / 2 < X0 || m.x - w / 2 > X1 || m.y - h * m.an > Y1 || m.y + h * (1 - m.an) < Y0) continue;
-      c.drawImage(A, r[0], r[1], r[2], r[3], m.x - w / 2, m.y - h * m.an, w, h); continue;
-    }
-    if (m.r !== undefined && m.idx !== undefined) {   // дерево
-      const r = m.r, px = Math.max(3, r * 4.2);
-      c.globalAlpha = 0.1; c.fillStyle = '#2a2418'; c.beginPath(); c.ellipse(m.x + r * 0.8, m.y + r * 0.4, r * 1.1, r * 0.5, 0, 0, 2 * Math.PI); c.fill();   // тень вправо-вниз
-      c.globalAlpha = 1; c.drawImage(ICO.atlas, m.idx * N, m.con * N, N, N, m.x - px / 2, m.y - px * 0.72, px, px); continue;
-    }
-    const wd = m.s * m.wk, P = m.prof, pts = []; let ip = 0;   // прежняя векторная гора (если нет атласа рельефа)
-    for (let i = 0; i < 25; i++) { pts.push([m.x + (-1 + i / 12) * wd / 2, m.y - m.s * P[i]]); if (P[i] > P[ip]) ip = i; }
-    for (let i = 23; i >= 1; i--) { const t = -1 + i / 12; pts.push([m.x + t * wd / 2, m.y + m.s * 0.07 * (1 - t * t)]); }
-    const poly = (a, col) => { c.beginPath(); c.moveTo(a[0][0], a[0][1]); for (let i = 1; i < a.length; i++) c.lineTo(a[i][0], a[i][1]); c.closePath(); c.fillStyle = col; c.fill(); };
-    poly(pts, m.dk);
-    const vx = pts[ip][0] + m.vx * wd, vmid = [(pts[ip][0] + vx) / 2 + m.vm * wd, m.y - m.s * m.vy];
-    poly(pts.slice(0, ip + 1).concat([vmid, [vx, m.y]]), m.lt);
-    if (m.snow) { const cap = pts.filter(p => p[1] < m.y - m.s * 0.72); if (cap.length >= 2) { c.globalAlpha = 0.85; poly([cap[0]].concat(cap, [cap[cap.length - 1]]), '#f2f0eb'); c.globalAlpha = 1; } }
-    c.beginPath(); c.moveTo(pts[1][0], pts[1][1]); for (let i = 2; i < 24; i++) c.lineTo(pts[i][0], pts[i][1]);
-    c.strokeStyle = 'rgba(70,48,32,.6)'; c.lineWidth = 0.9; c.stroke();
-  }
-  c.restore();
 }
 /* --- «Местность»: один вид на каждый уровень приближения. До GEO_T0 — только нарисованная подложка; с GEO_T1 — только спрайты рельефа и рощи
    на подложке без старых гор и деревьев; между ними — короткий переход: спрайты проявляются и чуть растут (0,9 → 1,0), подложка меняется одновременно --- */
@@ -427,7 +395,7 @@ function polBordersC(ctx, z, dpr, v, vx0, vy0, vx1, vy1) { viewLayer(POLB, (POLF
 // Y5: политическая — горы без белого: светотень в тоне заливки (серая копия ×0,8, умножение, 50 %)
 function polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {   // Y5: модель Афона в политической — под заливкой (закрашена, как земля), горы — светотенью поверх
   const u = geoU(z); if (u <= 0 || ICO.st !== 2 || TSP.st !== 2) return; const k = dpr * z;
-  ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.globalAlpha = Math.min(1, u * 8); modelsDraw(ctx, vx0, vy0, vx1, vy1); ctx.restore();
+  ctx.save(); ctx.setTransform(k, 0, 0, k, dpr * v.x, dpr * v.y); ctx.globalAlpha = 1; modelsDraw(ctx, vx0, vy0, vx1, vy1); ctx.restore();
 }
 // AD2: светотень гор в политической — готовые «серые» пиксели вместо фильтра grayscale/brightness и режима multiply при каждом кадре.
 // Умножение на серое g с прозрачностью a ≡ обычное наложение чёрного с прозрачностью a·(1 − g): g = яркость × 0,8, a = альфа спрайта × 0,5

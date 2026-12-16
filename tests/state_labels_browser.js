@@ -187,7 +187,74 @@ const server=http.createServer((req,res)=>{
       console.log('OK: title changes with territorial size, not zoom; full/short names restored');
       return out;
     });
+    const terrainResults=await page.evaluate(()=>{
+      const assert=(v,m)=>{if(!v)throw Error(m);};
+      const P=TCH.P, levels=TCH.LV, mode=2, cache=new Map();
+      const cv=document.createElement('canvas');cv.width=cv.height=P+2;
+      const x=cv.getContext('2d');x.fillStyle='#775533';x.fillRect(1,1,P,P);
+      const tile={cv,use:1};
+      cache.set('3:2:0:0',tile);
+      let src=tchTileSources(cache,P,levels,6,mode,1,1);
+      assert(src&&!src.exact&&src.tiles.length===1,'complete coarse fallback');
+      cache.clear();cache.set('12:2:0:0',tile);
+      assert(!tchTileSources(cache,P,levels,6,mode,0,0),'partial fine tiles accepted');
+      for(let a=0;a<2;a++)for(let b=0;b<2;b++)cache.set('12:2:'+a+':'+b,tile);
+      src=tchTileSources(cache,P,levels,6,mode,0,0);
+      assert(src&&src.tiles.length===4,'complete fine fallback missing');
+      cache.set('6:2:0:0',tile);
+      assert(tchTileSources(cache,P,levels,6,mode,0,0).exact,'exact tile not preferred');
+      assert(!tchTileSources(cache,P,levels,6,FSH,0,0),'wrong map mode used as fallback');
+      const target=document.createElement('canvas');target.width=target.height=P;
+      const c=target.getContext('2d');c.fillStyle='#00ff00';c.fillRect(0,0,P,P);
+      terrainLive(c,0,0,P/6,P/6,6,1,{x:0,y:0},{f:FSH,plan:[{cx:0,cy:0,L:6,tiles:[{L:6,x:0,y:0,e:tile}]}]});
+      let rgba=[...c.getImageData(128,128,1,1).data];
+      assert(rgba.join(',')==='119,85,51,255','terrain replacement not opaque '+rgba);
+      // The dry pass must not expose the clean background if a tile is pending.
+      const H={idx:{T:512},has:new Set(['0_0']),img:new Map([['0_0',{ok:false}]]),use:0};
+      assert(drawHiTiles(null,0,0,100,100,null,H)===false,'pending ground considered ready');
+      H.img.get('0_0').ok=true;
+      assert(drawHiTiles(null,0,0,100,100,null,H)===true,'loaded ground rejected');
+      return {coarse:true,partialRejected:true,exact:true,mode:true,opaque:true,groundGate:true};
+    });
+    console.log('TERRAIN CACHE '+JSON.stringify(terrainResults));
     assert.deepEqual(errors,[],'browser errors');
+    await page.close();
+    // Normal game startup (not __HEADLESS__): real assets, Worker and paintVector.
+    const live=await browser.newPage({viewport:{width:900,height:650},deviceScaleFactor:1});
+    const liveErrors=[];
+    live.on('pageerror',e=>liveErrors.push(String(e)));
+    await live.addInitScript(()=>{localStorage.setItem('poly_style','wc');localStorage.setItem('poly_clouds','off');localStorage.setItem('poly_waves','off');localStorage.setItem('poly_foam','off');});
+    await live.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'load'});
+    await live.waitForFunction(()=>titleReady(),{},{timeout:90000});
+    await live.evaluate(()=>{newGame();enterGame();});
+    await live.waitForFunction(()=>!!(PIX.ids&&PRE.imgOk&&TSP.st===2&&TCH.wst===2&&TCH.lsReady&&HIC.idx),{},{timeout:60000});
+    const liveSamples=[];
+    for(const mode of ['geo','pol']){
+      await live.evaluate(mode=>setMapMode(mode),mode);
+      for(const z of [2.4,2.8,4,6,9,4]){
+        const sample=await live.evaluate(z=>{
+          const v=UI.view,w=$('mapwrap'),p=MAPINFO.pos[RID('konst')]||[2357,1000];
+          v.z=z;v.x=w.clientWidth/2-p[0]*z;v.y=w.clientHeight/2-p[1]*z;
+          clampView();applyView();paintVector();
+          const X0=Math.max(0,-v.x/z),Y0=Math.max(0,-v.y/z),X1=Math.min(MAPINFO.W,(w.clientWidth-v.x)/z),Y1=Math.min(MAPINFO.H,(w.clientHeight-v.y)/z);
+          const plan=terrainPrepare(X0,Y0,X1,Y1,z,1);
+          const c=$('veccv'),x=c.getContext('2d');
+          return {mode:UI.mapMode,z,plan:!!plan,empty:TCH.empty,pixels:[...x.getImageData(c.width>>1,c.height>>1,1,1).data]};
+        },z);
+        assert.equal(sample.pixels[3],255,'transparent map frame');
+        liveSamples.push(sample);
+      }
+      // A settled camera must eventually reach the detailed sprite layer in
+      // both modes, rather than silently staying on the baked background.
+      await live.waitForFunction(()=>{
+        const v=UI.view,w=$('mapwrap'),z=v.z;
+        return !!terrainPrepare(Math.max(0,-v.x/z),Math.max(0,-v.y/z),Math.min(MAPINFO.W,(w.clientWidth-v.x)/z),Math.min(MAPINFO.H,(w.clientHeight-v.y)/z),z,1);
+      },{},{timeout:60000,polling:200});
+      await live.evaluate(()=>paintVector());
+    }
+    assert.deepEqual(liveErrors,[],'normal game browser errors');
+    console.log('LIVE TERRAIN '+JSON.stringify(liveSamples));
+    await live.close();
     for(const row of results) console.log('BROWSER LABEL SCENARIO '+JSON.stringify(row));
     console.log('OK: native browser canvas, actual capture, annexation, remnant, fragmentation, rename, restoration');
   } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}

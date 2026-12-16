@@ -1071,7 +1071,7 @@ function tintedTree(con, idx, tone) {
 // уникальные горы вблизи — поверх границ (G4); в политическом режиме — с тем же оттенком державы
 function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: только водопады (до значков поселений: город Эдесса — на террасе)
   const u = geoU(z); if (u <= 0 || TSP.st !== 2) return;
-  const k = dpr * z, a = Math.min(1, u * 8), pa = polA();
+  const k = dpr * z, a = 1, pa = polA();
   for (const m of TSP.lms) {
     if (m.model || !m.r || !!m.wf !== !!wf) continue;
     const r = m.r, w = m.w, h = w * r[3] / r[2], x0 = m.x - w / 2, y0 = m.y - h * m.an;
