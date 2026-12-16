@@ -123,8 +123,8 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
     createImageBitmap(atlas).then(bm => {
       const it = items.map(o => ({ x: o.x, y: o.y, w: o.w, set: o.set, v: o.v, tone: o.tone, c: o.c ? 1 : 0, kd: o.kd }));
       w.postMessage({ t: 'init', atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
-      TCH.w = w; TCH.wst = 2;
-    }).catch(() => { TCH.wst = -1; });
+      TCH.w = w; TCH.wst = 2; scheduleVector();
+    }).catch(() => { TCH.wst = -1; scheduleVector(); });
   } catch (e) { TCH.wst = -1; }
 }
 function tchSea() {   // маска моря (размытая) — в фоновый поток, как только готова; P3: мягкая маска суши (landsoft.png) — тоже
@@ -133,7 +133,7 @@ function tchSea() {   // маска моря (размытая) — в фоно�
   createImageBitmap(seaBlur()).then(bm => TCH.w.postMessage({ t: 'sea', sea: bm, k: seaBlur().width / MAPINFO.W }, [bm])).catch(() => {});
 }
 function tchPump() {   // очередь заказов: не больше 4 новых за кадр, в работе — не больше 12
-  if (TCH.wst !== 2) return; let n = 0;
+  if (TCH.wst !== 2 || !TCH.lsReady) return; let n = 0;
   TCH.q.sort((a, b) => a[0] - b[0]);
   while (TCH.q.length && n < 4 && TCH.pend.size < 12) { const [, L, f, cx, cy, key] = TCH.q.shift(); if (TCH.m.has(key) || TCH.pend.has(key)) continue; TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L, f, cx, cy, P: TCH.P }); n++; }
 }

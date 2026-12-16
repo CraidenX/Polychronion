@@ -218,6 +218,43 @@ const server=http.createServer((req,res)=>{
     });
     console.log('TERRAIN CACHE '+JSON.stringify(terrainResults));
     assert.deepEqual(errors,[],'browser errors');
+    await page.close();
+    // Normal game startup (not __HEADLESS__): real assets, Worker and paintVector.
+    const live=await browser.newPage({viewport:{width:900,height:650},deviceScaleFactor:1});
+    const liveErrors=[];
+    live.on('pageerror',e=>liveErrors.push(String(e)));
+    await live.addInitScript(()=>{localStorage.setItem('poly_style','wc');localStorage.setItem('poly_clouds','off');localStorage.setItem('poly_waves','off');localStorage.setItem('poly_foam','off');});
+    await live.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'load'});
+    await live.waitForFunction(()=>titleReady(),{},{timeout:90000});
+    await live.evaluate(()=>{newGame();enterGame();});
+    await live.waitForFunction(()=>!!(PIX.ids&&PRE.imgOk&&TSP.st===2&&TCH.wst===2&&TCH.lsReady&&HIC.idx),{},{timeout:60000});
+    const liveSamples=[];
+    for(const mode of ['geo','pol']){
+      await live.evaluate(mode=>setMapMode(mode),mode);
+      for(const z of [2.4,2.8,4,6,9,4]){
+        const sample=await live.evaluate(z=>{
+          const v=UI.view,w=$('mapwrap'),p=MAPINFO.pos[RID('konst')]||[2357,1000];
+          v.z=z;v.x=w.clientWidth/2-p[0]*z;v.y=w.clientHeight/2-p[1]*z;
+          clampView();applyView();paintVector();
+          const X0=Math.max(0,-v.x/z),Y0=Math.max(0,-v.y/z),X1=Math.min(MAPINFO.W,(w.clientWidth-v.x)/z),Y1=Math.min(MAPINFO.H,(w.clientHeight-v.y)/z);
+          const plan=terrainPrepare(X0,Y0,X1,Y1,z,1);
+          const c=$('veccv'),x=c.getContext('2d');
+          return {mode:UI.mapMode,z,plan:!!plan,empty:TCH.empty,pixels:[...x.getImageData(c.width>>1,c.height>>1,1,1).data]};
+        },z);
+        assert.equal(sample.pixels[3],255,'transparent map frame');
+        liveSamples.push(sample);
+      }
+      // A settled camera must eventually reach the detailed sprite layer in
+      // both modes, rather than silently staying on the baked background.
+      await live.waitForFunction(()=>{
+        const v=UI.view,w=$('mapwrap'),z=v.z;
+        return !!terrainPrepare(Math.max(0,-v.x/z),Math.max(0,-v.y/z),Math.min(MAPINFO.W,(w.clientWidth-v.x)/z),Math.min(MAPINFO.H,(w.clientHeight-v.y)/z),z,1);
+      },{},{timeout:60000,polling:200});
+      await live.evaluate(()=>paintVector());
+    }
+    assert.deepEqual(liveErrors,[],'normal game browser errors');
+    console.log('LIVE TERRAIN '+JSON.stringify(liveSamples));
+    await live.close();
     for(const row of results) console.log('BROWSER LABEL SCENARIO '+JSON.stringify(row));
     console.log('OK: native browser canvas, actual capture, annexation, remnant, fragmentation, rename, restoration');
   } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
