@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Polychronion · Terrain 2D Lab v0.6.1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#211e18;color:#eee4ca;font:15px system-ui,sans-serif}main{max-width:1450px;margin:auto;padding:20px}h1{font:30px Georgia,serif;margin:0 0 8px}p{color:#c9bda1;margin:8px 0 16px}button,select{background:#40392c;color:#eee4ca;border:1px solid #827253;border-radius:5px;padding:8px 12px;font:inherit;cursor:pointer}button.active{background:#a78a4e;color:#17140e}button:disabled,input:disabled{opacity:.5;cursor:wait}.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}.tools label{display:flex;gap:7px;align-items:center}input[type=range]{accent-color:#c5a263;width:130px}canvas{display:block;width:100%;height:auto;background:#102e47;border:1px solid #827253}small{color:#c9bda1}#status{min-height:1.5em}fieldset{border:1px solid #655b46;display:flex;flex-wrap:wrap;gap:12px;margin:12px 0;padding:10px}legend{color:#cbb587}
+canvas{cursor:grab;touch-action:none;user-select:none}canvas.dragging{cursor:grabbing}.zoomtools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.zoomtools button{min-width:40px}.zoomtools output{min-width:58px;font-variant-numeric:tabular-nums;color:#e5ca86}.zoomtools input{width:180px}.zoomtools small{flex:1;min-width:220px}#screen:focus-visible{outline:2px solid #e5ca86}#mapstage:fullscreen{background:#211e18;display:flex;flex-direction:column;justify-content:center;padding:8px}#mapstage:fullscreen canvas{width:auto;height:auto;max-height:calc(100vh - 82px);max-width:100%;margin:auto}
+#mapstage{display:flex;flex-direction:column;align-items:center}#viewport{position:relative;width:100%;aspect-ratio:20/17;overflow:hidden;outline:1px solid #827253}#viewport canvas,#mapstage:fullscreen #viewport canvas{position:absolute;inset:0;width:100%;height:100%;max-height:none;max-width:none;background:transparent;border:0}#waves,#front,#divider{pointer-events:none}#divider{position:absolute;top:0;bottom:0;border-left:2px solid #ffe4a8}#mapstage:fullscreen #viewport{width:min(100%,calc((100vh - 145px)*1.17647));flex-shrink:1;min-height:0}#mapstage:fullscreen{overflow:auto}#mapstage .tools,.zoomtools{width:100%;margin:5px 0;gap:8px}#mapstage input[type=range]{width:105px}output{color:#e5ca86;min-width:42px;font-variant-numeric:tabular-nums}#mapstage [hidden]{display:none}#mapstage button:disabled,input:disabled{cursor:default}#status{margin:4px 0}main{max-width:1260px}#mapstage button,#mapstage select{padding:6px 9px}#mapstage .tools label{gap:4px}#mapstage:fullscreen .tools,#mapstage:fullscreen .zoomtools{justify-content:center}
+</style></head><body><main>
+<h1>Polychronion · Terrain 2D Lab v0.6.1</h1>
+<p id="status" role="status">Загрузка карты и акварельной воды…</p>
+<section id="mapstage">
+<div class="tools"><label>Рельеф <select id="terrainMode" disabled><option value="procedural">Хребты v0.6.1</option><option value="classic">Спрайты v0.5.1</option><option value="height">Карта высот</option></select></label>
+<label>Выраженность <input id="volume" type="range" min="10" max="100" value="94" disabled></label>
+<label><input id="sites" type="checkbox"> Зоны застройки</label><button id="rebuild" disabled>Новый вариант</button><small id="generation" role="status">Загрузка высот…</small></div>
+<div class="tools"><button data-mode="new" class="active">Волны</button><button data-mode="old">Без волн</button><button data-mode="split">Сравнить волны</button><label id="boundary" hidden>Слева без волн <input id="split" type="range" min="0" max="100" value="50"> справа с волнами</label>
+<select id="view" aria-label="Участок"><option value="apennine">Апеннины · 6×</option><option value="etnaHD">Этна · 8×</option><option value="calabria">Калабрия · 6×</option><option value="all">Вся область · 1×</option><option value="shore">Побережье Сицилии · 3×</option><option value="strait">Мессинский пролив · 8×</option><option value="gulf">Неаполитанский залив · 12×</option><option value="island">Стромболи · 16×</option></select>
+<button id="minus" aria-label="Отдалить">−</button><input id="zoom" type="range" min="0" max="4" step=".025" value="3" aria-label="Масштаб"><button id="plus" aria-label="Приблизить">+</button><output id="zoomvalue">8×</output><button id="resetzoom">Сбросить вид</button><button id="fullscreen">На весь экран</button></div>
+<div class="tools"><label><input id="flash" type="checkbox" checked disabled> Всплески вдали</label><button id="pause" disabled>Пауза</button><select id="seaState" aria-label="Волнение" disabled><option value="calm">Штиль</option><option value="normal" selected>Умеренное волнение</option><option value="strong">Сильное волнение</option><option value="custom" disabled>Свои настройки</option></select>
+<label>Скорость <input id="speed" type="range" min="10" max="200" value="100" disabled><output id="speedValue">100%</output></label>
+<label>Волны <input id="energy" type="range" min="0" max="200" value="100" disabled><output id="energyValue">100%</output></label>
+<label>Прибой <input id="surf" type="range" min="0" max="200" value="77" disabled><output id="surfValue">77%</output></label></div>
+<div id="viewport"><canvas id="screen" width="1600" height="1360" tabindex="0" aria-label="Карта. Колесико меняет масштаб, перетаскивание и стрелки перемещают камеру"></canvas><canvas id="waves" width="1200" height="1020" aria-hidden="true" hidden></canvas><canvas id="front" width="1600" height="1360" aria-hidden="true"></canvas><div id="divider" hidden></div></div>
+<small id="resolution"></small></section>
+<p>Колесико приближает к курсору. Перетаскивание перемещает карту. Золотая заливка показывает участки застройки, пунктир обозначает резерв вокруг поселений. Новый вариант меняет мелкие гребни и долины. Основные массивы сохраняют свое положение. На карте высот светлые участки выше темных. Всплески видны у побережья на общем плане. С 3,5× до 6,5× они плавно переходят в ближний прибой.</p>
+</main><script>
+'use strict';
+const MW=5298,MH=2899,T=512,S=2, B={x:200,y:900,w:800,h:680};
+const V={apennine:[405,956,800/6],shore:[325,1320,800/3],strait:[485,1339,100,85],gulf:[353,1009,800/12],island:[488.5,1282.25,50],vesuviusHD:[352.6,984.2,100,85],etnaHD:[428.3,1399.2,100,85],apenninesHD:[380,940,100,85],messinaHD:[455,1325,100,85],all:[200,900,800,680],naples:[245,925,350,297.5],calabria:[539,1197,800/6],etna:[330,1320,300,255]};
+const baseURL=location.protocol==='file:'?'https://craidenx.github.io/Polychronion/':new URL('./',location.href).href;
+const defaults=Object.fromEntries(['hd','water','grain','relief','pigment','materials','shade','strength'].map(id=>[id,{checked:true,value:'85'}]));
+const get=id=>defaults[id]||document.getElementById(id),screen=get('screen'),ctx=screen.getContext('2d');
+const make=(w=B.w*S,h=B.h*S)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const old=make(),fresh=make(),pig=make(),grain=make(),shade=make(),land=make(),relief=make(),water=make(),materials=make(),mountMask=make(),waterMask=make();
+const X=c=>c.getContext('2d');let mode='new',ready=false;
+function load(path){return new Promise((ok,no)=>{const im=new Image();if(location.protocol==='file:')im.crossOrigin='anonymous';im.onload=()=>ok(im);im.onerror=()=>no(new Error(path));im.src=new URL(path,baseURL).href})}
+const ART_ROOT=location.protocol==='file:'?'https://raw.githubusercontent.com/CraidenX/Polychronion/experiment/terrain-2d-italy/terrain-lab-v4-assets/':new URL('terrain-lab-v4-assets/',location.href).href;
+function loadArt(path){return new Promise((ok,no)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>ok(im);im.onerror=()=>no(Error(path));im.src=new URL(path,ART_ROOT).href})}
+function data(path){return fetch(new URL(path,baseURL)).then(r=>{if(!r.ok)throw Error(path);return r.json()})}
+function crop(c,im){X(c).drawImage(im,B.x*im.width/MW,B.y*im.height/MH,B.w*im.width/MW,B.h*im.height/MH,0,0,c.width,c.height)}
+function world(c){const x=X(c);x.setTransform(S,0,0,S,-B.x*S,-B.y*S);return x}
+function mask(c,m){const x=X(c);x.save();x.setTransform(1,0,0,1,0,0);x.globalCompositeOperation='destination-in';x.drawImage(m,0,0);x.restore()}
+function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
+function blot(x,px,py,rx,ry,col,alpha){x.save();x.translate(px,py);x.scale(rx,ry);let g=x.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba('+col+','+alpha+')');g.addColorStop(.4,'rgba('+col+','+(alpha*.55)+')');g.addColorStop(1,'rgba('+col+',0)');x.fillStyle=g;x.fillRect(-1,-1,2,2);x.restore()}
+
+/* v0.3: viewport-resolution terrain. The far view remains v0.2.1.
+   The clean map is underneath live, native atlas sprites; no second baked mountain layer. */
+const HD={ready:false,failed:false,tiles:null,base:null,atlas:null,sprites:[],cache:new Map(),bytes:0,materials:[],masks:[],sea:null,wet:null,foots:null,vol:null,frame:null,layer:null,stats:{visible:0}};
+const HD_START=3.5,HD_FULL=6.5;
+const ART={ready:false,failed:false,tiles:[],sources:[],seaTex:null,seaMap:null,shallow:null,inland:null};
+// The map stays on its own canvas. The GPU receives one fixed coastal field.
+const vertexSource=`#version 300 es
+out vec2 uv;
+void main(){
+ vec2 q=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+ uv=vec2(q.x,1.-q.y);gl_Position=vec4(2.*q-1.,0.,1.);
+}`;
+const fragmentSource=`#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 color;
+uniform sampler2D field;
+uniform vec4 view;
+uniform vec4 motion;
+uniform float time;
+float hash(vec2 p){
+ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 p){
+ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+// Overview surf. Each overlapping shore patch has its own impact clock.
+// Timing follows the original 1.3 s approach, 0.6 s flash, 2.6 s foam tail.
+float overview(vec2 p,float d,float t,float z,float exposure){
+ if(d>5.6)return 0.;
+ vec2 grid=p/14.;
+ float best=0.;
+ for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+  vec2 id=floor(grid)+vec2(float(i),float(j));
+  float seed=hash(id+17.3);
+  float tau=mod(t+seed*9.,5.4+4.1*hash(id+5.7))-1.3;
+  if(tau>2.6)continue;
+  vec2 offset=(grid-id)*vec2(1.,1.05);
+  float envelope=1.-smoothstep(.13,.88,length(offset));
+  float u=clamp(-tau/1.3,0.,1.);
+  float approach=(1.-smoothstep(.45,1.,u))*(1.-smoothstep(-.2,.12,tau));
+  float flash=smoothstep(-.065,.07,tau)*(1.-smoothstep(.07,.6,tau));
+  float tail=smoothstep(0.,.17,tau)*(1.-smoothstep(.15,2.6,tau));
+  float width=.65+1.05/z;
+  float crest=(d-(.54+2.35*u*u))/width;
+  float foamD=(d-(.62+.42*max(tau,0.)))/(width*1.35);
+  float pulse=(.27*approach+.91*flash)*exp(-crest*crest)+.46*tail*exp(-foamD*foamD);
+  best=max(best,envelope*pulse);
+ }
+ return best*(.69+.31*exposure)*(.66+.46*noise(p*.55))*(1.-smoothstep(4.,5.6,d));
+}
+void main(){
+ vec2 p=view.xy+uv*view.zw;
+ vec2 m=p/vec2(800.,680.);
+ vec3 coast=texture(field,m).rgb;
+ float wet=smoothstep(.48,.97,coast.g);
+ if(wet<.001){color=vec4(0.);return;}
+ float d=coast.r*30.,t=time,amp=motion.x,surf=motion.y;
+ float z=800./view.z,detail=smoothstep(3.,10.,z);
+ float burst=0.;
+ if(motion.w>0. && surf>0.)burst=motion.w*min(1.3,surf*1.28)*overview(p,d,t,z,coast.b);
+ const vec3 whiteWater=vec3(.92,.98,.95);
+ if(motion.z<=0.){color=vec4(whiteWater,wet*min(.86,burst));return;}
+ float openWater=mix(.28,1.,coast.b)*(.38+.62*smoothstep(.3,7.,d));
+ float warp=noise(p*.46+vec2(.055*t,-.11*t));
+ float grain=noise(p*vec2(1.7,3.8)+vec2(-.18*t,.28*t));
+ float bend=noise(p*.135+vec2(-.031*t,.05*t));
+ float eddy=noise(p*vec2(.31,.76)+vec2(.044*t,-.09*t));
+ float body=sin(dot(p,vec2(.68,2.1))-1.43*t+3.4*warp+8.*bend);
+ float crossWave=sin(dot(p,vec2(-1.38,3.77))-1.91*t+3.5*eddy-5.*bend);
+ float fine=sin(dot(p,vec2(1.9,8.4))-2.63*t+4.5*warp+1.2*grain+6.2*eddy);
+ float h=.49*body+.32*crossWave+.19*fine*detail;
+ float light=smoothstep(.44,.9,h+.19*(grain-.5));
+ float streak=detail*smoothstep(.6,.95,fine)*smoothstep(.48,.78,grain)*smoothstep(.03,.61,h);
+ float grouping=noise(p*.19+vec2(.04*t,.03*t));
+ float shine=(.065*max(h,0.)+.19*light+.19*streak)*(.15+1.35*smoothstep(.22,.85,grouping));
+ float shadow=.15*max(-h,0.);
+ // Positive phase speed in the distance coordinate moves crests toward d=0.
+ float phase=d*2.85+t*1.95+2.3*warp+.62*grain+1.65*bend;
+ float swell=.5+.5*cos(phase);
+ float lip=smoothstep(.74,.99,swell);
+ float lace=smoothstep(.24,.8,grain+.25*warp-.13);
+ float breaker=(1.-smoothstep(.65,4.7,d))*lip*(.20+.68*lace);
+ float wash=(1.-smoothstep(.1,1.34,d))*(.15+.34*swell)*(.38+.8*grain);
+ float foam=surf*(breaker+wash)*(.52+.56*grouping)*mix(.62,1.,coast.b);
+ foam+=.25*max(amp-1.,0.)*light*lace*openWater;
+ float sun=shine*amp*openWater,shade=shadow*amp*openWater;
+ float a=sun+shade+foam;
+ vec3 rgb=(sun*vec3(.65,.89,.92)+shade*vec3(.015,.092,.17)+foam*vec3(.89,.97,.92))/max(a,.0001);
+ float base=motion.z*min(a,.83);
+ if(burst>0.){
+  burst=min(.86,burst);float total=base+(1.-base)*burst;
+  rgb=mix(rgb,whiteWater,burst/max(total,.0001));
+  base=min(.86,total);
+ }
+ color=vec4(rgb,wet*base);
+}`;
+const waveCanvas=get('waves'),front=get('front'),fx=X(front);
+let gpu=null,elapsed=0,lastTick=null,loop=0,paused=!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function coastField(d,sd,w,h){
+ const pixels=new Uint8Array(w*h*4);
+ // Eight radial probes approximate exposure to open water around bays and straits.
+ const rays=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const p=y*w+x,k=4*p;if(!sd[k+3])continue;
+  let exposure=0;
+  if(d[p]>42)exposure=8;
+  else for(const [u,v] of rays){
+   let span=0;
+   for(const r of [5,13,24,42]){
+    const xx=Math.round(x+u*r),yy=Math.round(y+v*r);
+    if(xx<0||xx>=w||yy<0||yy>=h){span=1;break}
+    if(d[yy*w+xx]<.5)break;
+    span+=.25;
+   }
+   exposure+=span;
+  }
+  pixels[k]=Math.round(255*d[p]/60);pixels[k+1]=sd[k+3];pixels[k+2]=Math.round(255*exposure/8);pixels[k+3]=255;
+ }
+ return pixels;
+}
+function buildGPU(){
+ const gl=waveCanvas.getContext('webgl2',{alpha:true,premultipliedAlpha:false,antialias:false,depth:false,stencil:false});
+ if(!gl)throw Error('WebGL 2 недоступен');
+ const program=gl.createProgram();
+ for(const [type,src] of [[gl.VERTEX_SHADER,vertexSource],[gl.FRAGMENT_SHADER,fragmentSource]]){
+  const shader=gl.createShader(type);gl.shaderSource(shader,src);gl.compileShader(shader);
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+  gl.attachShader(program,shader);gl.deleteShader(shader);
+ }
+ gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ gl.useProgram(program);gl.viewport(0,0,waveCanvas.width,waveCanvas.height);
+ gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+ for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE);
+ for(const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,key,gl.LINEAR);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,HD.sea.width,HD.sea.height,0,gl.RGBA,gl.UNSIGNED_BYTE,ART.field);
+ if(gl.getError()!==gl.NO_ERROR)throw Error('Ошибка текстуры побережья');
+ const loc=name=>gl.getUniformLocation(program,name);
+ gl.uniform1i(loc('field'),0);
+ return {gl,view:loc('view'),motion:loc('motion'),time:loc('time')};
+}
+function activateWaves(){
+ try{gpu=buildGPU();get('status').textContent='Акварель v0.4 · прибой v0.5.1 · WebGL 2'}
+ catch(e){gpu=null;get('status').textContent='Статичная вода v0.4. '+e.message;console.warn(e)}
+ for(const id of ['flash','pause','seaState','speed','energy','surf','split'])get(id).disabled=!gpu;
+ queueRender();
+}
+waveCanvas.addEventListener('webglcontextlost',e=>{e.preventDefault();gpu=null;get('status').textContent='WebGL временно недоступен. Вода остановлена.';syncWave()});
+waveCanvas.addEventListener('webglcontextrestored',()=>{if(ART.ready)activateWaves()});
+function farWeight(){return get('flash').checked?1-hdWeight():0}
+function paintWaves(){
+ const {gl,view,motion,time}=gpu;
+ gl.uniform4f(view,camera.x-B.x,camera.y-B.y,camera.w,camera.h);
+ gl.uniform4f(motion,+get('energy').value/100,+get('surf').value/100,hdWeight(),farWeight());
+ gl.uniform1f(time,elapsed);gl.drawArrays(gl.TRIANGLES,0,3);
+}
+function moving(){return !!gpu&&!document.hidden&&mode!=='old'&&(hdWeight()>0||farWeight()>0)&&(mode!=='split'||+get('split').value<100)}
+function tick(now){
+ loop=0;if(!moving()||paused)return;
+ if(lastTick===null)lastTick=now;
+ if(now-lastTick>=1000/40){elapsed+=Math.min(.1,(now-lastTick)*.001)*Number(get('speed').value)/100;lastTick=now;paintWaves()}
+ loop=requestAnimationFrame(tick);
+}
+function syncWave(){
+ const split=mode==='split',cut=Number(get('split').value);
+ get('divider').hidden=!split;get('divider').style.left=cut+'%';
+ get('boundary').hidden=!split;
+ waveCanvas.style.clipPath=split?'inset(0 0 0 '+cut+'%)':'none';
+ waveCanvas.hidden=!moving();
+ get('pause').textContent=paused?'Продолжить':'Пауза';
+ if(!moving()||paused){if(loop)cancelAnimationFrame(loop);loop=0;lastTick=null}
+ if(moving()){paintWaves();if(!paused&&!loop)loop=requestAnimationFrame(tick)}
+}
+get('flash').onchange=()=>{refreshZoom();syncWave()};
+get('pause').onclick=()=>{paused=!paused;refreshZoom();syncWave()};
+document.addEventListener('visibilitychange',syncWave);
+const weather={calm:[55,22,12],normal:[100,100,77],strong:[135,187,152]};
+function updateValues(){
+ for(const id of ['speed','energy','surf'])get(id+'Value').textContent=get(id).value+'%';
+ refreshZoom();
+ syncWave();
+}
+get('seaState').onchange=()=>{
+ const preset=weather[get('seaState').value];if(!preset)return;
+ ['speed','energy','surf'].forEach((id,i)=>get(id).value=preset[i]);updateValues();
+};
+for(const id of ['speed','energy','surf'])get(id).oninput=()=>{get('seaState').value='custom';updateValues()};
+
+function mirroredTile(img){
+ // Reflect only at seams; the repeated texture has continuous edges, no visible rectangular joints.
+ const c=make(img.width*2,img.height*2),x=X(c),w=img.width,h=img.height;
+ for(let j=0;j<2;j++)for(let i=0;i<2;i++){x.save();x.translate(i?2*w:0,j?2*h:0);x.scale(i?-1:1,j?-1:1);x.drawImage(img,0,0);x.restore()}
+ return c;
+}
+function seaDepthMasks(){
+ // Chamfer distance in map pixels, purely derived from the existing sea silhouette.
+ // Never fabricate coastline geometry or paint on land. Not bathymetric measurements.
+ const w=HD.sea.width,h=HD.sea.height,sd=X(HD.sea).getImageData(0,0,w,h).data,d=new Float32Array(w*h),limit=60;
+ for(let p=0;p<d.length;p++)d[p]=sd[p*4+3]<128?0:limit;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const p=y*w+x;let a=d[p];
+  if(x)a=Math.min(a,d[p-1]+1);if(y){a=Math.min(a,d[p-w]+1);if(x)a=Math.min(a,d[p-w-1]+1.4142);if(x+1<w)a=Math.min(a,d[p-w+1]+1.4142)}d[p]=a;
+ }
+ for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+  const p=y*w+x;let a=d[p];
+  if(x+1<w)a=Math.min(a,d[p+1]+1);if(y+1<h){a=Math.min(a,d[p+w]+1);if(x)a=Math.min(a,d[p+w-1]+1.4142);if(x+1<w)a=Math.min(a,d[p+w+1]+1.4142)}d[p]=a;
+ }
+ ART.field=coastField(d,sd,w,h);
+ ART.seaMap=make();ART.shallow=make();ART.inland=make();
+ const cx=X(ART.seaMap),sx=X(ART.shallow),ci=cx.createImageData(w,h),si=sx.createImageData(w,h);
+ const smooth=(x)=>{x=clamp(x,0,1);return x*x*(3-2*x)};
+ const wash=periodic(417,37),rip=periodic(914,109);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const p=y*w+x,k=p*4,alpha=sd[k+3];if(!alpha)continue;
+  const n=wash(x/w,y/h),r=rip(x/w,y/h),dist=d[p]/S;
+  const near=1-smooth((dist+n*1.2)/12),rim=Math.exp(-((dist-1.1-r*.32)**2)/.39);
+  // Prussian blue offshore; cyan pigments have an irregular soft edge close to coast.
+  ci.data[k]=22+near*27+n*7;ci.data[k+1]=74+near*72+n*12;ci.data[k+2]=112+near*46+n*13;ci.data[k+3]=alpha;
+  si.data[k]=91+rim*69;si.data[k+1]=173+rim*37;si.data[k+2]=176+rim*31;si.data[k+3]=alpha*clamp(near*.22+rim*.36,0,.60);
+ }
+ cx.putImageData(ci,0,0);sx.putImageData(si,0,0);
+ const ix=X(ART.inland);ix.drawImage(HD.wet,0,0);ix.globalCompositeOperation='destination-out';ix.drawImage(HD.sea,0,0);ix.globalCompositeOperation='source-over';
+}
+async function prepareArt(){
+ const sea=await loadArt('water.webp');
+ ART.seaTex=mirroredTile(sea);seaDepthMasks();ART.ready=true;activateWaves();
+}
+function drawArtWater(out,a){
+ // The original bathymetric-looking colors remain as a base; artistic depth wash and visible paint texture above.
+ applyLayer(out,ART.seaMap,'source-over',a*.64);
+ hdPattern(out,ART.seaTex,HD.sea,95,'source-over',a*.45);
+ hdPattern(out,ART.seaTex,HD.sea,39,'soft-light',a*.67);
+ applyLayer(out,ART.shallow,'source-over',a*.88);
+ // Inland water is treated gently so rivers neither widen nor acquire bright artificial coastlines.
+ hdPattern(out,ART.seaTex,ART.inland,27,'soft-light',a*.48);
+}
+
+function hdWeight(){if(!HD.ready||!get('hd').checked)return 0;const t=clamp((zoomLevel()-HD_START)/(HD_FULL-HD_START),0,1);return t*t*(3-2*t)}
+function identity(c){const x=X(c);x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.globalCompositeOperation='source-over';x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';return x}
+function blank(c){const x=identity(c);x.clearRect(0,0,c.width,c.height);return x}
+function project(c,x){x.drawImage(c,(camera.x-B.x)*S,(camera.y-B.y)*S,camera.w*S,camera.h*S,0,0,screen.width,screen.height)}
+function cameraTransform(x){const k=screen.width/camera.w;x.setTransform(k,0,0,k,-camera.x*k,-camera.y*k)}
+function applyLayer(x,c,blend='source-over',alpha=1){x.save();x.globalCompositeOperation=blend;x.globalAlpha=alpha;project(c,x);x.restore()}
+function hdPattern(out,tex,maskCanvas,period,blend,alpha){
+ if(!alpha)return;
+ const x=blank(HD.layer);cameraTransform(x);
+ const p=x.createPattern(tex,'repeat');if(!p)return;
+ p.setTransform(new DOMMatrix().scale(period/tex.width,period/tex.height));x.fillStyle=p;x.fillRect(camera.x,camera.y,camera.w,camera.h);
+ identity(HD.layer).globalCompositeOperation='destination-in';project(maskCanvas,x);identity(HD.layer);
+ out.save();out.globalCompositeOperation=blend;out.globalAlpha=alpha;out.drawImage(HD.layer,0,0);out.restore();
+}
+function hdSpriteEntry(terrain,set,v,px,py,w,coast,tone,depth,landmark=false,anchorOverride){
+ const m=terrain.sets[set],r=m?.r?.[v];if(!r||m.src==='wf'||!w||!['mountain','hill','impass','pass','rock','tree','forest','landmark','other'].includes(m.kind))return;
+ const [sx,sy,sw,sh]=r;if(sx<0||sy<0||sw<=0||sh<=0||sx+sw>HD.atlas.width||sy+sh>HD.atlas.height)return;
+ const h=w*sh/sw,an=anchorOverride??m.anchor??.7,x0=px-w/2,y0=py-h*an;
+ if(x0>B.x+B.w||x0+w<B.x||y0>B.y+B.h||y0+h<B.y)return;
+ return {set,v,x:px,y:py,w,h,x0,y0,an,r,m,coast:!!coast,landmark,tone:Number.isFinite(tone)?tone:-1,depth:Math.max(0,Math.min(3,Number(depth)||0)),col:terrain.tones?.[tone]};
+}
+function cachedAtlas(s){
+ const key=s.set+':'+s.v+':'+s.tone+':'+s.depth;
+ if(HD.cache.has(key)){const c=HD.cache.get(key);HD.cache.delete(key);HD.cache.set(key,c);return c}
+ const [sx,sy,sw,sh]=s.r,c=make(sw,sh),x=c.getContext('2d',{willReadFrequently:true});x.drawImage(HD.atlas,sx,sy,sw,sh,0,0,sw,sh);
+ const {m,an,tone,depth}=s,col=s.col||(m.rel?[.6,.56,.36]:null);
+ if(col||tone===15||depth||m.sat!=null){
+  const im=x.getImageData(0,0,sw,sh),d=im.data,cl=col?col[0]*.3+col[1]*.59+col[2]*.11+.0001:1;
+  for(let yy=0;yy<sh;yy++){
+   const t=clamp(((yy+.5)/sh-.15)/Math.max(.2,an-.15),0,1),tb=m.tint||[.15,.6],w0=tb[0]+(tb[1]-tb[0])*t*t*(3-2*t);
+   for(let xx=0;xx<sw;xx++){
+    const o=(yy*sw+xx)*4;if(!d[o+3])continue;
+    let r=d[o]/255,g=d[o+1]/255,b=d[o+2]/255,l=r*.3+g*.59+b*.11;
+    if(m.rel&&col&&tone!==15){const k=1+(r-.5)*m.rel,q=(g-.5)*2;r=col[0]*k*(1+.22*q);g=col[1]*k*(1+.30*q);b=col[2]*k*(1+.16*q)}
+    else if(tone===15){r=r*.3+.7*(l*1.07+15/255);g=g*.3+.7*(l*.95+8/255);b=b*.3+.7*l*.76}
+    else{
+     const sat=m.sat??1;r=l+(r-l)*sat;g=l+(g-l)*sat;b=l+(b-l)*sat;
+     if(col){l=r*.3+g*.59+b*.11;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),white=clamp((l-.74)/.14,0,1)*clamp(1-(mx-mn)/(mx+.0001)/.25,0,1),w=w0*(1-white),k=l/cl;r=r*(1-w)+Math.min(1,col[0]*k)*w;g=g*(1-w)+Math.min(1,col[1]*k)*w;b=b*(1-w)+Math.min(1,col[2]*k)*w}
+    }
+    const darkness=1-depth*.09;d[o]=r*255*darkness;d[o+1]=g*255*darkness;d[o+2]=b*255*darkness;
+   }
+  }
+  x.putImageData(im,0,0);
+ }
+ HD.cache.set(key,c);HD.bytes+=sw*sh*4;
+ while(HD.bytes>48*1024*1024&&HD.cache.size>1){const first=HD.cache.keys().next().value,ev=HD.cache.get(first);HD.bytes-=ev.width*ev.height*4;HD.cache.delete(first)}
+ return c;
+}
+// Retain atlas silhouettes; only the coastal foot is softly clipped by the actual sea mask.
+function drawAtlasSprite(x,s,c=cachedAtlas(s)){
+ const {x0,y0,w,h}=s;
+ if(!s.coast&&!s.landmark){x.drawImage(c,x0,y0,w,h);return}
+ const {width:tw,height:th}=c,tmp=HD.coastSprite,cm=HD.coastMask;
+ if(tmp.width!==tw||tmp.height!==th){tmp.width=cm.width=tw;tmp.height=cm.height=th}
+ const tx=blank(tmp),mx=blank(cm);tx.drawImage(c,0,0);
+ mx.drawImage(HD.seaImage,x0*HD.seaImage.width/MW,y0*HD.seaImage.height/MH,w*HD.seaImage.width/MW,h*HD.seaImage.height/MH,0,0,tw,th);
+ const gr=mx.createLinearGradient(0,th*(s.landmark?.40:.62),0,th*(s.landmark?.55:.80));
+ gr.addColorStop(0,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(0,0,0,1)');mx.globalCompositeOperation='destination-in';mx.fillStyle=gr;mx.fillRect(0,0,tw,th);
+ tx.globalCompositeOperation='destination-out';tx.drawImage(cm,0,0);tx.globalCompositeOperation='source-over';
+ x.drawImage(tmp,x0,y0,w,h);
+}
+// One continuous terrain surface in map coordinates. All relief units are relative.
+function landscape(input){
+ const {raw,mask,w,h,scale,seed}=input,W=w*2,H=h*2,N=W*H;
+ const sat=x=>Math.min(1,Math.max(0,x)),smooth=x=>{x=sat(x);return x*x*(3-2*x)};
+ const grid=new Float32Array(65536);
+ let state=seed;
+ for(let i=0;i<grid.length;i++){state=(Math.imul(state,1664525)+1013904223)>>>0;grid[i]=state/2147483648-1}
+ function noise(x,y){
+  let i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;u*=u*(3-2*u);v*=v*(3-2*v);
+  const a=(j&255)<<8,b=((j+1)&255)<<8,k=i&255,l=(i+1)&255;
+  return (grid[a+k]*(1-u)+grid[a+l]*u)*(1-v)+(grid[b+k]*(1-u)+grid[b+l]*u)*v;
+ }
+ function sample(a,x,y,width,height){
+  x=Math.max(0,Math.min(width-1.001,x));y=Math.max(0,Math.min(height-1.001,y));
+  const i=x|0,j=y|0,k=j*width+i,u=x-i,v=y-j;
+  return (a[k]*(1-u)+a[k+1]*u)*(1-v)+(a[k+width]*(1-u)+a[k+width+1]*u)*v;
+ }
+ function blur(a,r){
+  const b=new Float32Array(N),n=2*r+1;
+  for(let y=0;y<H;y++){
+   let k=y*W,sum=0;for(let i=-r;i<=r;i++)sum+=a[k+Math.max(i,0)];
+   for(let x=0;x<W;x++){b[k+x]=sum/n;sum+=a[k+Math.min(W-1,x+r+1)]-a[k+Math.max(0,x-r)]}
+  }
+  for(let x=0;x<W;x++){
+   let sum=0;for(let i=-r;i<=r;i++)sum+=b[x+Math.max(i,0)*W];
+   for(let y=0;y<H;y++){a[x+y*W]=sum/n;sum+=b[x+Math.min(H-1,y+r+1)*W]-b[x+Math.max(0,y-r)*W]}
+  }
+ }
+ const base=new Float32Array(N),weight=new Float32Array(N);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)base[y*W+x]=sample(raw,x*.5-.25,y*.5-.25,w,h);
+ blur(base,1);const broad=base.slice();blur(broad,19);blur(broad,15);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const k=y*W+x,X=x*.5,Y=y*.5;
+  const m=weight[k]=smooth((base[k]-96)/19+Math.max(0,base[k]-broad[k])*.055)*mask[k]/255;
+  if(!m)continue;
+  const u=X+3.1*noise(X*.103,Y*.103)+.8*noise(X*.42,Y*.42);
+  const v=Y+3.1*noise(X*.103+41,Y*.103)+.8*noise(X*.42+37,Y*.42);
+  const ridge=1-Math.abs(noise(u*.17+v*.061,v*.108-u*.047));
+  base[k]+=m*(3.25*(ridge-.6)+1.2*(.49-Math.abs(noise(u*.39,v*.39)))+.32*noise(u*.87,v*.87));
+ }
+ // Local volcanic features anchored at the two maxima of the project height field.
+ const vents=[[284.5,543.5,21,1.48],[207.5,129.5,9,.93]];
+ for(const [cx,cy,R,crater] of vents){
+  for(let y=Math.floor((cy-R)*2);y<(cy+R)*2;y++)for(let x=Math.floor((cx-R)*2);x<(cx+R)*2;x++){
+   const k=y*W+x,u=(x+.5)/2-cx,v=(y+.5)/2-cy,r=Math.hypot(u,v);
+   if(r>R||mask[k]<128)continue;
+   const az=Math.atan2(v,u),fade=smooth(1-r/R);
+   const furrow=Math.abs(Math.sin(az*12+.6*noise(u*.37,v*.37)+r*.14));
+   base[k]+=fade*(1.9*(1-r/R)-1.32*furrow*smooth(r/3));
+   weight[k]=Math.max(weight[k],fade);
+  }
+ }
+ // D8 drainage. Topological accumulation on strictly downhill edges prevents cycles.
+ const dest=new Int32Array(N).fill(-1),degree=new Uint8Array(N),flow=new Float32Array(N).fill(1),order=new Int32Array(N);
+ for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
+  const i=y*W+x;if(mask[i]<128)continue;
+  let best=0;
+  for(let b=-1;b<=1;b++)for(let a=-1;a<=1;a++){
+   const j=i+b*W+a,drop=(base[i]-base[j])*(a&&b?.7071:1);
+   if(drop>best){best=drop;dest[i]=j}
+  }
+  if(dest[i]>=0)degree[dest[i]]++;
+ }
+ let n=0;for(let i=0;i<N;i++)if(!degree[i])order[n++]=i;
+ for(let k=0;k<n;k++){const i=order[k],j=dest[i];if(j<0)continue;flow[j]+=flow[i];if(!--degree[j])order[n++]=j}
+ const cut=new Float32Array(N);
+ for(let i=0;i<N;i++)if(dest[i]>=0)cut[i]=weight[i]*Math.min(2.6,.33*Math.log(flow[i])*(.55+Math.sqrt(base[i]-base[dest[i]])));
+ blur(cut,1);for(let i=0;i<N;i++)base[i]-=cut[i];
+ blur(base,1);blur(weight,2);
+ // Excavate after drainage so that the closed craters stay intact.
+ for(const [cx,cy,R,crater] of vents){
+  for(let y=Math.floor(2*cy)-10;y<=2*cy+10;y++)for(let x=Math.floor(2*cx)-10;x<=2*cx+10;x++){
+   const u=(x+.5)/2-cx,v=(y+.5)/2-cy,r=Math.hypot(u,v*1.12)/crater;
+   base[y*W+x]+=crater*(1.18*Math.exp(-((r-1)**2)/.24)-4.5*Math.exp(-r*r/.49));
+  }
+ }
+ const elev=new Uint8ClampedArray(N);
+ for(let i=0;i<N;i++)elev[i]=(base[i]-88)*5*mask[i]/255;
+ function draw({width,height,scale,ox=0,oy=0,key}){
+ const step=1/scale,out=new Uint8ClampedArray(width*height*4);
+ const fine=smooth((scale-6)/9),micro=smooth((scale-14)/15);
+ function row(y){
+  const r=new Float32Array(width+2),Y=oy+(y+.5)*step;
+  for(let x=-1;x<=width;x++){
+   const X=ox+(x+.5)*step,px=X*2-.5,py=Y*2-.5,m=sample(weight,px,py,W,H);
+   if(m<.012){r[x+1]=sample(base,px,py,W,H);continue}
+   const u=X+.39*noise(X*.58,Y*.58)+.08*noise(X*1.9,Y*1.9),v=Y+.39*noise(X*.58+17,Y*.58)+.08*noise(X*1.9+21,Y*1.9);
+   const detail=.24*(.4-Math.abs(noise(u*1.21,v*.97)))+.082*noise(u*2.7,v*2.7)+.035*noise(X*4.8,Y*4.8)
+    +fine*.034*(.39-Math.abs(noise(u*5.7+v*.85,v*3.4-u*1.1)))
+    +micro*.014*noise(u*10.9,v*8.6);
+   r[x+1]=sample(base,px+(u-X)*1.3,py+(v-Y)*1.3,W,H)+m*detail;
+  }
+  return r;
+ }
+ let up=row(-1),mid=row(0);
+ for(let y=0;y<height;y++){
+  const down=row(y+1);
+  for(let x=0;x<width;x++){
+   const k=(y*width+x)*4,px=(ox+(x+.5)*step)*2-.5,py=(oy+(y+.5)*step)*2-.5;
+   const m=sample(weight,px,py,W,H)*sample(mask,px,py,W,H)/255;
+   if(m<.018)continue;
+   const z=mid[x+1],dx=(mid[x+2]-mid[x])*scale*.5,dy=(down[x+1]-up[x+1])*scale*.5;
+   const slope=Math.hypot(dx,dy),light=(.64*dx+.52*dy+.78)/Math.sqrt(1+dx*dx+dy*dy);
+   const valley=sample(cut,px,py,W,H),high=smooth((z-108)/17);
+   const rock=smooth(.19+slope*.42+high*.74-.23*valley);
+   const l=light-.64,shadow=Math.max(0,-l),ridge=mid[x+1]-(up[x+1]+down[x+1]+mid[x]+mid[x+2])*.25;
+   const basalt=Math.max(0,1-Math.hypot(px-569,py-1087)/35,1-Math.hypot(px-415,py-259)/15);
+   const sun=(79+fine*6)*l+ridge*94-12*valley;
+   out[k]=115+71*rock-51*basalt+sun-13*shadow;
+   out[k+1]=135+35*rock-52*basalt+sun*.9-6*shadow;
+   out[k+2]=73+68*rock-31*basalt+sun*.7+17*shadow;
+   out[k+3]=255*sat(Math.sqrt(m)*(.56+.36*rock+.22*Math.abs(l)));
+  }
+  up=mid;mid=down;
+ }
+ return {out,width,height,key};
+ }
+ const preview=draw({width:w*scale,height:h*scale,scale});
+ preview.elev=elev;return {preview,draw};
+}
+const terrain6={ready:false,busy:false,seed:1261,layer:null,heights:null,detail:null,worker:null,requested:'',timer:0};
+function buildLandscape(args){
+ return new Promise((resolve,reject)=>{
+  const blob=new Blob(['const generate='+landscape.toString()+';let draw;onmessage=e=>{if(e.data.key){const r=draw(e.data);postMessage(r,[r.out.buffer]);return}const result=generate(e.data);draw=result.draw;const r=result.preview;postMessage(r,[r.out.buffer,r.elev.buffer])}'],{type:'text/javascript'});
+  const url=URL.createObjectURL(blob);
+  let worker,started=false;
+  try{worker=new Worker(url)}catch(e){URL.revokeObjectURL(url);reject(e);return}
+  worker.onmessage=e=>{
+   const r=e.data;
+   if(!started){
+    started=true;URL.revokeObjectURL(url);
+    terrain6.worker?.terminate();terrain6.worker=worker;terrain6.detail=null;terrain6.requested='';clearTimeout(terrain6.timer);
+    resolve(r);return;
+   }
+   if(worker!==terrain6.worker||r.key!==terrain6.requested)return;
+   const c=terrain6.detail?.c||make(r.width,r.height);
+   X(c).putImageData(new ImageData(r.out,r.width,r.height),0,0);
+   terrain6.detail={c,key:r.key};queueRender();
+  };
+  worker.onerror=e=>{
+   worker.terminate();URL.revokeObjectURL(url);
+   if(!started)reject(Error(e.message||'Ошибка расчета высот'));
+   else if(worker===terrain6.worker){terrain6.worker=null;get('generation').textContent='Доступен только обзорный рельеф'}
+  };
+  worker.postMessage(args);
+ });
+}
+function detailForView(){
+ const scale=screen.width/camera.w;
+ if(scale<=6||!terrain6.worker)return null;
+ const key=[terrain6.seed,camera.x,camera.y,camera.w].join('/');
+ if(terrain6.requested!==key){
+  terrain6.requested=key;clearTimeout(terrain6.timer);
+  const job={key,scale,width:screen.width,height:screen.height,ox:camera.x-B.x,oy:camera.y-B.y};
+  terrain6.timer=setTimeout(()=>{if(terrain6.worker&&terrain6.requested===key)terrain6.worker.postMessage(job)},90);
+ }
+ return terrain6.detail?.key===key?terrain6.detail.c:null;
+}
+function reservePaths(x,show){
+ x.save();cameraTransform(x);const px=camera.w/screen.width;
+ x.lineJoin='round';x.fillStyle=show?'#ffc65350':'#000';x.strokeStyle=show?'#ffe075':'#000';x.lineWidth=show?2*px:Math.max(.35,2*px);
+ for(const z of terrain6.zones){
+  for(const a of z.poly||[]){
+   if(a.length<6)continue;
+   x.beginPath();x.moveTo(a[0],a[1]);for(let i=2;i<a.length;i+=2)x.lineTo(a[i],a[i+1]);
+   x.closePath();x.fill();x.stroke();
+  }
+ }
+ for(const s of terrain6.sites){
+  const r=terrain6.clear[s.type]||6;
+  if(s.x+r<camera.x||s.x-r>camera.x+camera.w||s.y+r<camera.y||s.y-r>camera.y+camera.h)continue;
+  x.beginPath();x.arc(s.x,s.y,r,0,Math.PI*2);
+  if(show){x.strokeStyle='#ffedb4';x.setLineDash([5*px,4*px]);x.stroke();x.setLineDash([])}
+  else{x.fill();x.stroke()}
+ }
+ x.restore();
+}
+// The old atlas supplies coverage only. No RGB from its mountains enters the new layer.
+function footprint(){
+ const key=[camera.x,camera.y,camera.w].join('/');if(terrain6.coverKey===key)return terrain6.cover;
+ const c=terrain6.cover||(terrain6.cover=make(screen.width,screen.height)),x=blank(c);
+ x.save();cameraTransform(x);
+ for(const s of HD.sprites){
+  if(!['mountain','hill','impass','rock','pass','landmark'].includes(s.m.kind))continue;
+  if(s.x0>camera.x+camera.w||s.x0+s.w<camera.x||s.y0>camera.y+camera.h||s.y0+s.h<camera.y)continue;
+  drawAtlasSprite(x,s);
+ }
+ x.restore();const protectedArea=terrain6.reserved||(terrain6.reserved=make());reservePaths(blank(protectedArea),false);x.imageSmoothingEnabled=false;x.globalCompositeOperation='destination-out';x.drawImage(protectedArea,0,0);identity(c);
+ terrain6.coverKey=key;
+ return c;
+}
+async function generate6(seed){
+ if(terrain6.busy)return;
+ const info=get('generation'),btn=get('rebuild');btn.disabled=true;terrain6.busy=true;
+ info.textContent='Расчет хребтов и стока…';
+ try{
+  if(!terrain6.raw){
+   const [im,zones,sites]=await Promise.all([loadArt('../tools/terrain/height.png'),data('settlezones.json'),data('settlements.json')]);
+   const inside=(x,y)=>x>=B.x-40&&x<=B.x+B.w+40&&y>=B.y-40&&y<=B.y+B.h+40;
+   terrain6.zones=zones.zones.filter(z=>z?.c&&inside(...z.c));
+   terrain6.sites=sites.settlements.filter(s=>inside(s.x,s.y));terrain6.clear=sites.clear;
+   if(!terrain6.zones.length||!terrain6.sites.length)throw Error('Не найдены зоны застройки');
+   if(im.width!==MW||im.height!==MH)throw Error('Размер карты высот изменился');
+   const c=make(B.w,B.h);X(c).drawImage(im,B.x,B.y,B.w,B.h,0,0,B.w,B.h);
+   const src=alphaPixels(c),mask=alphaPixels(land),sea=alphaPixels(HD.sea);
+   terrain6.raw=Uint8Array.from({length:B.w*B.h},(_,i)=>src[i*4]);
+   terrain6.mask=Uint8Array.from({length:land.width*land.height},(_,i)=>Math.min(mask[4*i+3],255-sea[4*i+3]));
+  }
+  const r=await buildLandscape({raw:terrain6.raw,mask:terrain6.mask,w:B.w,h:B.h,seed,scale:6});
+  const layer=terrain6.layer||make(r.width,r.height);
+  X(layer).putImageData(new ImageData(r.out,r.width,r.height),0,0);
+  const c=terrain6.heights||make(),pixels=X(c).createImageData(c.width,c.height);
+  for(let i=0;i<r.elev.length;i++){
+   const k=i*4;pixels.data[k]=pixels.data[k+1]=pixels.data[k+2]=r.elev[i];pixels.data[k+3]=terrain6.mask[i];
+  }
+  X(c).putImageData(pixels,0,0);
+  Object.assign(terrain6,{ready:true,layer,heights:c,seed});
+  info.textContent='Вариант '+seed+' · высоты условные';
+  get('terrainMode').disabled=false;get('volume').disabled=false;
+  queueRender();
+ }catch(e){info.textContent='Не удалось создать рельеф. '+e.message;console.error(e)}
+ finally{terrain6.busy=false;btn.disabled=false}
+}
+function reliefMode(){return terrain6.ready?get('terrainMode').value:'classic'}
+function paint6(out){
+ const view=reliefMode();
+ if(view==='height'){applyLayer(out,terrain6.heights);return}
+ const c=terrain6.layer,scale=c.width/B.w,detail=detailForView();
+ const x=blank(HD.layer);
+ if(detail)x.drawImage(detail,0,0);
+ else x.drawImage(c,(camera.x-B.x)*scale,(camera.y-B.y)*scale,camera.w*scale,camera.h*scale,0,0,screen.width,screen.height);
+ x.imageSmoothingEnabled=false;x.globalCompositeOperation='destination-in';x.drawImage(footprint(),0,0);identity(HD.layer);
+ out.save();out.globalAlpha=Number(get('volume').value)/100;out.drawImage(HD.layer,0,0);out.restore();
+ get('generation').textContent='Вариант '+terrain6.seed+' · '+(detail?'Детали 1:1':screen.width/camera.w<=6?'Общий план':terrain6.worker?'Уточнение склонов…':'Обзорный рельеф');
+}
+get('sites').onchange=queueRender;
+get('terrainMode').onchange=queueRender;
+get('volume').oninput=queueRender;
+get('rebuild').onclick=()=>generate6(terrain6.ready?terrain6.seed+1:terrain6.seed);
+
+function hdGround(){
+ const out=blank(HD.ground),a=Number(get('strength').value)/100;project(HD.base,out);
+ if(get('pigment').checked)applyLayer(out,pig,'soft-light',a*.8);
+ // Independent high-frequency ground textures in world coordinates, not on the baked frame.
+ for(let i=0;i<HD.masks.length;i++){
+  if(get('grain').checked)hdPattern(out,HD.grain[i],HD.masks[i],[31,34,27,38][i],'soft-light',a*.58);
+  if(get('materials').checked)hdPattern(out,HD.materials[[0,1,2,1][i]],HD.masks[i],[20,24,18,23][i],'soft-light',a*.74);
+ }
+ if(reliefMode()==='classic'&&get('shade').checked){applyLayer(out,shade,'multiply',a*.54);if(get('materials').checked){hdPattern(out,HD.materials[5],HD.foots,19,'soft-light',a*.92);hdPattern(out,HD.materials[3],HD.foots,14,'soft-light',a*.28);hdPattern(out,HD.materials[4],HD.vol,21,'soft-light',a*.85)}}
+ return HD.ground;
+}
+function hdFrame(ground=hdGround()){
+ const out=blank(HD.frame),a=Number(get('strength').value)/100;out.drawImage(ground,0,0);
+ if(get('water').checked){
+  // Keep the clean map's coastline, depth color and inland water mask.
+  const lx=blank(HD.layer);project(water,lx);lx.globalCompositeOperation='destination-in';project(HD.wet,lx);
+  out.save();out.globalAlpha=a*.72;out.drawImage(HD.layer,0,0);out.restore();
+  hdPattern(out,HD.materials[6],HD.wet,23,'soft-light',a*.77);
+  hdPattern(out,HD.materials[6],HD.sea,49,'soft-light',a*.25);
+  if(ART.ready)drawArtWater(out,a);
+ }
+ const generated=reliefMode()!=='classic';
+ if(generated)paint6(out);
+ fx.save();cameraTransform(fx);let count=0;
+ for(const s of HD.sprites){
+  if(s.x0>camera.x+camera.w||s.x0+s.w<camera.x||s.y0>camera.y+camera.h||s.y0+s.h<camera.y)continue;
+  if(generated&&(reliefMode()==='height'||!['tree','forest'].includes(s.m.kind)))continue;
+  drawAtlasSprite(fx,s);count++;
+ }
+ fx.restore();HD.stats.visible=count;return HD.frame;
+}
+async function prepareHD(coords,terrain,masks,textures,seaImage){
+ const [clean,atlas]=await Promise.all([Promise.all(coords.map(async ([x,y])=>[x,y,await load('hi_wcc/'+x+'_'+y+'.jpg')])),load('terrain_atlas.webp')]);
+ HD.atlas=atlas;HD.base=make();HD.seaImage=seaImage;const bx=world(HD.base);
+ for(const [x,y,im] of clean)bx.drawImage(im,x*T,y*T,im.width/2,im.height/2);
+ HD.grain=textures;HD.masks=masks.map(m=>{const c=make();X(c).drawImage(m,0,0);mask(c,land);return c});
+ HD.sea=make();crop(HD.sea,seaImage);
+ HD.wet=make();const wx=X(HD.wet);wx.fillStyle='#fff';wx.fillRect(0,0,HD.wet.width,HD.wet.height);wx.globalCompositeOperation='destination-out';wx.drawImage(land,0,0);wx.globalCompositeOperation='source-over';wx.drawImage(HD.sea,0,0);
+ HD.foots=make();HD.vol=make();const f=world(HD.foots),v=world(HD.vol);
+ for(let i=0;i<terrain.items.length;i++){
+  const [set,variant,px,py,w,coast,tone]=terrain.items[i],s=hdSpriteEntry(terrain,set,variant,px,py,w,coast,tone,terrain.dk?.[i]);if(!s)continue;HD.sprites.push(s);
+  if(['mountain','hill','impass'].includes(s.m.kind))blot(f,px,py+w*.07,w*.75,w*.29,'255,255,255',s.m.kind==='hill'?.37:.76);
+ }
+ for(const a of terrain.landmarks||[]){
+  if(a.wf||a.model)continue;const s=hdSpriteEntry(terrain,a.set,0,a.x,a.y,a.w,true,a.tone,0,true,a.anchor);
+  if(!s)continue;HD.sprites.push(s);blot(f,a.x,a.y,a.w*.7,a.w*.29,'255,255,255',.8);
+  if(/etna|vesuvius|stromboli|vulcano/.test(a.set))blot(v,a.x,a.y,a.w*1.05,a.w*.62,'255,255,255',.85);
+ }
+ mask(HD.foots,land);mask(HD.vol,land);
+ HD.sprites.sort((a,b)=>a.y-b.y||a.x-b.x);
+ if(!HD.sprites.some(s=>s.m.kind==='mountain'))throw Error('В загруженном атласе нет гор для тестового региона');
+ HD.frame=make(screen.width,screen.height);HD.ground=make(screen.width,screen.height);HD.layer=make(screen.width,screen.height);HD.coastSprite=make(1,1);HD.coastMask=make(1,1);
+ HD.ready=true;generate6(1261);get('status').textContent='Загружается акварельная вода…';refreshZoom();queueRender();
+ prepareArt().catch(e=>{ART.failed=true;get('status').textContent='Новые ассеты недоступны: '+e.message+'. Сохранен режим v0.3.';refreshZoom();console.error(e)});
+}
+function render(){
+ if(!ready)return;
+ identity(screen);blank(front);project(fresh,ctx);
+ const alpha=hdWeight();
+ if(reliefMode()==='classic'){
+  if(alpha){fx.globalAlpha=alpha;ctx.globalAlpha=alpha;ctx.drawImage(hdFrame(),0,0);ctx.globalAlpha=1}
+ }else{
+  // Preserve the approved distant sea while replacing baked land at every zoom.
+  const scene=hdFrame();
+  if(alpha<1){
+   const mix=blank(HD.layer);project(HD.sea,mix);
+   const layer=X(scene);layer.save();layer.globalCompositeOperation='destination-out';layer.globalAlpha=1-alpha;layer.drawImage(HD.layer,0,0);layer.restore();
+  }
+  ctx.drawImage(scene,0,0);
+ }
+ if(get('sites').checked&&terrain6.ready){fx.globalAlpha=1;reservePaths(fx,true)}
+ if(terrain6.ready&&reliefMode()!=='procedural')get('generation').textContent=reliefMode()==='height'?'Высоты условные':'Исходные спрайты';
+ get('volume').disabled=reliefMode()!=='procedural';
+ syncWave();
+}
+function combine(){if(!ready)return;const x=X(fresh);x.globalCompositeOperation='source-over';x.globalAlpha=1;x.drawImage(old,0,0);const a=Number(get('strength').value)/100;for(const [id,c,blend,f] of [['relief',relief,'source-over',1],['pigment',pig,'soft-light',.95],['grain',grain,'soft-light',.85],['materials',materials,'soft-light',.90],['shade',shade,'multiply',.65],['water',water,'source-over',1]]){if(!get(id).checked)continue;x.globalAlpha=a*f;x.globalCompositeOperation=blend;x.drawImage(c,0,0)}x.globalAlpha=1;x.globalCompositeOperation='source-over';render()}
+
+// v0.2: tileable procedural materials, all generated with a fixed seed.
+// The tile is periodic in both axes; the sample is usable as a standalone PNG.
+const MATERIALS=[
+ ['meadow','Зеленый луг',[103,137,68],24,18],
+ ['dry','Сухая трава',[163,156,92],25,25],
+ ['maquis','Макии',[85,112,61],32,38],
+ ['limestone','Известняк',[167,163,143],29,30],
+ ['volcanic','Вулканический грунт',[89,86,78],26,25],
+ ['scree','Каменистые предгорья',[125,130,92],30,32],
+ ['water','Акварельная вода',[58,124,159],27,8]
+];
+const clamp=(v,a=0,b=255)=>Math.max(a,Math.min(b,v));
+function periodic(seed,gs){
+ const rand=rng(seed),a=Float32Array.from({length:gs*gs},()=>rand()*2-1);
+ return (u,v)=>{const xx=u*gs,yy=v*gs,i=Math.floor(xx),j=Math.floor(yy),s=xx-i,t=yy-j,fx=s*s*(3-2*s),fy=t*t*(3-2*t);
+ const at=(x,y)=>a[((y%gs+gs)%gs)*gs+((x%gs+gs)%gs)];
+ return (at(i,j)*(1-fx)+at(i+1,j)*fx)*(1-fy)+(at(i,j+1)*(1-fx)+at(i+1,j+1)*fx)*fy};
+}
+function tile(spec,seed){
+ const [id,label,base,amp,marks]=spec,n=512,c=make(n,n),x=X(c),im=x.createImageData(n,n),d=im.data;
+ const f=[5,13,31,79,173].map((g,i)=>periodic(seed+137*i,g));
+ for(let y=0;y<n;y++)for(let u=0;u<n;u++){
+  const a=u/n,b=y/n,q=f[0](a,b)*.44+f[1](a,b)*.28+f[2](a,b)*.17+f[3](a,b)*.08+f[4](a,b)*.06;
+  const edge=(Math.abs(f[1](a,b))-.38)*8,idx=(y*n+u)*4;
+  d[idx]=base[0]+amp*q+edge;d[idx+1]=base[1]+amp*q+edge;d[idx+2]=base[2]+amp*q+edge;d[idx+3]=255;
+ }
+ x.putImageData(im,0,0);
+ const rand=rng(seed+99);
+ // Small pigment marks wrap around tile boundaries, so no clipped seams.
+ for(let i=0;i<marks*20;i++){
+  const px=rand()*n,py=rand()*n,rx=1+rand()*5,ry=.7+rand()*2,light=rand()>.5;
+  x.fillStyle=light?'rgba(234,222,175,.11)':'rgba(42,53,35,.12)';
+  for(const ox of [-n,0,n])for(const oy of [-n,0,n]){
+   x.beginPath();x.ellipse(px+ox,py+oy,rx,ry,(i%7)*.4,0,Math.PI*2);x.fill();
+  }
+ }
+ return c;
+}
+function alphaPixels(c){return X(c).getImageData(0,0,c.width,c.height).data}
+function paintMaterial(c,tex,m,scale=70,opacity=1){
+ const p=make(),x=world(p),pat=x.createPattern(tex,'repeat');pat.setTransform(new DOMMatrix().scale(scale/tex.width));x.fillStyle=pat;x.fillRect(B.x,B.y,B.w,B.h);mask(p,m);const out=X(c);out.save();out.globalAlpha=opacity;out.drawImage(p,0,0);out.restore();
+}
+function buildV2(terrain,masks,seaImage){
+ const tiles=MATERIALS.map((a,i)=>{const c=tile(a,2718+i*107);return c});
+ HD.materials=tiles;
+ const mm=world(mountMask),vol=make(),vm=world(vol);
+ for(const a of terrain.items){const [set,,px,py,w]=a,kind=terrain.sets[set]?.kind;
+  if(px<B.x-65||px>B.x+B.w+65||py<B.y-65||py>B.y+B.h+65||!['mountain','hill'].includes(kind))continue;
+  const m=kind==='mountain';blot(mm,px,py-w*.15,w*.64,w*(m?.39:.30),'255,255,255',m?.88:.38);
+ }
+ for(const a of terrain.landmarks||[]){
+  if(a.x<B.x-65||a.x>B.x+B.w+65||a.y<B.y-65||a.y>B.y+B.h+65||!a.w)continue;
+  blot(mm,a.x,a.y-a.w*.16,a.w*.7,a.w*.45,'255,255,255',.9);
+  if(/etna|vesuvius|stromboli|vulcano/.test(a.set))blot(vm,a.x,a.y,a.w*1.1,a.w*.68,'255,255,255',.85);
+ }
+ mask(mountMask,land);mask(vol,land);
+ // Color detail stays below the relief correction; masks follow original climate.
+ paintMaterial(materials,tiles[0],masks[0],58);paintMaterial(materials,tiles[1],masks[1],68);paintMaterial(materials,tiles[2],masks[2],51);
+ paintMaterial(materials,tiles[5],mountMask,38);paintMaterial(materials,tiles[3],mountMask,34,.38);paintMaterial(materials,tiles[4],vol,45);mask(materials,land);
+ // Separate cached pixel pass: preserve source shapes, boost local contrast inside the real mountain footprints.
+ const src=X(old).getImageData(0,0,old.width,old.height),d=src.data,w=old.width,h=old.height;
+ const la=alphaPixels(land),ma=alphaPixels(mountMask),va=alphaPixels(vol);
+ const sm=make();crop(sm,seaImage);const sea=alphaPixels(sm);
+ const wc=X(water),rc=X(relief),ri=rc.createImageData(w,h),wi=wc.createImageData(w,h),ra=ri.data,wa=wi.data,waterTile=X(tiles[6]).getImageData(0,0,512,512).data;
+ const noise=periodic(591,47),wash=periodic(751,13),wash2=periodic(814,29);
+ const lum=i=>d[i]*.299+d[i+1]*.587+d[i+2]*.114;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=(y*w+x)*4,r=d[i],g=d[i+1],b=d[i+2],L=lum(i),u=x/w,v=y/h;
+  // A blue-color guard also protects inland lakes/rivers not in the open-sea mask.
+  const blue=clamp((b-r-12)/32,0,1)*clamp((g-r-5)/25,0,1);
+  const ocean=sea[i+3]/255,wet=Math.max(ocean,blue),dry=la[i+3]/255*(1-wet),mt=ma[i+3]/255,volc=va[i+3]/255;
+  if(dry>.01){
+   const left=(y*w+Math.max(0,x-3))*4,right=(y*w+Math.min(w-1,x+3))*4,top=(Math.max(0,y-3)*w+x)*4,bot=(Math.min(h-1,y+3)*w+x)*4;
+   const local=L-(lum(left)+lum(right)+lum(top)+lum(bot))/4;
+   const edge=clamp(local*.72,-24,24)*mt,contrast=(L-121)*.26*mt;
+   const veg=clamp((g-b-12)/60,0,1)*clamp((g-r+26)/48,0,1)*(1-mt*.72);
+   const shift=veg*8,stone=mt*clamp((L-145)/75,0,1)*5;
+   ra[i]=clamp(r+edge+contrast-shift*.48+stone-volc*4);
+   ra[i+1]=clamp(g+edge+contrast+shift+stone-volc*5);
+   ra[i+2]=clamp(b+edge+contrast+veg*2+stone+mt*3-volc*2);
+   ra[i+3]=Math.round(255*dry*.87);
+  }
+  if(wet>.01){
+   const n=wash(u,v)*.62+wash2(u,v)*.28+noise(u,v)*.1,depth=clamp((L-46)/145,0,1);
+   const ti=(((y%512)*512)+(x%512))*4, p=18*n+(waterTile[ti+1]-124)*.22, blend=ocean>.5?.54:.38;
+   const tr=20+55*depth+p,tg=72+83*depth+p,tb=114+73*depth+p;
+   wa[i]=clamp(r*(1-blend)+tr*blend);wa[i+1]=clamp(g*(1-blend)+tg*blend);wa[i+2]=clamp(b*(1-blend)+tb*blend);
+   wa[i+3]=Math.round(255*wet*.84);
+  }
+ }
+ rc.putImageData(ri,0,0);wc.putImageData(wi,0,0);
+}
+
+async function init(){
+  const kinds=['grass','steppe','maquis','sand'];const coords=[];for(let y=Math.floor(B.y/T);y<=Math.floor((B.y+B.h-1)/T);y++)for(let x=Math.floor(B.x/T);x<=Math.floor((B.x+B.w-1)/T);x++)coords.push([x,y]);
+  const [tiles,weights,textures,terrain,seaImage]=await Promise.all([Promise.all(coords.map(async ([x,y])=>[x,y,await load('hi_wc/'+x+'_'+y+'.jpg')])),Promise.all(kinds.map(k=>load('detail_w_'+k+'.png'))),Promise.all(kinds.map(k=>load('detail_'+k+'.jpg'))),data('terrain_sprites.json'),load('sea.png')]);
+  const o=world(old);for(const [x,y,im] of tiles)o.drawImage(im,x*T,y*T,im.width/2,im.height/2);
+  const masks=weights.map(im=>{const c=make();crop(c,im);return c});const lm=X(land);
+  // landsoft is grayscale, not alpha. Convert it once; use climate alpha masks as fallback if pixel read is unavailable.
+  try{const im=await load('landsoft.png');crop(land,im);const d=lm.getImageData(0,0,land.width,land.height);for(let i=0;i<d.data.length;i+=4){const a=d.data[i];d.data[i]=d.data[i+1]=d.data[i+2]=255;d.data[i+3]=a}lm.putImageData(d,0,0)}catch(e){lm.clearRect(0,0,land.width,land.height);for(const m of masks)lm.drawImage(m,0,0)}
+  // Existing climate masks mix neutral grayscale ground detail. World coordinates anchor the repeated texture.
+  for(let i=0;i<kinds.length;i++){const c=make(),x=world(c),p=x.createPattern(textures[i],'repeat');p.setTransform(new DOMMatrix().scale(70/textures[i].width,70/textures[i].height));x.fillStyle=p;x.fillRect(B.x,B.y,B.w,B.h);mask(c,masks[i]);X(grain).drawImage(c,0,0)}
+  mask(grain,land);
+  // Broad, fixed pigment washes. No frame-dependent randomness.
+  const rnd=rng(73129),p=world(pig);for(let i=0;i<1700;i++){const px=B.x+rnd()*B.w,py=B.y+rnd()*B.h,r=4+Math.pow(rnd(),2)*42;const colors=['148,169,100','74,112,54','139,126,76','202,194,136','82,128,77'];blot(p,px,py,r,r*(.35+rnd()*.65),colors[Math.floor(rnd()*colors.length)],.12+rnd()*.19)}mask(pig,land);
+  // The actual mountain/hill positions, not invented elevations. Broad skirts + restrained down-right contact shadows.
+  const sh=world(shade);for(const a of terrain.items){const [set,,px,py,w]=a,kind=terrain.sets[set]?.kind;if(px<B.x-65||px>B.x+B.w+65||py<B.y-65||py>B.y+B.h+65||!['mountain','hill'].includes(kind))continue;const m=kind==='mountain';blot(sh,px,py+w*.04,w*(m?.78:.7),w*.28,'135,112,74',m?.20:.13);blot(sh,px+w*.17,py+w*.13,w*.53,w*.15,'75,72,49',m?.26:.14)}
+  for(const a of terrain.landmarks||[]){if(a.x<B.x-65||a.x>B.x+B.w+65||a.y<B.y-65||a.y>B.y+B.h+65)continue;blot(sh,a.x+a.w*.12,a.y+a.w*.13,a.w*.7,a.w*.25,'85,72,52',.24)}
+  mask(shade,land);buildV2(terrain,masks,seaImage);ready=true;combine();get('status').textContent='Дальний вид готов. Загружается HD-атлас…';
+  prepareHD(coords,terrain,masks,textures,seaImage).catch(e=>{HD.failed=true;get('generation').textContent='Нет чистой подложки';get('status').textContent='HD недоступен: '+e.message+'. Сохранен режим v0.2.1.';get('hd').disabled=true;refreshZoom();console.error(e)});
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(c=>c.classList.toggle('active',c===b));refreshZoom();render()});
+get('split').oninput=syncWave;get('view').onchange=preset;
+const ZMIN=1,ZMAX=16;
+const limit=(v,min,max)=>Math.max(min,Math.min(max,v));
+let camera=boundedView(...V.apennine),frame=0;
+function boundedView(x,y,w){
+ w=limit(w,B.w/ZMAX,B.w);
+ const h=w*B.h/B.w;
+ return {x:limit(x,B.x,B.x+B.w-w),y:limit(y,B.y,B.y+B.h-h),w,h};
+}
+function cameraZoom(c,requested,fx=.5,fy=.5){
+ const w=B.w/limit(requested,ZMIN,ZMAX),h=w*B.h/B.w;
+ return boundedView(c.x+(c.w-w)*fx,c.y+(c.h-h)*fy,w);
+}
+function zoomLevel(){return B.w/camera.w}
+function refreshZoom(){
+ const z=zoomLevel();get('zoom').value=Math.log2(z);
+ get('zoomvalue').textContent=z.toFixed(z<2?2:1).replace(/\.?0+$/,'')+'×';
+ get('minus').disabled=z<=ZMIN+1e-6;get('plus').disabled=z>=ZMAX-1e-6;
+ get('resolution').textContent=mode==='old'||!gpu?'Статичный вид':paused?'Пауза':z<=3.5?(farWeight()&&+get('surf').value?'Всплески у берега · дальний вид':'Дальний вид без всплесков'):z<6.5?'Плавный переход к волнам вблизи':'Волнение моря · ближний вид';
+}
+function queueRender(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;refreshZoom();render()})}
+function applyZoom(z,fx=.5,fy=.5){camera=cameraZoom(camera,z,fx,fy);queueRender()}
+function preset(){
+ const [x,y,w]=V[get('view').value];camera=boundedView(x,y,w);queueRender();
+}
+function point(e){const r=screen.getBoundingClientRect();return [limit((e.clientX-r.left)/r.width,0,1),limit((e.clientY-r.top)/r.height,0,1)]}
+let drag=null;
+screen.addEventListener('wheel',e=>{
+ e.preventDefault();if(!ready)return;
+ const [fx,fy]=point(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?screen.clientHeight:1);
+ applyZoom(zoomLevel()*Math.exp(-limit(delta,-240,240)*.0025),fx,fy);
+},{passive:false});
+screen.addEventListener('pointerdown',e=>{
+ if(!ready||e.button!==0||drag)return;
+ screen.focus({preventScroll:true});screen.setPointerCapture(e.pointerId);
+ drag={id:e.pointerId,x:e.clientX,y:e.clientY};screen.classList.add('dragging');
+});
+screen.addEventListener('pointermove',e=>{
+ if(!drag||drag.id!==e.pointerId)return;const r=screen.getBoundingClientRect();
+ camera=boundedView(camera.x-(e.clientX-drag.x)*camera.w/r.width,camera.y-(e.clientY-drag.y)*camera.h/r.height,camera.w);
+ drag.x=e.clientX;drag.y=e.clientY;queueRender();
+});
+function endDrag(e){if(!drag||drag.id!==e.pointerId)return;drag=null;screen.classList.remove('dragging')}
+for(const type of ['pointerup','pointercancel','lostpointercapture'])screen.addEventListener(type,endDrag);
+screen.addEventListener('dblclick',e=>{if(ready){const [x,y]=point(e);applyZoom(zoomLevel()*1.7,x,y)}});
+screen.addEventListener('keydown',e=>{
+ if(!ready)return;const d=camera.w*.12,dir={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]}[e.key];
+ if(dir){camera=boundedView(camera.x+dir[0],camera.y+dir[1],camera.w);queueRender()}
+ else if(['+','=','-','_'].includes(e.key))applyZoom(zoomLevel()*(e.key==='-'||e.key==='_'?1/1.35:1.35));
+ else if(e.key==='Home')preset();else return;e.preventDefault();
+});
+get('zoom').oninput=()=>applyZoom(2**Number(get('zoom').value));
+get('plus').onclick=()=>applyZoom(zoomLevel()*1.35);
+get('minus').onclick=()=>applyZoom(zoomLevel()/1.35);
+get('resetzoom').onclick=preset;
+get('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await get('mapstage').requestFullscreen()}catch(e){get('fullscreen').textContent='Полноэкранный режим недоступен'}};
+document.addEventListener('fullscreenchange',()=>{get('fullscreen').textContent=document.fullscreenElement?'Выйти из полного экрана':'На весь экран'});
+refreshZoom();
+
+init().catch(e=>{get('status').textContent='Не удалось загрузить: '+e.message+'. Откройте страницу через локальный HTTP-сервер из корня репозитория.';console.error(e)});
+</script></body></html>
