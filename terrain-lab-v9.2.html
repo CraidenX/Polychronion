@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Polychronion · Terrain 2D Lab v0.9.2</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Polychronion · Terrain 2D Lab v0.9.2 · Оптимизация</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#211e18;color:#eee4ca;font:15px system-ui,sans-serif}main{max-width:1450px;margin:auto;padding:20px}h1{font:30px Georgia,serif;margin:0 0 8px}p{color:#c9bda1;margin:8px 0 16px}button,select{background:#40392c;color:#eee4ca;border:1px solid #827253;border-radius:5px;padding:8px 12px;font:inherit;cursor:pointer}button.active{background:#a78a4e;color:#17140e}button:disabled,input:disabled{opacity:.5;cursor:wait}.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}.tools label{display:flex;gap:7px;align-items:center}input[type=range]{accent-color:#c5a263;width:130px}canvas{display:block;width:100%;height:auto;background:#102e47;border:1px solid #827253}small{color:#c9bda1}#status{min-height:1.5em}fieldset{border:1px solid #655b46;display:flex;flex-wrap:wrap;gap:12px;margin:12px 0;padding:10px}legend{color:#cbb587}
 canvas{cursor:grab;touch-action:none;user-select:none}canvas.dragging{cursor:grabbing}.zoomtools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.zoomtools button{min-width:40px}.zoomtools output{min-width:58px;font-variant-numeric:tabular-nums;color:#e5ca86}.zoomtools input{width:180px}.zoomtools small{flex:1;min-width:220px}#screen:focus-visible{outline:2px solid #e5ca86}#mapstage:fullscreen{background:#211e18;display:flex;flex-direction:column;justify-content:center;padding:8px}#mapstage:fullscreen canvas{width:auto;height:auto;max-height:calc(100vh - 82px);max-width:100%;margin:auto}
 #mapstage{display:flex;flex-direction:column;align-items:center}#viewport{position:relative;width:100%;aspect-ratio:20/17;overflow:hidden;outline:1px solid #827253}#viewport canvas,#mapstage:fullscreen #viewport canvas{position:absolute;inset:0;width:100%;height:100%;max-height:none;max-width:none;background:transparent;border:0}#waves,#front,#divider{pointer-events:none}#divider{position:absolute;top:0;bottom:0;border-left:2px solid #ffe4a8}#mapstage:fullscreen #viewport{width:min(100%,calc((100vh - 145px)*1.17647));flex-shrink:1;min-height:0}#mapstage:fullscreen{overflow:auto}#mapstage .tools,.zoomtools{width:100%;margin:5px 0;gap:8px}#mapstage input[type=range]{width:105px}output{color:#e5ca86;min-width:42px;font-variant-numeric:tabular-nums}#mapstage [hidden]{display:none}#mapstage button:disabled,input:disabled{cursor:default}#status{margin:4px 0}main{max-width:1260px}#mapstage button,#mapstage select{padding:6px 9px}#mapstage .tools label{gap:4px}#mapstage:fullscreen .tools,#mapstage:fullscreen .zoomtools{justify-content:center}
 </style></head><body><main>
-<h1>Polychronion · Terrain 2D Lab v0.9.2</h1>
+<h1>Polychronion · Terrain 2D Lab v0.9.2 · Оптимизация</h1>
 <p id="status" role="status">Загрузка карты и акварельной воды…</p>
 <section id="mapstage">
 <div class="tools" id="compare"><select id="region" aria-label="Регион"><option value="stara">Стара-Планина</option><option value="rila">Рила, Пирин и Родопы</option><option value="italy">Южная Италия и Сицилия</option></select><button data-relief="classic" disabled>1 · Оригинал</button><button data-relief="final" disabled>2 · v0.9.1</button><button data-relief="grove" disabled class="active">3 · v0.9.2</button>
@@ -147,10 +147,12 @@ const waveCanvas=get('waves'),front=get('front'),fx=X(front);
 let gpu=null,elapsed=0,lastTick=null,loop=0,paused=!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 function coastField(d,sd,w,h){
  const pixels=new Uint8Array(w*h*4);
+ const cols=Math.ceil(w/16),rows=Math.ceil(h/16);
+ const bits=new Uint8Array(cols*rows);ART.seaGrid={bits,cols,rows};
  // Eight radial probes approximate exposure to open water around bays and straits.
  const rays=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  const p=y*w+x,k=4*p;if(!sd[k+3])continue;
+  const p=y*w+x,k=4*p;if(!sd[k+3])continue;bits[(y>>4)*cols+(x>>4)]=1;
   let exposure=0;
   if(d[p]>42)exposure=8;
   else for(const [u,v] of rays){
@@ -202,11 +204,24 @@ function paintWaves(){
  gl.uniform4f(motion,+get('energy').value/100,+get('surf').value/100,hdWeight(),farWeight());
  gl.uniform1f(time,elapsed);gl.drawArrays(gl.TRIANGLES,0,3);
 }
-function moving(){return !!gpu&&!document.hidden&&mode!=='old'&&(hdWeight()>0||farWeight()>0)&&(mode!=='split'||+get('split').value<100)}
+// Conservative occupancy per 16x16 texels, with a guard for bilinear sampling.
+function seaVisible(){
+ const grid=ART.seaGrid;
+ if(!grid)return true;
+ const l=Math.max(0,Math.floor(((camera.x-B.x)*S-2)/16)),t=Math.max(0,Math.floor(((camera.y-B.y)*S-2)/16));
+ const r=Math.min(grid.cols,Math.ceil(((camera.x+camera.w-B.x)*S+2)/16)),b=Math.min(grid.rows,Math.ceil(((camera.y+camera.h-B.y)*S+2)/16));
+ for(let j=t;j<b;j++){
+  const i=grid.bits.indexOf(1,j*grid.cols+l);
+  if(i>=j*grid.cols+l&&i<j*grid.cols+r)return true;
+  if(i<0)break;
+ }
+ return false;
+}
+function moving(){return !!gpu&&seaVisible()&&!document.hidden&&mode!=='old'&&(hdWeight()>0||farWeight()>0)&&(mode!=='split'||+get('split').value<100)}
 function tick(now){
  loop=0;if(!moving()||paused)return;
  if(lastTick===null)lastTick=now;
- if(now-lastTick>=1000/40){elapsed+=Math.min(.1,(now-lastTick)*.001)*Number(get('speed').value)/100;lastTick=now;paintWaves()}
+ if(!frame&&now-lastTick>=1000/30-1){elapsed+=Math.min(.1,(now-lastTick)*.001)*Number(get('speed').value)/100;lastTick=now;paintWaves()}
  loop=requestAnimationFrame(tick);
 }
 function syncWave(){
@@ -214,10 +229,10 @@ function syncWave(){
  get('divider').hidden=!split;get('divider').style.left=cut+'%';
  get('boundary').hidden=!split;
  waveCanvas.style.clipPath=split?'inset(0 0 0 '+cut+'%)':'none';
- waveCanvas.hidden=!moving();
+ const active=moving();waveCanvas.hidden=!active;
  get('pause').textContent=paused?'Продолжить':'Пауза';
- if(!moving()||paused){if(loop)cancelAnimationFrame(loop);loop=0;lastTick=null}
- if(moving()){paintWaves();if(!paused&&!loop)loop=requestAnimationFrame(tick)}
+ if(!active||paused){if(loop)cancelAnimationFrame(loop);loop=0;lastTick=null}
+ if(active){paintWaves();if(!paused&&!loop)loop=requestAnimationFrame(tick)}
 }
 get('flash').onchange=()=>{refreshZoom();syncWave()};
 get('pause').onclick=()=>{paused=!paused;refreshZoom();syncWave()};
@@ -275,10 +290,12 @@ async function prepareArt(){
 }
 function drawArtWater(out,a){
  // The original bathymetric-looking colors remain as a base; artistic depth wash and visible paint texture above.
+ if(seaVisible()){
  applyLayer(out,ART.seaMap,'source-over',a*.64);
  hdPattern(out,ART.seaTex,HD.sea,95,'source-over',a*.45);
  hdPattern(out,ART.seaTex,HD.sea,39,'soft-light',a*.67);
  applyLayer(out,ART.shallow,'source-over',a*.88);
+ }
  // Inland water is treated gently so rivers neither widen nor acquire bright artificial coastlines.
  hdPattern(out,ART.seaTex,ART.inland,27,'soft-light',a*.48);
 }
@@ -438,20 +455,24 @@ function protection71(){
 // Both treatments use one map-space process. The small raster is only a guide for
 // colour, illumination and planting. The visible mountain is drawn at camera resolution.
 const terrain9={cache:new Map()};
-function wash9(src,w,h,r){
- const row=new Float32Array(w*h),out=new Float32Array(w*h),n=2*r+1;
- for(let y=0;y<h;y++){
-  const k=y*w;let sum=0;
-  for(let i=0;i<r;i++)sum+=src[k+i];
-  for(let x=0;x<w;x++){
-   if(x+r<w)sum+=src[k+x+r];if(x>r)sum-=src[k+x-r-1];row[k+x]=sum/n;
+function wash9(src,w,h,r,out=new Float32Array(w*h)){
+ // Stream the horizontal pass through a small ring. Double precision sums keep
+ // the original addition order. The source may double as the output.
+ const n=2*r+1,rows=new Float32Array((n+1)*w),sums=new Float64Array(w);
+ for(let y=0;y<h+r;y++){
+  const k=y*w,base=(y%(n+1))*w,drop=((y+1)%(n+1))*w;
+  if(y<h){
+   let sum=0;
+   for(let i=0;i<r;i++)sum+=src[k+i];
+   for(let x=0;x<w;x++){
+    if(x+r<w)sum+=src[k+x+r];
+    if(x>r)sum-=src[k+x-r-1];
+    rows[base+x]=sum/n;
+    sums[x]+=rows[base+x];
+   }
   }
- }
- for(let x=0;x<w;x++){
-  let sum=0;for(let i=0;i<r;i++)sum+=row[x+i*w];
-  for(let y=0;y<h;y++){
-   if(y+r<h)sum+=row[x+(y+r)*w];if(y>r)sum-=row[x+(y-r-1)*w];out[x+y*w]=sum/n;
-  }
+  if(y>=n)for(let x=0;x<w;x++)sums[x]-=rows[drop+x];
+  if(y>=r)for(let x=0;x<w;x++)out[(y-r)*w+x]=sums[x]/n;
  }
  return out;
 }
@@ -463,7 +484,8 @@ function terrainProfile(peaks,w,h){
   const left=Math.floor((s.x0-B.x)*S),top=Math.floor((s.y0-B.y)*S);
   const W=Math.ceil(s.w*S),H=Math.ceil(s.h*S);
   if(W>patch.width||H>patch.height){patch.width=Math.max(W,patch.width);patch.height=Math.max(H,patch.height)}
-  ctx.clearRect(0,0,W,H);ctx.drawImage(cachedAtlas(s),0,0,W,H);
+  ctx.clearRect(0,0,W,H);// Profile uses alpha alone. No RGB tint or full-size sprite allocation.
+  ctx.drawImage(HD.atlas,...s.r.slice(0,4),0,0,W,H);
   const rgba=ctx.getImageData(0,0,W,H).data;
   for(let i=0;i<W;i++){
    const x=i+left;if(x<0||x>=w)continue;
@@ -491,7 +513,7 @@ function terrainProfile(peaks,w,h){
   }
   shadow[k]=smooth71((horizon-soft[k]-.025)*1.48)*.8+contact[k]/510;
  }
- return {z,foot,shadow: wash9(shadow,w,h,1)};
+ return {z,foot,shadow: wash9(shadow,w,h,1,shadow)};
 }
 // Index by world cells. Restore source draw order after collecting visible cells.
 function spatialIndex(items){
@@ -563,8 +585,8 @@ function buildField9(mode){
   }
  }
  }
- const near=wash9(z,w,h,3),rise=wash9(wash9(z,w,h,9),w,h,7);
- const apron=wash9(wash9(foot,w,h,7),w,h,5);
+ const near=wash9(z,w,h,3),rise=wash9(z,w,h,9);wash9(rise,w,h,7,rise);
+ const apron=wash9(foot,w,h,7);wash9(apron,w,h,5,apron);
  const wash=make(),glaze=make(),stone=make(),surfaces=[wash,glaze,stone];
  const maps=surfaces.map(c=>X(c).createImageData(w,h)),[d,g,m]=maps.map(im=>im.data);
  const level=new Uint8Array(n),debris=[];
@@ -698,15 +720,16 @@ function shade92(x,s){
  x.drawImage(shadeTile92,s.x-.46*s.w,s.y-.12*s.h,s.w*1.24,s.h*.44);
 }
 function hill92(x,s){
- const src=cachedAtlas(s);
- let tile=hillTiles92.get(src);
+ const key=[s.set,s.v,s.tone,s.depth].join("/");
+ let tile=hillTiles92.get(key);
  if(!tile){
+  const src=cachedAtlas(s);
   tile=make(src.width,src.height);
   const c=X(tile),g=c.createLinearGradient(0,0,0,tile.height);
   g.addColorStop(0,'black');g.addColorStop(.59,'black');g.addColorStop(.84,'rgba(0,0,0,.65)');g.addColorStop(1,'transparent');
   c.drawImage(src,0,0);c.globalCompositeOperation='destination-in';c.fillStyle=g;c.fillRect(0,0,tile.width,tile.height);
   if(hillTiles92.size>=64)hillTiles92.delete(hillTiles92.keys().next().value);
-  hillTiles92.set(src,tile);
+  hillTiles92.set(key,tile);
  }
  blot(x,s.x+.11*s.w,s.y+.04*s.h,.52*s.w,.29*s.h,'61,56,35',.19);
  drawAtlasSprite(x,s,tile);
@@ -799,7 +822,8 @@ function monoView(){get('viewport').style.filter=get('mono').checked?'grayscale(
 get('mono').onchange=monoView;monoView();
 get('sites').onchange=queueRender;
 
-get('volume').oninput=queueRender;
+let volumeTimer;
+get('volume').oninput=()=>{clearTimeout(volumeTimer);volumeTimer=setTimeout(queueRender,100)};
 function hdGround(){
  const out=blank(HD.ground),a=Number(get('strength').value)/100;project(HD.base,out);
  if(get('pigment').checked)applyLayer(out,pig,'soft-light',a*.8);
@@ -818,7 +842,7 @@ function hdFrame(ground=hdGround()){
   const lx=blank(HD.layer);project(water,lx);lx.globalCompositeOperation='destination-in';project(HD.wet,lx);
   out.save();out.globalAlpha=a*.72;out.drawImage(HD.layer,0,0);out.restore();
   hdPattern(out,HD.materials[6],HD.wet,23,'soft-light',a*.77);
-  hdPattern(out,HD.materials[6],HD.sea,49,'soft-light',a*.25);
+  if(seaVisible())hdPattern(out,HD.materials[6],HD.sea,49,'soft-light',a*.25);
   if(ART.ready)drawArtWater(out,a);
  }
  const generated=reliefMode()!=='classic';
@@ -835,7 +859,7 @@ async function prepareHD(coords,terrain,masks,textures,seaImage){
  const [clean,atlas]=await Promise.all([Promise.all(coords.map(async ([x,y])=>[x,y,await load('hi_wcc/'+x+'_'+y+'.jpg')])),load('terrain_atlas.webp')]);
  HD.atlas=atlas;HD.base=make();HD.seaImage=seaImage;const bx=world(HD.base);
  for(const [x,y,im] of clean)bx.drawImage(im,x*T,y*T,im.width/2,im.height/2);
- HD.grain=textures;HD.masks=masks.map(m=>{const c=make();X(c).drawImage(m,0,0);mask(c,land);return c});
+ HD.grain=textures;HD.masks=masks.map(m=>{mask(m,land);return m});
  HD.sea=make();crop(HD.sea,seaImage);
  HD.wet=make();const wx=X(HD.wet);wx.fillStyle='#fff';wx.fillRect(0,0,HD.wet.width,HD.wet.height);wx.globalCompositeOperation='destination-out';wx.drawImage(land,0,0);wx.globalCompositeOperation='source-over';wx.drawImage(HD.sea,0,0);
  HD.foots=make();HD.vol=make();const f=world(HD.foots),v=world(HD.vol);
@@ -859,12 +883,13 @@ async function prepareHD(coords,terrain,masks,textures,seaImage){
 }
 function render(){
  if(!ready)return;
+ clearTimeout(nav.timer);nav.timer=0;nav.view=null;
  identity(screen);blank(front);project(fresh,ctx);
  const alpha=hdWeight();
  if(HD.ready){
   // Preserve the approved distant sea while replacing baked land at every zoom.
   const scene=hdFrame();
-  if(alpha<1){
+  if(alpha<1&&seaVisible()){
    const mix=blank(HD.layer);project(HD.sea,mix);
    const layer=X(scene);layer.save();layer.globalCompositeOperation='destination-out';layer.globalAlpha=1-alpha;layer.drawImage(HD.layer,0,0);layer.restore();
   }
@@ -986,10 +1011,13 @@ async function init(){
   // The actual mountain/hill positions, not invented elevations. Broad skirts + restrained down-right contact shadows.
   const sh=world(shade);for(const a of terrain.items){const [set,,px,py,w]=a,kind=terrain.sets[set]?.kind;if(px<B.x-65||px>B.x+B.w+65||py<B.y-65||py>B.y+B.h+65||!['mountain','hill'].includes(kind))continue;const m=kind==='mountain';blot(sh,px,py+w*.04,w*(m?.78:.7),w*.28,'135,112,74',m?.20:.13);blot(sh,px+w*.17,py+w*.13,w*.53,w*.15,'75,72,49',m?.26:.14)}
   for(const a of terrain.landmarks||[]){if(a.x<B.x-65||a.x>B.x+B.w+65||a.y<B.y-65||a.y>B.y+B.h+65)continue;blot(sh,a.x+a.w*.12,a.y+a.w*.13,a.w*.7,a.w*.25,'85,72,52',.24)}
-  mask(shade,land);buildV2(terrain,masks,seaImage);ready=true;combine();get('status').textContent='Дальний вид готов. Загружается HD-атлас…';
+  mask(shade,land);buildV2(terrain,masks,seaImage);ready=true;combine();
+  // One-shot preparation buffers. The HD renderer retains fresh, pig, shade and water.
+  for(const c of [old,grain,relief,materials,mountMask,waterMask])c.width=1;
+  get('status').textContent='Дальний вид готов. Загружается HD-атлас…';
   prepareHD(coords,terrain,masks,textures,seaImage).catch(e=>{HD.failed=true;get('generation').textContent='Нет чистой подложки';get('status').textContent='HD недоступен: '+e.message+'. Сохранен режим v0.2.1.';get('hd').disabled=true;refreshZoom();console.error(e)});
 }
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(c=>c.classList.toggle('active',c===b));refreshZoom();render()});
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(c=>c.classList.toggle('active',c===b));refreshZoom();syncWave()});
 get('split').oninput=syncWave;get('view').onchange=preset;
 const ZMIN=1,ZMAX=16;
 const limit=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -1017,10 +1045,43 @@ function refreshZoom(){
  const z=zoomLevel();get('zoom').value=Math.log2(z);
  get('zoomvalue').textContent=z.toFixed(z<2?2:1).replace(/\.?0+$/,'')+'×';
  get('minus').disabled=z<=ZMIN+1e-6;get('plus').disabled=z>=ZMAX-1e-6;
- get('resolution').textContent=mode==='old'||!gpu?'Статичный вид':paused?'Пауза':z<=3.5?(farWeight()&&+get('surf').value?'Всплески у берега · дальний вид':'Дальний вид без всплесков'):z<6.5?'Плавный переход к волнам вблизи':'Волнение моря · ближний вид';
+ get('resolution').textContent=mode==='old'||!gpu?'Статичный вид':!seaVisible()?'Море за пределами кадра':paused?'Пауза':z<=3.5?(farWeight()&&+get('surf').value?'Всплески у берега · дальний вид':'Дальний вид без всплесков'):z<6.5?'Плавный переход к волнам вблизи':'Волнение моря · ближний вид';
 }
-function queueRender(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;refreshZoom();render()})}
-function applyZoom(z,fx=.5,fy=.5){camera=cameraZoom(camera,z,fx,fy);queueRender()}
+// Keep the last complete view immutable throughout a gesture. Newly exposed
+// strips use the precomposed regional map until the exact view is ready.
+const nav={view:null,base:null,top:null,timer:0,full:false};
+function preview(){
+ if(!nav.view)return render();
+ const v=nav.view,k=screen.width/camera.w;
+ const x=(v.x-camera.x)*k,y=(v.y-camera.y)*k,w=v.w*k,h=v.h*k;
+ identity(screen);blank(front);
+ ctx.imageSmoothingQuality=fx.imageSmoothingQuality='low';
+ if(x>0||y>0||x+w<screen.width||y+h<screen.height)project(fresh,ctx);
+ ctx.drawImage(nav.base,x,y,w,h);
+ fx.drawImage(nav.top,x,y,w,h);
+ syncWave();
+}
+function queueRender(full=true){
+ if(full)nav.full=true;
+ if(!frame)frame=requestAnimationFrame(()=>{
+  frame=0;refreshZoom();
+  if(nav.full){nav.full=false;render()}else preview();
+ });
+}
+function navigate(next){
+ if(next.x===camera.x&&next.y===camera.y&&next.w===camera.w)return;
+ if(!ready||!HD.ready||nav.full){camera=next;queueRender();return}
+ if(!nav.view){
+  nav.base??=make();nav.top??=make();
+  blank(nav.base).drawImage(screen,0,0);blank(nav.top).drawImage(front,0,0);
+  nav.view=camera;
+ }
+ camera=next;
+ clearTimeout(nav.timer);
+ nav.timer=setTimeout(()=>queueRender(),155);
+ queueRender(false);
+}
+function applyZoom(z,fx=.5,fy=.5){navigate(cameraZoom(camera,z,fx,fy))}
 function preset(){
  if(balkan)get('region').value=['rila','pirin','rodopi'].includes(get('view').value)?'rila':'stara';
  const [x,y,w]=V[get('view').value];camera=boundedView(x,y,w);queueRender();
@@ -1039,15 +1100,15 @@ screen.addEventListener('pointerdown',e=>{
 });
 screen.addEventListener('pointermove',e=>{
  if(!drag||drag.id!==e.pointerId)return;const r=screen.getBoundingClientRect();
- camera=boundedView(camera.x-(e.clientX-drag.x)*camera.w/r.width,camera.y-(e.clientY-drag.y)*camera.h/r.height,camera.w);
- drag.x=e.clientX;drag.y=e.clientY;queueRender();
+ navigate(boundedView(camera.x-(e.clientX-drag.x)*camera.w/r.width,camera.y-(e.clientY-drag.y)*camera.h/r.height,camera.w));
+ drag.x=e.clientX;drag.y=e.clientY;
 });
 function endDrag(e){if(!drag||drag.id!==e.pointerId)return;drag=null;screen.classList.remove('dragging')}
 for(const type of ['pointerup','pointercancel','lostpointercapture'])screen.addEventListener(type,endDrag);
 screen.addEventListener('dblclick',e=>{if(ready){const [x,y]=point(e);applyZoom(zoomLevel()*1.7,x,y)}});
 screen.addEventListener('keydown',e=>{
  if(!ready)return;const d=camera.w*.12,dir={ArrowLeft:[-d,0],ArrowRight:[d,0],ArrowUp:[0,-d],ArrowDown:[0,d]}[e.key];
- if(dir){camera=boundedView(camera.x+dir[0],camera.y+dir[1],camera.w);queueRender()}
+ if(dir){navigate(boundedView(camera.x+dir[0],camera.y+dir[1],camera.w))}
  else if(['+','=','-','_'].includes(e.key))applyZoom(zoomLevel()*(e.key==='-'||e.key==='_'?1/1.35:1.35));
  else if(e.key==='Home')preset();else return;e.preventDefault();
 });
