@@ -257,6 +257,13 @@ const server=http.createServer((req,res)=>{
     await live.evaluate(()=>setMapMode('geo'));
     await live.waitForFunction(()=>!!(marine95.tile&&RIVS.st===2),{},{timeout:30000});
     const art=await live.evaluate(()=>{
+      // Exercise the wave shader where WebGL is available on the CI runner.
+      const probe=document.createElement('canvas').getContext('webgl');
+      if(probe){
+        seaGLInit();
+        if(!SGL.ok||!seaGLDraw(1,1,320,240,true)||SGL.gl.getError()!==0)throw Error('Sea shader');
+        seaGLDraw(0,1,0,0,false);
+      }
       const sample=(cx,cy)=>tchBuild(6,2,cx,cy).cv.getContext('2d').getImageData(0,0,258,258).data.some((a,i)=>i%4===3&&a>60);
       const canvas=document.createElement('canvas');canvas.width=360;canvas.height=240;
       const ctx=canvas.getContext('2d');

@@ -338,8 +338,9 @@ function paintVector() {
   PM('подложка, плитки');
   const polNow = polA() > 0 && G && G.prov && PIX.ids;
   if (polNow) { PM('подложка, плитки'); if(terrain&&terrain.f===FSH)polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('горы-светотень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
-  if(terrain||!ISWC||(UI.mapMode!=='pol'&&z>GEO_T0))riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('деревья, рельеф'); }
+  // Draw the channel continuously across terrain tile changes, below roads and settlement icons.
+  if(terrain||!ISWC||(UI.mapMode!=='pol'&&z>GEO_T0))riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (UI.roadsOn) roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: дороги');   // AD7: опыт — дороги выключены (UI.roadsOn = true — вернуть)   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
   if(terrain)landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, true);   // AE: водопады — под значками поселений
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: поселения');   // K5: временные значки поселений

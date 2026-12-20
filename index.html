@@ -5669,12 +5669,13 @@ function watercolor95(x,visible,z,k){
   c.clearRect(0,0,96,96);c.drawImage(atlas,...sets[m.set].r[m.v].slice(0,4),0,0,96,96);
   const data=c.getImageData(0,0,96,96).data;
   const foot=make(96,112),ctx=X(foot),im=ctx.createImageData(96,112),z=new Uint8Array(96*96);
-  const hill=sets[m.set].kind==='hill';
+  const hill=sets[m.set].kind==='hill',bases=new Uint8Array(96);
   for(let i=0;i<96;i++){
    let base=95,top=0;
    while(base>=0&&data[(base*96+i)*4+3]<38)base--;
    while(top<=base&&data[(top*96+i)*4+3]<45)top++;
    if(base<=top)continue;
+   bases[i]=base;
    const span=base-top+1;
    for(let j=top;j<=base;j++){
     const a=data[(j*96+i)*4+3]/255,t=(base-j)/span;
@@ -5687,7 +5688,7 @@ function watercolor95(x,visible,z,k){
    }
   }
   ctx.putImageData(im,0,0);
-  const result={foot,z};profiles.set(key,result);return result;
+  const result={foot,z,bases};profiles.set(key,result);return result;
  }
  function shade(ctx,m,atlas,r,x,y,w,h,an){
   const key=m.set+':'+m.v;
@@ -5717,6 +5718,29 @@ function watercolor95(x,visible,z,k){
    shadows.set(key,tile);
   }
   ctx.drawImage(tile,x-w/8,y-h*10/48,w*1.5,h*80/48);
+ }
+ // Tiny fragments stay within the painted slope. Sample from the same
+ // sprite seed on both sides of tile boundaries, independent of resolution.
+ const chips=new Map();
+ function scree(c,p,sets,atlas,L){
+  const bank=sets.lego_rock?.r;
+  if(!bank||!bank.length||p.m.c||sets[p.m.set].kind==='hill'||L<6)return;
+  const {bases}=profile(p.m,sets,atlas);
+  const roll=rng(Math.imul(Math.round(p.x*16),73531)^Math.round(p.m.y*32));
+  c.save();c.globalAlpha=L===6?.26:.48;
+  for(let i=0;i<Math.ceil(p.w*.12);i++){
+   const j=8+Math.floor(roll()*80),width=.82+roll()*.51;
+   const r=bank[Math.floor(roll()*bank.length)],height=width*r[3]/r[2];
+   if(bases[j]<25)continue;
+   const x=p.x0+p.w*j/96,y=p.y0+p.h*bases[j]/96;
+   if(!chips.has(r)){
+    const chip=make(40,Math.max(1,Math.round(40*r[3]/r[2])));
+    X(chip).drawImage(atlas,...r.slice(0,4),0,0,chip.width,chip.height);
+    chips.set(r,chip);
+   }
+   c.drawImage(chips.get(r),x-width/2,y-height,width,height);
+  }
+  c.restore();
  }
  const groups=new WeakMap();
  function grove(s,peaks,sets,atlas){
@@ -5780,12 +5804,17 @@ function watercolor95(x,visible,z,k){
     const {foot}=profile(p.m,sets,atlas);
     a.drawImage(foot,p.x0,p.y0,p.w,p.h*112/96);
    }
+   // Let the underlying soil show through the lower edge before adding grain.
+   c.save();c.setTransform(1,0,0,1,0,0);
+   c.globalCompositeOperation='destination-out';c.globalAlpha=.38;
+   c.drawImage(apron,0,0);c.restore();
    a.globalCompositeOperation='source-in';
    const pat=a.createPattern(texture,'repeat');
    pat.setTransform(new DOMMatrix().scale(21/512));
    a.fillStyle=pat;a.fillRect(x0-1,y0-1,x1-x0+2,y1-y0+2);
    a.globalCompositeOperation='source-over';
-   c.save();c.setTransform(1,0,0,1,0,0);c.drawImage(apron,0,0);c.restore();
+   c.save();c.setTransform(1,0,0,1,0,0);c.globalAlpha=.83;c.drawImage(apron,0,0);c.restore();
+   for(const p of visible)scree(c,p,sets,atlas,L);
   }
   const list=[];
   for(const tree of trees)list.push(...grove(tree,peaks,sets,atlas));
@@ -6140,8 +6169,9 @@ function paintVector() {
   PM('подложка, плитки');
   const polNow = polA() > 0 && G && G.prov && PIX.ids;
   if (polNow) { PM('подложка, плитки'); if(terrain&&terrain.f===FSH)polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('горы-светотень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
-  if(terrain||!ISWC||(UI.mapMode!=='pol'&&z>GEO_T0))riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('деревья, рельеф'); }
+  // Draw the channel continuously across terrain tile changes, below roads and settlement icons.
+  if(terrain||!ISWC||(UI.mapMode!=='pol'&&z>GEO_T0))riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (UI.roadsOn) roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: дороги');   // AD7: опыт — дороги выключены (UI.roadsOn = true — вернуть)   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
   if(terrain)landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, true);   // AE: водопады — под значками поселений
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: поселения');   // K5: временные значки поселений
