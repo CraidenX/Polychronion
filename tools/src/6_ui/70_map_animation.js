@@ -397,7 +397,97 @@ function seaGLInit() {
     const cv = document.createElement('canvas'); cv.id = 'seagl'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1';
     $('mapwrap').insertBefore(cv, $('wavecv'));
     const gl = cv.getContext('webgl', { premultipliedAlpha: true, preserveDrawingBuffer: true, alpha: true, antialias: false }); if (!gl) return;
-    const FS = `precision highp float;
+    const FS = ISWC ? `precision highp float;
+uniform vec2 uRes,uMap; uniform vec4 uView;
+uniform float uT,uFoam; uniform sampler2D uSea,uSeaB;
+float hash(vec2 p){
+ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 p){
+ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+// Overview surf. Each overlapping shore patch has its own impact clock.
+// Timing follows the original 1.3 s approach, 0.6 s flash, 2.6 s foam tail.
+float overview(vec2 p,float d,float t,float z,float exposure){
+ if(d>5.6)return 0.;
+ vec2 grid=p/14.;
+ float best=0.;
+ for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+  vec2 id=floor(grid)+vec2(float(i),float(j));
+  float seed=hash(id+17.3);
+  float tau=mod(t+seed*9.,5.4+4.1*hash(id+5.7))-1.3;
+  if(tau>2.6)continue;
+  vec2 offset=(grid-id)*vec2(1.,1.05);
+  float envelope=1.-smoothstep(.13,.88,length(offset));
+  float u=clamp(-tau/1.3,0.,1.);
+  float approach=(1.-smoothstep(.45,1.,u))*(1.-smoothstep(-.2,.12,tau));
+  float flash=smoothstep(-.065,.07,tau)*(1.-smoothstep(.07,.6,tau));
+  float tail=smoothstep(0.,.17,tau)*(1.-smoothstep(.15,2.6,tau));
+  float width=.65+1.05/z;
+  float crest=(d-(.54+2.35*u*u))/width;
+  float foamD=(d-(.62+.42*max(tau,0.)))/(width*1.35);
+  float pulse=(.27*approach+.91*flash)*exp(-crest*crest)+.46*tail*exp(-foamD*foamD);
+  best=max(best,envelope*pulse);
+ }
+ return best*(.69+.31*exposure)*(.66+.46*noise(p*.55))*(1.-smoothstep(4.,5.6,d));
+}
+void main(){
+ vec2 p=(vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y)/uView.w-uView.xy)/uView.z;
+ if(any(lessThan(p,vec2(0.)))||any(greaterThan(p,uMap))){gl_FragColor=vec4(0.);return;}
+ vec2 m=p/uMap;
+ float z=max(.1,uView.z),time=uT;
+ float closeView=smoothstep(3.5,6.5,z);
+ vec4 motion=vec4(1.,.77*uFoam,closeView,(1.-closeView)*uFoam);
+ float sea=texture2D(uSea,m).a;
+ if(sea<.01){gl_FragColor=vec4(0.);return;}
+ vec3 coast=vec3(texture2D(uSeaB,m).r,sea,1.);
+ float wet=smoothstep(.48,.97,coast.g);
+ if(wet<.001){gl_FragColor=vec4(0.);return;}
+ float d=coast.r*30.,t=time,amp=motion.x,surf=motion.y;
+ float detail=smoothstep(3.,10.,z);
+ float burst=0.;
+ if(motion.w>0. && surf>0.)burst=motion.w*min(1.3,surf*1.28)*overview(p,d,t,z,coast.b);
+ const vec3 whiteWater=vec3(.92,.98,.95);
+ if(motion.z<=0.){float opacity=wet*min(.86,burst);gl_FragColor=vec4(whiteWater*opacity,opacity);return;}
+ float openWater=mix(.28,1.,coast.b)*(.38+.62*smoothstep(.3,7.,d));
+ float warp=noise(p*.46+vec2(.055*t,-.11*t));
+ float grain=noise(p*vec2(1.7,3.8)+vec2(-.18*t,.28*t));
+ float bend=noise(p*.135+vec2(-.031*t,.05*t));
+ float eddy=noise(p*vec2(.31,.76)+vec2(.044*t,-.09*t));
+ float body=sin(dot(p,vec2(.68,2.1))-1.43*t+3.4*warp+8.*bend);
+ float crossWave=sin(dot(p,vec2(-1.38,3.77))-1.91*t+3.5*eddy-5.*bend);
+ float fine=sin(dot(p,vec2(1.9,8.4))-2.63*t+4.5*warp+1.2*grain+6.2*eddy);
+ float h=.49*body+.32*crossWave+.19*fine*detail;
+ float light=smoothstep(.44,.9,h+.19*(grain-.5));
+ float streak=detail*smoothstep(.6,.95,fine)*smoothstep(.48,.78,grain)*smoothstep(.03,.61,h);
+ float grouping=noise(p*.19+vec2(.04*t,.03*t));
+ float shine=(.065*max(h,0.)+.19*light+.19*streak)*(.15+1.35*smoothstep(.22,.85,grouping));
+ float shadow=.15*max(-h,0.);
+ // Positive phase speed in the distance coordinate moves crests toward d=0.
+ float phase=d*2.85+t*1.95+2.3*warp+.62*grain+1.65*bend;
+ float swell=.5+.5*cos(phase);
+ float lip=smoothstep(.74,.99,swell);
+ float lace=smoothstep(.24,.8,grain+.25*warp-.13);
+ float breaker=(1.-smoothstep(.65,4.7,d))*lip*(.20+.68*lace);
+ float wash=(1.-smoothstep(.1,1.34,d))*(.15+.34*swell)*(.38+.8*grain);
+ float foam=surf*(breaker+wash)*(.52+.56*grouping)*mix(.62,1.,coast.b);
+ foam+=.25*max(amp-1.,0.)*light*lace*openWater;
+ float sun=shine*amp*openWater,shade=shadow*amp*openWater;
+ float a=sun+shade+foam;
+ vec3 rgb=(sun*vec3(.65,.89,.92)+shade*vec3(.015,.092,.17)+foam*vec3(.89,.97,.92))/max(a,.0001);
+ float base=motion.z*min(a,.83);
+ if(burst>0.){
+  burst=min(.86,burst);float total=base+(1.-base)*burst;
+  rgb=mix(rgb,whiteWater,burst/max(total,.0001));
+  base=min(.86,total);
+ }
+ float opacity=wet*base;
+ vec3 tint=mix(vec3(.26,.64,.65),vec3(.065,.29,.43),smoothstep(0.,18.,d));
+ float washAlpha=wet*closeView*.22*(1.-opacity);
+ gl_FragColor=vec4(rgb*opacity+tint*washAlpha,opacity+washAlpha);
+}` : `precision highp float;
 uniform vec2 uRes; uniform vec4 uView; uniform vec2 uMap; uniform float uT; uniform vec2 uWind; uniform sampler2D uSea, uSeaB;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
@@ -436,8 +526,32 @@ void main(){
       for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };
     tex(WV.mask, 0);
+    if(ISWC){
+      // Original half-size sea mask. Two chamfer sweeps give world distance
+      // to the nearest shore without allocating a full world HD texture.
+      const w=WV.mw,h=WV.mh,d=WV.md.slice();
+      for(let i=0;i<d.length;i++)d[i]=d[i]>=128?240:0;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const i=y*w+x;
+        if(x)d[i]=Math.min(d[i],d[i-1]+16);
+        if(y)d[i]=Math.min(d[i],d[i-w]+16,x?d[i-w-1]+23:255,x+1<w?d[i-w+1]+23:255);
+      }
+      for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+        const i=y*w+x;
+        if(x+1<w)d[i]=Math.min(d[i],d[i+1]+16);
+        if(y+1<h)d[i]=Math.min(d[i],d[i+w]+16,x?d[i+w-1]+23:255,x+1<w?d[i+w+1]+23:255);
+      }
+      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,w,h,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,d);
+      if(gl.getError()!==gl.NO_ERROR)throw Error('Sea texture upload failed');
+    }else{
     const bc = document.createElement('canvas'); bc.width = WV.mask.width; bc.height = WV.mask.height; const bx = bc.getContext('2d'); bx.filter = 'blur(7px)'; bx.drawImage(WV.mask, 0, 0); tex(bc, 1);
-    const U = {}; for (const n of ['uRes', 'uView', 'uMap', 'uT', 'uWind', 'uSea', 'uSeaB']) U[n] = gl.getUniformLocation(pr, n);
+    }
+    const U = {}; for (const n of ['uRes', 'uView', 'uMap', 'uT', 'uWind', 'uSea', 'uSeaB', 'uFoam']) U[n] = gl.getUniformLocation(pr, n);
     gl.uniform1i(U.uSea, 0); gl.uniform1i(U.uSeaB, 1);
     Object.assign(SGL, { ok: true, cv, gl, U });
   } catch (e) { SGL.ok = false; }
@@ -450,7 +564,7 @@ function seaGLDraw(T, dpr, Wd, Hd, show) {
   const v = UI.view, wl = Math.hypot(WIND[0], WIND[1]);
   gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.uniform2f(U.uRes, W, H); gl.uniform4f(U.uView, v.x, v.y, v.z, dpr); gl.uniform2f(U.uMap, MAPINFO.W, MAPINFO.H);
-  gl.uniform1f(U.uT, T); gl.uniform2f(U.uWind, WIND[0] / wl, WIND[1] / wl);
+  gl.uniform1f(U.uFoam, WV.foam ? 1 : 0); gl.uniform1f(U.uT, T); gl.uniform2f(U.uWind, WIND[0] / wl, WIND[1] / wl);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); return true;
 }
 /* --- вулканы (ближний уровень): Этна по датам (спокойна → активна → извержение 1329 г.: лава проявляется и гаснет плавно, свечение
@@ -705,8 +819,8 @@ function waveFrame0(now) {
   x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.clearRect(0, 0, CW, CH);
   if (WV.sv) { const s = WV.sv, kz = z / s.z; x.imageSmoothingEnabled = true; x.drawImage(SL, dpr * (v.x - s.x * kz), dpr * (v.y - s.y * kz), CW * kz, CH * kz); }
   // 3) прибой — каждый кадр (плавно)
-  if (WV.foam) foamLoad();
-  if (WV.foam && FM.ok && zs > 0.4) {
+  if (WV.foam && !(ISWC && gl)) foamLoad();
+  if (WV.foam && !(ISWC && gl) && FM.ok && zs > 0.4) {
     WV.fc = (WV.fc || 0) + 1;
     const K = z * dpr > 3.2 ? 3 : z * dpr > 1.7 ? 2 : 1;   // вблизи пена считается в 2–3 раза подробнее — гладкие кромки
     const key = Math.max(0, Math.floor(vx0 / 2) - 2) + ',' + Math.max(0, Math.floor(vy0 / 2) - 2) + ',' + K;

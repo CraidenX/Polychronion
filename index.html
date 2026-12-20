@@ -176,7 +176,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 165, "date": "16.12.2026 06:00"};
+const GAME_VERSION = {"v": 166, "date": "20.12.2026 12:24"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -3994,6 +3994,44 @@ function gdWorker() {   // K: слой резкой фактуры земли с
   } catch (e) { GD.wst = -1; }
   return false;
 }
+// Reuse a single camera-sized buffer for watercolor washes. Keep rivers,
+ // inland lakes and country colors outside the sea pass.
+const marine95={};
+function seaPaint95(ctx,x0,y0,x1,y1,z,dpr,v){
+  if(!ISWC||UI.mapMode==='pol'||!WV.mask)return;
+  if(!marine95.image){
+    const im=marine95.image=new Image();
+    im.onload=()=>{
+      const tile=document.createElement('canvas');
+      tile.width=tile.height=1024;
+      const c=tile.getContext('2d');
+      for(const i of [0,1])for(const j of [0,1]){
+        c.setTransform(i?-1:1,0,0,j?-1:1,i?1024:0,j?1024:0);
+        c.drawImage(im,0,0,512,512);
+      }
+      marine95.tile=tile;scheduleVector();
+    };
+    im.src='watercolor-sea.webp';
+  }
+  if(!marine95.tile)return;
+  const cv=marine95.cv??=document.createElement('canvas'),k=z*dpr;
+  if(cv.width!==ctx.canvas.width||cv.height!==ctx.canvas.height){
+    cv.width=ctx.canvas.width;cv.height=ctx.canvas.height;
+  }
+  const c=cv.getContext('2d');
+  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);
+  c.setTransform(k,0,0,k,v.x*dpr,v.y*dpr);
+  const pattern=marine95.pattern??=c.createPattern(marine95.tile,'repeat');
+  pattern.setTransform(new DOMMatrix().scale(95/1024));
+  c.fillStyle=pattern;c.fillRect(x0,y0,x1-x0,y1-y0);
+  c.globalCompositeOperation='destination-in';
+  c.drawImage(WV.mask,0,0,MAPINFO.W,MAPINFO.H);
+  c.globalCompositeOperation='source-over';
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha=.32;ctx.drawImage(cv,0,0);
+  ctx.globalAlpha=.46;ctx.globalCompositeOperation='soft-light';ctx.drawImage(cv,0,0);
+  ctx.restore();
+}
 function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   const a = clamp((z * dpr - 4) / 4, 0, 1); if (a <= 0) return;
   if (!GD.st) gdLoad();
@@ -4505,6 +4543,7 @@ function rivCut() {
 function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   const u = geoU(z); if (u <= 0) return; if (RIVS.st !== 2) { rivLoad(); return; }
   if (!RIVS.cut && PIX.outer) rivCut();
+  if(ISWC && UI.mapMode!=='pol')return mapArt95.rivers(ctx,RIVS.lines,vx0,vy0,vx1,vy1,z,dpr,v,catmull);
   const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, zs = Math.pow(z / 4, 0.15) * dpr, groups = new Map();
   for (const r of RIVS.lines) {
     const b = r.bb; if (b[2] < vx0 - 4 || b[0] > vx1 + 4 || b[3] < vy0 - 4 || b[1] > vy1 + 4) continue;
@@ -5475,6 +5514,292 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: тол
     ctx.restore();
   }
 }
+// Terrain 2D 0.9.5. Self-contained so the atlas worker and Canvas fallback
+// execute the same code. No DOM access at module load (headless simulation).
+function terrainArt95(make) {
+ const X=c=>c.getContext('2d'),clamp=(v,a=0,b=255)=>Math.max(a,Math.min(b,v));
+ const smooth71=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
+function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
+function blot(x,px,py,rx,ry,col,alpha){x.save();x.translate(px,py);x.scale(rx,ry);let g=x.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba('+col+','+alpha+')');g.addColorStop(.4,'rgba('+col+','+(alpha*.55)+')');g.addColorStop(1,'rgba('+col+',0)');x.fillStyle=g;x.fillRect(-1,-1,2,2);x.restore()}
+function periodic(seed,gs){
+ const rand=rng(seed),a=Float32Array.from({length:gs*gs},()=>rand()*2-1);
+ return (u,v)=>{const xx=u*gs,yy=v*gs,i=Math.floor(xx),j=Math.floor(yy),s=xx-i,t=yy-j,fx=s*s*(3-2*s),fy=t*t*(3-2*t);
+ const at=(x,y)=>a[((y%gs+gs)%gs)*gs+((x%gs+gs)%gs)];
+ return (at(i,j)*(1-fx)+at(i+1,j)*fx)*(1-fy)+(at(i,j+1)*(1-fx)+at(i+1,j+1)*fx)*fy};
+}
+function transition95(){
+ const n=512,c=make(n,n),x=X(c),im=x.createImageData(n,n),d=im.data;
+ const broad=periodic(853,7),dust=periodic(177,43),fine=periodic(317,147),rand=rng(973);
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+  const u=i/n,v=j/n,k=(j*n+i)*4,a=broad(u,v),b=dust(u,v),t=fine(u,v);
+  const chalk=smooth71(.52+a*.9+b*.44+t*.21),p=b*25+t*22+rand()*12;
+  d[k]=110+chalk*58+p;d[k+1]=119+chalk*31+p;d[k+2]=62+chalk*43+p;
+  d[k+3]=clamp(170+105*b+91*t+33*a);
+ }
+ x.putImageData(im,0,0);
+ for(let i=0;i<1250;i++){
+  const u=rand()*n,v=rand()*n,chip=broad(u/n,v/n)+rand()>.58;
+  const r=1+rand()**2*4,lean=(rand()-.5)*r;
+  for(const dx of [0,u<10?n:-n])for(const dy of [0,v<10?n:-n]){
+   const a=u+dx,b=v+dy;if(a< -10||a>n+10||b< -10||b>n+10)continue;
+   if(chip){
+    x.fillStyle='rgba(92,74,45,.61)';x.beginPath();x.moveTo(a-r,b);x.lineTo(a+lean,b-r*.77);x.lineTo(a+r,b+.3*r);x.lineTo(a,b+r*.6);x.fill();
+    x.fillStyle='rgba(238,221,172,.83)';x.beginPath();x.moveTo(a-r,b);x.lineTo(a+lean,b-r*.77);x.lineTo(a+.5*r,b);x.fill();
+   }else{
+    x.strokeStyle=i%3?'rgba(61,82,35,.67)':'rgba(217,207,122,.8)';x.lineWidth=1.35;
+    x.beginPath();x.moveTo(a-r*.45,b-r);x.lineTo(a,b);x.lineTo(a+lean+.4*r,b-r*1.6);x.stroke();
+   }
+  }
+ }
+ return c;
+}
+function banks95({p,w,b}){
+ const samples=[],rand=rng(Math.round(p[0]*8192+p[1]*71)),phase=rand()*6.28;
+ let distance=0;
+ for(let i=2;i<p.length;i+=2){
+  const prev=Math.max(0,i-4),next=Math.min(p.length-2,i+2);
+  const n=Math.max(2,Math.ceil(Math.hypot(p[i]-p[i-2],p[i+1]-p[i-1])/.38));
+  for(let j=i===2?0:1;j<=n;j++){
+   const t=j/n,u=1-t;
+   const at=k=>p[i-2+k]*u*u*(1+2*t)+p[i+k]*t*t*(1+2*u)+.5*u*t*(u*(p[i+k]-p[prev+k])-t*(p[next+k]-p[i-2+k]));
+   const x=at(0),y=at(1),last=samples.at(-1);
+   if(last)distance+=Math.hypot(x-last.x,y-last.y);
+   samples.push({x,y,d:distance});
+  }
+ }
+ const shapes=Array.from({length:5},()=>new Path2D()),glints=new Path2D(),far=shapes.map(()=>[]);
+
+ for(let i=0;i<samples.length;i++){
+  const {x,y,d}=samples[i],a=samples[Math.max(0,i-1)],c=samples[Math.min(samples.length-1,i+1)];
+  const len=Math.hypot(c.x-a.x,c.y-a.y)||1,nx=(a.y-c.y)/len,ny=(c.x-a.x)/len;
+  const bend=clamp(((x-a.x)*(c.y-y)-(y-a.y)*(c.x-x))*15,-1,1);
+  const r=w*(b?.092:.103)*(1+.17*Math.sin(d*.79+phase)+.095*Math.sin(d*2.6+phase)+.065*(rand()-.5));
+  const shoal=.15+.12*Math.sin(d*1.6+phase),drift=.22*Math.sin(d*.94+phase)-.28*bend;
+  const bank=.12+.105*Math.sin(d*1.31+phase)+.08*rand();
+  const taper=.28+.72*smooth71(Math.min(d,distance-d)/(r+.55));
+  const widths=[r+bank+.16,r+bank*.65,r,r*(.75-shoal*.65),r*(.36+.14*Math.cos(d*1.35))].map(q=>q*taper);
+  for(let j=0;j<5;j++){
+   const offset=taper*(j<2?(rand()-.5)*.11:j===2?0:r*drift*(j===3?.67:1));
+   const l=offset+widths[j],h=offset-widths[j];
+   shapes[j][i?'lineTo':'moveTo'](x+nx*l,y+ny*l);far[j].push(x+nx*h,y+ny*h);
+  }
+  if(rand()<.105&&taper>.9){
+   for(let h=0;h<3;h++){
+    const g=r*(rand()*1.25-.64),along=(rand()-.5)*.54;
+    const px=x+nx*g+ny*along,py=y+ny*g-nx*along;
+    const len=(.04+.22*rand())*(b?1:.6);
+    glints.moveTo(px-ny*len,py+nx*len);
+    glints.lineTo(px+nx*.036,py+ny*.036);glints.lineTo(px+ny*len,py-nx*len);glints.closePath();
+   }
+  }
+ }
+ shapes.forEach((path,j)=>{const a=far[j];for(let i=a.length-2;i>=0;i-=2)path.lineTo(a[i],a[i+1]);path.closePath()});
+ return {shapes,glints};
+}
+// A small seamless wash shared by all reaches. Color and transparency
+// vary in map space, so the grain does not slide across the banks.
+let washes95;
+function riverPigments95(x){
+ const cloud=periodic(1705,6),ripples=periodic(431,34),flecks=periodic(873,104);
+ return [[95,114,52,48],[185,165,104,102],[103,158,142,255],[62,131,144,177],[38,86,113,139]].map(([r,g,b,a],j)=>{
+  const tile=make(256,256),c=X(tile),im=c.createImageData(256,256);
+  for(let i=0;i<65536;i++){
+   const u=(i%256)/256,v=(i>>8)/256,n=cloud(u,v),m=ripples(u,v),f=flecks(u,v);
+   const p=n*25+m*18+f*10;
+   im.data[i*4]=r+p;im.data[i*4+1]=g+p;im.data[i*4+2]=b+p;
+   im.data[i*4+3]=j===2?255:a*(.86+.68*n+.48*m+.23*f);
+  }
+  c.putImageData(im,0,0);
+  const pattern=x.createPattern(tile,'repeat');pattern.setTransform(new DOMMatrix().scale((9+j*.63)/256));
+  return pattern;
+ });
+}
+function watercolor95(x,visible,z,k){
+ const fade=smooth71((z-1)/4);
+ for(const r of visible)r.paint??=banks95(r);
+ if(!visible.length)return;
+ const colors=washes95??=riverPigments95(x);
+ for(let j=0;j<5;j++){
+  x.fillStyle=colors[j];x.globalAlpha=[.92,.84,.99,.87,.7][j];
+  for(const r of visible)x.fill(r.paint.shapes[j]);
+  if(j===2){
+   // Continuous thalweg across joins, including subpixel tributaries.
+   x.globalAlpha=1;x.strokeStyle=colors[2];
+   for(const r of visible){x.lineWidth=Math.max(1.35/k,r.w*.092);x.stroke(r.path)}
+  }
+  if(j===3){
+   x.strokeStyle=colors[3];
+   for(const r of visible){x.lineWidth=r.w*.074;x.stroke(r.path)}
+  }
+ }
+ x.fillStyle='rgba(225,239,209,.76)';x.globalAlpha=fade;
+ for(const r of visible)x.fill(r.paint.glints);
+ x.globalAlpha=1;
+}
+ // Widths in the lab were expressed at two backing pixels per CSS pixel.
+ // Geometry here stays in world units. Cache the original paths by polyline.
+ const reaches=new WeakMap();
+ function rivers(ctx,lines,x0,y0,x1,y1,z,dpr,v,curve){
+  const visible=[];
+  for(const line of lines){
+   const b=line.bb;
+   if(b[2]<x0-6||b[0]>x1+6||b[3]<y0-6||b[1]>y1+6||line.a.length<4)continue;
+   let r=reaches.get(line.a);
+   if(!r){
+    const path=new Path2D();curve(path,line.a,0,0,1);
+    r={p:line.a,b:line.b,w:line.w,path};reaches.set(line.a,r);
+   }
+   visible.push(r);
+  }
+  ctx.save();
+  ctx.setTransform(z*dpr,0,0,z*dpr,v.x*dpr,v.y*dpr);
+  ctx.lineCap=ctx.lineJoin='round';
+  watercolor95(ctx,visible.sort((a,b)=>a.w-b.w),z,z*dpr);
+  ctx.restore();
+ }
+
+ // Per-variant silhouettes, not a full-resolution height map of the world.
+ const profiles=new Map(),shadows=new Map();
+ let texture,sample;
+ function profile(m,sets,atlas){
+  const key=m.set+':'+m.v;
+  if(profiles.has(key))return profiles.get(key);
+  sample??=make(96,96);
+  const c=sample.getContext('2d',{willReadFrequently:true});
+  c.clearRect(0,0,96,96);c.drawImage(atlas,...sets[m.set].r[m.v].slice(0,4),0,0,96,96);
+  const data=c.getImageData(0,0,96,96).data;
+  const foot=make(96,112),ctx=X(foot),im=ctx.createImageData(96,112),z=new Uint8Array(96*96);
+  const hill=sets[m.set].kind==='hill';
+  for(let i=0;i<96;i++){
+   let base=95,top=0;
+   while(base>=0&&data[(base*96+i)*4+3]<38)base--;
+   while(top<=base&&data[(top*96+i)*4+3]<45)top++;
+   if(base<=top)continue;
+   const span=base-top+1;
+   for(let j=top;j<=base;j++){
+    const a=data[(j*96+i)*4+3]/255,t=(base-j)/span;
+    z[j*96+i]=255*a*Math.min(1,span/60)*(hill?.24*Math.sin(t*Math.PI):t);
+   }
+   const radius=Math.min(15,span*.36);
+   for(let j=Math.max(top,Math.floor(base-radius));j<base+radius;j++){
+    const t=(j-base)/radius;
+    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20);
+   }
+  }
+  ctx.putImageData(im,0,0);
+  const result={foot,z};profiles.set(key,result);return result;
+ }
+ function shade(ctx,m,atlas,r,x,y,w,h,an){
+  const key=m.set+':'+m.v;
+  let tile=shadows.get(key);
+  if(!tile){
+   const single=m.set.startsWith('tree_s_');
+   let u=60,v=(an+.12)*48+10;
+   if(single){
+    sample??=make(96,96);
+    const c=sample.getContext('2d',{willReadFrequently:true});
+    c.clearRect(0,0,48,48);c.drawImage(atlas,...r.slice(0,4),0,0,48,48);
+    const d=c.getImageData(0,0,48,48).data;
+    for(let j=47;j>=26;j--){
+     let n=0,sum=0;
+     for(let i=14;i<34;i++)if(d[(j*48+i)*4+3]>165){sum+=i+.5;n++}
+     if(n){u=12+2*sum/n;v=j+10.5;break}
+    }
+   }
+   tile=make(144,80);
+   const c=X(tile);
+   c.save();c.translate(u,v);c.transform(1,0,-.32,-.21,0,0);
+   c.globalAlpha=.34;c.drawImage(atlas,...r.slice(0,4),12-u,20-2*v,96,96);
+   c.restore();c.globalCompositeOperation='source-in';c.fillStyle='#242c22';c.fillRect(0,0,144,80);
+   c.globalCompositeOperation='source-over';
+   blot(c,u+6,v+1,single?35:49,single?8:12,'35,40,26',.36);
+   blot(c,u,v,single?19:36,single?4:7,'30,30,18',single?.62:.35);
+   shadows.set(key,tile);
+  }
+  ctx.drawImage(tile,x-w/8,y-h*10/48,w*1.5,h*80/48);
+ }
+ const groups=new WeakMap();
+ function grove(s,peaks,sets,atlas){
+  if(groups.has(s))return groups.get(s);
+  const sr=sets[s.set].r[s.v],height=s.w*sr[3]/sr[2];
+  const near=peaks.filter(p=>Math.abs(p.x-s.x)<(p.w+s.w)*.5&&s.y>p.y0-height&&s.y<p.y0+p.h+height);
+  function slope(x,y){
+   let level=0;
+   for(const p of near){
+    const i=Math.floor((x-p.x0)*96/p.w),j=Math.floor((y-p.y0)*96/p.h);
+    if(i>=0&&i<96&&j>=0&&j<96)level=Math.max(level,profile(p.m,sets,atlas).z[j*96+i]);
+   }
+   return level;
+  }
+  const grade=Math.max(slope(s.x,s.y),slope(s.x-s.w*.38,s.y),slope(s.x+s.w*.38,s.y));
+  const canopy=sets[s.set].kind==='forest';
+  if(grade<(canopy?30:14)||s.c||s.set.startsWith('tree_s_')){
+   const result=grade>145&&!s.c?[]:[s];groups.set(s,result);return result;
+  }
+  const set='tree_s_'+(s.set.endsWith('fir')?'pine':s.set.endsWith('olv')?'olv':'oak');
+   const roll=rng(Math.imul(Math.round(s.x*16),73856093)^Math.imul(Math.round(s.y*16),19349663)^s.v);
+   const nearby=[],count=canopy?8+Math.floor(roll()*6):3+Math.floor(roll()*2);
+   const angle=roll()*Math.PI,dx=.2*Math.cos(angle),dy=.14*Math.sin(angle);
+   for(let tries=0;tries<count*6&&nearby.length<count;tries++){
+    const side=roll()<.6?1:-1,theta=roll()*Math.PI*2,r=Math.sqrt(roll());
+    const u=side*dx+Math.cos(theta)*r*(canopy?.32:.41);
+    const v=side*dy+Math.sin(theta)*r*.26;
+    const width=s.w*(canopy?.114+.052*roll():.25+.1*roll());
+    if(Math.abs(u)+width/(2*s.w)>.5||Math.abs(v)>.27)continue;
+    const kind=s.set==='tree_can_mix'&&roll()<.35?'tree_s_pine':set;
+    const n=sets[kind]?.r.length;
+    if(!n)continue;
+    const x=s.x+u*s.w,y=s.y+v*height;
+    if(nearby.some(p=>Math.hypot(p.x-x,(p.y-y)*1.32)<.35*(p.w+width)))continue;
+    if(Math.max(slope(x,y),slope(x-width*.4,y),slope(x+width*.4,y))>68)continue;
+    const variant=Math.floor(roll()*n);
+    nearby.push({...s,set:kind,v:variant,r:sets[kind].r[variant],an:sets[kind].anchor,x,y,w:width});
+   }
+   groups.set(s,nearby);return nearby;
+ }
+ let apron;
+ function paint(c,q,sets,atlas,L,x0,y0,x1,y1,draw){
+  const peaks=[],trees=[];
+  for(const m of q){
+   const st=sets[m.set],r=st.r[m.v],h=m.w*r[3]/r[2],x=m.x-m.w/2,y=m.y-h*st.anchor;
+   if(['mountain','impass','hill'].includes(st.kind)){
+    peaks.push({m,x:m.x,w:m.w,h,x0:x,y0:y});
+   }
+   if(x>x1+4||x+m.w*1.45<x0||y>y1+4||y+h*1.5<y0)continue;
+   if(m.set.startsWith('tree_'))trees.push(m);
+   else draw(c,m,L,x0,y0,x1,y1);
+  }
+  const visible=peaks.filter(p=>p.x0<x1&&p.x0+p.w>x0&&p.y0<y1&&p.y0+p.h*1.17>y0);
+  if(visible.length){
+   texture??=transition95();
+   apron??=make(c.canvas.width,c.canvas.height);
+   const a=X(apron);
+   a.setTransform(1,0,0,1,0,0);a.clearRect(0,0,apron.width,apron.height);
+   a.setTransform(c.getTransform());
+   for(const p of visible){
+    const {foot}=profile(p.m,sets,atlas);
+    a.drawImage(foot,p.x0,p.y0,p.w,p.h*112/96);
+   }
+   a.globalCompositeOperation='source-in';
+   const pat=a.createPattern(texture,'repeat');
+   pat.setTransform(new DOMMatrix().scale(21/512));
+   a.fillStyle=pat;a.fillRect(x0-1,y0-1,x1-x0+2,y1-y0+2);
+   a.globalCompositeOperation='source-over';
+   c.save();c.setTransform(1,0,0,1,0,0);c.drawImage(apron,0,0);c.restore();
+  }
+  const list=[];
+  for(const tree of trees)list.push(...grove(tree,peaks,sets,atlas));
+  for(const m of list.sort((a,b)=>a.y-b.y)){
+   const st=sets[m.set],r=st.r[m.v],h=m.w*r[3]/r[2];
+   shade(c,m,atlas,r,m.x-m.w/2,m.y-h*st.anchor,m.w,h,st.anchor);
+   draw(c,m,L,x0,y0,x1,y1);
+  }
+ }
+ return {rivers,paint};
+}
+const mapArt95=terrainArt95((w,h)=>{
+ const c=document.createElement('canvas');c.width=w;c.height=h;return c;
+});
 // Terrain sprites: bounded, world-aligned raster cache. The baked background
 // is the complete fallback; switching to the live layer is atomic, not animated.
 const TCH = { vis:new Set(), m:new Map(), use:0, MAX:640, P:256, LV:[3,6,12,24],
@@ -5508,12 +5833,15 @@ function tchBuild(L, f, cx, cy) {   // построение куска в осн
   q.sort((a, b) => a.y - b.y);
   const cv = document.createElement('canvas'); cv.width = cv.height = P + 2; const c = cv.getContext('2d');   // запас 1 px по краям — без швов при масштабировании
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.setTransform(L, 0, 0, L, 1 - X0 * L, 1 - Y0 * L);
-  const e0 = 1 / L; for (const m of q) spriteDraw(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
+  const e0 = 1 / L;
+  if (ISWC && f===2) mapArt95.paint(c,q,TSP.sets,TSP.atlas,L,X0-e0,Y0-e0,X1+e0,Y1+e0,spriteDraw);
+  else for (const m of q) spriteDraw(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
   if (f === FSH) { c.setTransform(1, 0, 0, 1, 0, 0); const im = c.getImageData(0, 0, P + 2, P + 2); shadePx(im.data); c.putImageData(im, 0, 0); }   // AD2
   return { cv, use: 0 };
 }
 // фоновый поток: исходник — функция ниже (самодостаточная), запускается из Blob
 function tchWorkerMain() {
+  let art=null;
   let LSOFT = null, A = null, AD = null, S = null, TONES = null, G = null, CELL = 64, CW = 0, SEA = null, SEAK = 0.5; const T = new Map();
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   function tint(set, v, tone0) {
@@ -5560,7 +5888,8 @@ function tchWorkerMain() {
     q.sort((a, b) => a.y - b.y);
     const cv = new OffscreenCanvas(P + 2, P + 2), c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
     c.setTransform(L, 0, 0, L, 1 - X0 * L, 1 - Y0 * L); const e0 = 1 / L;
-    for (const m of q) sprite(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
+    if(art && f===2) art.paint(c,q,S,A,L,X0-e0,Y0-e0,X1+e0,Y1+e0,sprite);
+    else for (const m of q) sprite(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
     if (LSOFT) { c.globalCompositeOperation = 'destination-in'; c.drawImage(LSOFT, X0 - e0, Y0 - e0, CS + 2 * e0, CS + 2 * e0, X0 - e0, Y0 - e0, CS + 2 * e0, CS + 2 * e0); c.globalCompositeOperation = 'source-over'; }   // P3: всё — в пределах видимой суши
     if (f === 0.5) { c.setTransform(1, 0, 0, 1, 0, 0); const im = c.getImageData(0, 0, P + 2, P + 2), d = im.data;   // AD2: светотень — серый кусок готовится здесь, один раз
       for (let o = 0; o < d.length; o += 4) { const a = d[o + 3]; if (!a) continue; const g = (d[o] * 0.2126 + d[o + 1] * 0.7152 + d[o + 2] * 0.0722) / 255 * 0.8; d[o] = d[o + 1] = d[o + 2] = 0; d[o + 3] = a * (1 - g) * 0.5; }
@@ -5570,6 +5899,7 @@ function tchWorkerMain() {
   onmessage = e => {
     const d = e.data;
     if (d.t === 'init') {
+      if(d.watercolor)art=terrainArt95((w,h)=>new OffscreenCanvas(w,h));
       A = d.atlas; S = d.sets; TONES = d.tones; CELL = d.cell; CW = d.cw;
       const ac = new OffscreenCanvas(A.width, A.height); AD = ac.getContext('2d', { willReadFrequently: true }); AD.drawImage(A, 0, 0);
       G = new Map(); for (const o of d.items) { const k = Math.floor(o.y / CELL) * CW + Math.floor(o.x / CELL); let a = G.get(k); if (!a) G.set(k, a = []); a.push(o); }
@@ -5585,7 +5915,7 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
   if (TCH.wst || HEADLESS || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') { TCH.wst = TCH.wst || -1; return; }
   TCH.wst = 1;
   try {
-    const url = URL.createObjectURL(new Blob(['(' + tchWorkerMain.toString() + ')()'], { type: 'text/javascript' })), w = new Worker(url);
+    const url = URL.createObjectURL(new Blob([terrainArt95.toString(), '\n(' + tchWorkerMain.toString() + ')()'], { type: 'text/javascript' })), w = new Worker(url);
     w.onmessage = e => { const d = e.data;
       if (d.t === 'done') {
         TCH.pend.delete(d.key);
@@ -5599,7 +5929,7 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
     w.onerror = () => { TCH.wst = -1; scheduleVector(); };
     createImageBitmap(atlas).then(bm => {
       const it = items.map(o => ({ x: o.x, y: o.y, w: o.w, set: o.set, v: o.v, tone: o.tone, c: o.c ? 1 : 0, kd: o.kd }));
-      w.postMessage({ t: 'init', atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
+      w.postMessage({ t: 'init', watercolor: ISWC, atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, kind: s.kind, rel: s.rel, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
       TCH.w = w; TCH.wst = 2; scheduleVector();
     }).catch(() => { TCH.wst = -1; scheduleVector(); });
   } catch (e) { TCH.wst = -1; }
@@ -5804,12 +6134,13 @@ function paintVector() {
     ctx.drawImage(img, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dx0, dy0, dx1 - dx0, dy1 - dy0);
     if(terrain)drawHiTiles(ctx,vx0,vy0,vx1,vy1,toS,HIC);
     else if(z*dpr>=1.15&&HS.idx)drawHiTiles(ctx,vx0,vy0,vx1,vy1,toS,HS);
+    seaPaint95(ctx,vx0,vy0,vx1,vy1,z,dpr,v);
     if(terrain)groundDetail(ctx,vx0,vy0,vx1,vy1,z,dpr,v);
   } else { ctx.fillStyle = '#808080'; ctx.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0); }
   PM('подложка, плитки');
   const polNow = polA() > 0 && G && G.prov && PIX.ids;
   if (polNow) { PM('подложка, плитки'); if(terrain&&terrain.f===FSH)polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('горы-светотень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
-  if(terrain||!ISWC)riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
+  if(terrain||!ISWC||(UI.mapMode!=='pol'&&z>GEO_T0))riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('деревья, рельеф'); }
   if (UI.roadsOn) roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: дороги');   // AD7: опыт — дороги выключены (UI.roadsOn = true — вернуть)   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
   if(terrain)landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, true);   // AE: водопады — под значками поселений
@@ -6422,7 +6753,97 @@ function seaGLInit() {
     const cv = document.createElement('canvas'); cv.id = 'seagl'; cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:1';
     $('mapwrap').insertBefore(cv, $('wavecv'));
     const gl = cv.getContext('webgl', { premultipliedAlpha: true, preserveDrawingBuffer: true, alpha: true, antialias: false }); if (!gl) return;
-    const FS = `precision highp float;
+    const FS = ISWC ? `precision highp float;
+uniform vec2 uRes,uMap; uniform vec4 uView;
+uniform float uT,uFoam; uniform sampler2D uSea,uSeaB;
+float hash(vec2 p){
+ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 p){
+ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+// Overview surf. Each overlapping shore patch has its own impact clock.
+// Timing follows the original 1.3 s approach, 0.6 s flash, 2.6 s foam tail.
+float overview(vec2 p,float d,float t,float z,float exposure){
+ if(d>5.6)return 0.;
+ vec2 grid=p/14.;
+ float best=0.;
+ for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+  vec2 id=floor(grid)+vec2(float(i),float(j));
+  float seed=hash(id+17.3);
+  float tau=mod(t+seed*9.,5.4+4.1*hash(id+5.7))-1.3;
+  if(tau>2.6)continue;
+  vec2 offset=(grid-id)*vec2(1.,1.05);
+  float envelope=1.-smoothstep(.13,.88,length(offset));
+  float u=clamp(-tau/1.3,0.,1.);
+  float approach=(1.-smoothstep(.45,1.,u))*(1.-smoothstep(-.2,.12,tau));
+  float flash=smoothstep(-.065,.07,tau)*(1.-smoothstep(.07,.6,tau));
+  float tail=smoothstep(0.,.17,tau)*(1.-smoothstep(.15,2.6,tau));
+  float width=.65+1.05/z;
+  float crest=(d-(.54+2.35*u*u))/width;
+  float foamD=(d-(.62+.42*max(tau,0.)))/(width*1.35);
+  float pulse=(.27*approach+.91*flash)*exp(-crest*crest)+.46*tail*exp(-foamD*foamD);
+  best=max(best,envelope*pulse);
+ }
+ return best*(.69+.31*exposure)*(.66+.46*noise(p*.55))*(1.-smoothstep(4.,5.6,d));
+}
+void main(){
+ vec2 p=(vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y)/uView.w-uView.xy)/uView.z;
+ if(any(lessThan(p,vec2(0.)))||any(greaterThan(p,uMap))){gl_FragColor=vec4(0.);return;}
+ vec2 m=p/uMap;
+ float z=max(.1,uView.z),time=uT;
+ float closeView=smoothstep(3.5,6.5,z);
+ vec4 motion=vec4(1.,.77*uFoam,closeView,(1.-closeView)*uFoam);
+ float sea=texture2D(uSea,m).a;
+ if(sea<.01){gl_FragColor=vec4(0.);return;}
+ vec3 coast=vec3(texture2D(uSeaB,m).r,sea,1.);
+ float wet=smoothstep(.48,.97,coast.g);
+ if(wet<.001){gl_FragColor=vec4(0.);return;}
+ float d=coast.r*30.,t=time,amp=motion.x,surf=motion.y;
+ float detail=smoothstep(3.,10.,z);
+ float burst=0.;
+ if(motion.w>0. && surf>0.)burst=motion.w*min(1.3,surf*1.28)*overview(p,d,t,z,coast.b);
+ const vec3 whiteWater=vec3(.92,.98,.95);
+ if(motion.z<=0.){float opacity=wet*min(.86,burst);gl_FragColor=vec4(whiteWater*opacity,opacity);return;}
+ float openWater=mix(.28,1.,coast.b)*(.38+.62*smoothstep(.3,7.,d));
+ float warp=noise(p*.46+vec2(.055*t,-.11*t));
+ float grain=noise(p*vec2(1.7,3.8)+vec2(-.18*t,.28*t));
+ float bend=noise(p*.135+vec2(-.031*t,.05*t));
+ float eddy=noise(p*vec2(.31,.76)+vec2(.044*t,-.09*t));
+ float body=sin(dot(p,vec2(.68,2.1))-1.43*t+3.4*warp+8.*bend);
+ float crossWave=sin(dot(p,vec2(-1.38,3.77))-1.91*t+3.5*eddy-5.*bend);
+ float fine=sin(dot(p,vec2(1.9,8.4))-2.63*t+4.5*warp+1.2*grain+6.2*eddy);
+ float h=.49*body+.32*crossWave+.19*fine*detail;
+ float light=smoothstep(.44,.9,h+.19*(grain-.5));
+ float streak=detail*smoothstep(.6,.95,fine)*smoothstep(.48,.78,grain)*smoothstep(.03,.61,h);
+ float grouping=noise(p*.19+vec2(.04*t,.03*t));
+ float shine=(.065*max(h,0.)+.19*light+.19*streak)*(.15+1.35*smoothstep(.22,.85,grouping));
+ float shadow=.15*max(-h,0.);
+ // Positive phase speed in the distance coordinate moves crests toward d=0.
+ float phase=d*2.85+t*1.95+2.3*warp+.62*grain+1.65*bend;
+ float swell=.5+.5*cos(phase);
+ float lip=smoothstep(.74,.99,swell);
+ float lace=smoothstep(.24,.8,grain+.25*warp-.13);
+ float breaker=(1.-smoothstep(.65,4.7,d))*lip*(.20+.68*lace);
+ float wash=(1.-smoothstep(.1,1.34,d))*(.15+.34*swell)*(.38+.8*grain);
+ float foam=surf*(breaker+wash)*(.52+.56*grouping)*mix(.62,1.,coast.b);
+ foam+=.25*max(amp-1.,0.)*light*lace*openWater;
+ float sun=shine*amp*openWater,shade=shadow*amp*openWater;
+ float a=sun+shade+foam;
+ vec3 rgb=(sun*vec3(.65,.89,.92)+shade*vec3(.015,.092,.17)+foam*vec3(.89,.97,.92))/max(a,.0001);
+ float base=motion.z*min(a,.83);
+ if(burst>0.){
+  burst=min(.86,burst);float total=base+(1.-base)*burst;
+  rgb=mix(rgb,whiteWater,burst/max(total,.0001));
+  base=min(.86,total);
+ }
+ float opacity=wet*base;
+ vec3 tint=mix(vec3(.26,.64,.65),vec3(.065,.29,.43),smoothstep(0.,18.,d));
+ float washAlpha=wet*closeView*.22*(1.-opacity);
+ gl_FragColor=vec4(rgb*opacity+tint*washAlpha,opacity+washAlpha);
+}` : `precision highp float;
 uniform vec2 uRes; uniform vec4 uView; uniform vec2 uMap; uniform float uT; uniform vec2 uWind; uniform sampler2D uSea, uSeaB;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
@@ -6461,8 +6882,32 @@ void main(){
       for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };
     tex(WV.mask, 0);
+    if(ISWC){
+      // Original half-size sea mask. Two chamfer sweeps give world distance
+      // to the nearest shore without allocating a full world HD texture.
+      const w=WV.mw,h=WV.mh,d=WV.md.slice();
+      for(let i=0;i<d.length;i++)d[i]=d[i]>=128?240:0;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const i=y*w+x;
+        if(x)d[i]=Math.min(d[i],d[i-1]+16);
+        if(y)d[i]=Math.min(d[i],d[i-w]+16,x?d[i-w-1]+23:255,x+1<w?d[i-w+1]+23:255);
+      }
+      for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+        const i=y*w+x;
+        if(x+1<w)d[i]=Math.min(d[i],d[i+1]+16);
+        if(y+1<h)d[i]=Math.min(d[i],d[i+w]+16,x?d[i+w-1]+23:255,x+1<w?d[i+w+1]+23:255);
+      }
+      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,w,h,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,d);
+      if(gl.getError()!==gl.NO_ERROR)throw Error('Sea texture upload failed');
+    }else{
     const bc = document.createElement('canvas'); bc.width = WV.mask.width; bc.height = WV.mask.height; const bx = bc.getContext('2d'); bx.filter = 'blur(7px)'; bx.drawImage(WV.mask, 0, 0); tex(bc, 1);
-    const U = {}; for (const n of ['uRes', 'uView', 'uMap', 'uT', 'uWind', 'uSea', 'uSeaB']) U[n] = gl.getUniformLocation(pr, n);
+    }
+    const U = {}; for (const n of ['uRes', 'uView', 'uMap', 'uT', 'uWind', 'uSea', 'uSeaB', 'uFoam']) U[n] = gl.getUniformLocation(pr, n);
     gl.uniform1i(U.uSea, 0); gl.uniform1i(U.uSeaB, 1);
     Object.assign(SGL, { ok: true, cv, gl, U });
   } catch (e) { SGL.ok = false; }
@@ -6475,7 +6920,7 @@ function seaGLDraw(T, dpr, Wd, Hd, show) {
   const v = UI.view, wl = Math.hypot(WIND[0], WIND[1]);
   gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.uniform2f(U.uRes, W, H); gl.uniform4f(U.uView, v.x, v.y, v.z, dpr); gl.uniform2f(U.uMap, MAPINFO.W, MAPINFO.H);
-  gl.uniform1f(U.uT, T); gl.uniform2f(U.uWind, WIND[0] / wl, WIND[1] / wl);
+  gl.uniform1f(U.uFoam, WV.foam ? 1 : 0); gl.uniform1f(U.uT, T); gl.uniform2f(U.uWind, WIND[0] / wl, WIND[1] / wl);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); return true;
 }
 /* --- вулканы (ближний уровень): Этна по датам (спокойна → активна → извержение 1329 г.: лава проявляется и гаснет плавно, свечение
@@ -6730,8 +7175,8 @@ function waveFrame0(now) {
   x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.clearRect(0, 0, CW, CH);
   if (WV.sv) { const s = WV.sv, kz = z / s.z; x.imageSmoothingEnabled = true; x.drawImage(SL, dpr * (v.x - s.x * kz), dpr * (v.y - s.y * kz), CW * kz, CH * kz); }
   // 3) прибой — каждый кадр (плавно)
-  if (WV.foam) foamLoad();
-  if (WV.foam && FM.ok && zs > 0.4) {
+  if (WV.foam && !(ISWC && gl)) foamLoad();
+  if (WV.foam && !(ISWC && gl) && FM.ok && zs > 0.4) {
     WV.fc = (WV.fc || 0) + 1;
     const K = z * dpr > 3.2 ? 3 : z * dpr > 1.7 ? 2 : 1;   // вблизи пена считается в 2–3 раза подробнее — гладкие кромки
     const key = Math.max(0, Math.floor(vx0 / 2) - 2) + ',' + Math.max(0, Math.floor(vy0 / 2) - 2) + ',' + K;

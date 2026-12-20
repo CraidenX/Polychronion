@@ -124,6 +124,7 @@ function rivCut() {
 function riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   const u = geoU(z); if (u <= 0) return; if (RIVS.st !== 2) { rivLoad(); return; }
   if (!RIVS.cut && PIX.outer) rivCut();
+  if(ISWC && UI.mapMode!=='pol')return mapArt95.rivers(ctx,RIVS.lines,vx0,vy0,vx1,vy1,z,dpr,v,catmull);
   const k = dpr * z, ox = dpr * v.x, oy = dpr * v.y, zs = Math.pow(z / 4, 0.15) * dpr, groups = new Map();
   for (const r of RIVS.lines) {
     const b = r.bb; if (b[2] < vx0 - 4 || b[0] > vx1 + 4 || b[3] < vy0 - 4 || b[1] > vy1 + 4) continue;

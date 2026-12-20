@@ -21,6 +21,7 @@ MODULES = (
     "6_ui/30_map_interaction.js",
     "6_ui/40_map_base.js",
     "6_ui/50_map_features.js",
+    "6_ui/55_terrain_art.js",
     "6_ui/60_terrain_cache.js",
     "6_ui/70_map_animation.js",
     "6_ui/80_clock.js",

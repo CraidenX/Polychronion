@@ -252,6 +252,22 @@ const server=http.createServer((req,res)=>{
       },{},{timeout:60000,polling:200});
       await live.evaluate(()=>paintVector());
     }
+    // Terrain 2D: exercise the native atlas, the main-thread fallback and
+    // the same river junction at two fractional camera positions.
+    await live.evaluate(()=>setMapMode('geo'));
+    await live.waitForFunction(()=>!!(marine95.tile&&RIVS.st===2),{},{timeout:30000});
+    const art=await live.evaluate(()=>{
+      const sample=(cx,cy)=>tchBuild(6,2,cx,cy).cv.getContext('2d').getImageData(0,0,258,258).data.some((a,i)=>i%4===3&&a>60);
+      const canvas=document.createElement('canvas');canvas.width=360;canvas.height=240;
+      const ctx=canvas.getContext('2d');
+      const channels=[8,8.35].map(z=>{
+        ctx.clearRect(0,0,360,240);
+        mapArt95.rivers(ctx,RIVS.lines,1930,598,2000,640,z,1,{x:180-1965.5*z,y:120-618.5*z},catmull);
+        return ctx.getImageData(176,116,8,8).data.some((a,i)=>i%4===3&&a>100);
+      });
+      return {channels,relief:sample(40,17)||sample(39,18)||sample(41,17),worker:TCH.wst};
+    });
+    assert.deepEqual(art,{channels:[true,true],relief:true,worker:2});
     assert.deepEqual(liveErrors,[],'normal game browser errors');
     console.log('LIVE TERRAIN '+JSON.stringify(liveSamples));
     await live.close();
