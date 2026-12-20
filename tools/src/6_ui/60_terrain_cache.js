@@ -31,12 +31,15 @@ function tchBuild(L, f, cx, cy) {   // построение куска в осн
   q.sort((a, b) => a.y - b.y);
   const cv = document.createElement('canvas'); cv.width = cv.height = P + 2; const c = cv.getContext('2d');   // запас 1 px по краям — без швов при масштабировании
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.setTransform(L, 0, 0, L, 1 - X0 * L, 1 - Y0 * L);
-  const e0 = 1 / L; for (const m of q) spriteDraw(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
+  const e0 = 1 / L;
+  if (ISWC && f===2) mapArt95.paint(c,q,TSP.sets,TSP.atlas,L,X0-e0,Y0-e0,X1+e0,Y1+e0,spriteDraw);
+  else for (const m of q) spriteDraw(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
   if (f === FSH) { c.setTransform(1, 0, 0, 1, 0, 0); const im = c.getImageData(0, 0, P + 2, P + 2); shadePx(im.data); c.putImageData(im, 0, 0); }   // AD2
   return { cv, use: 0 };
 }
 // фоновый поток: исходник — функция ниже (самодостаточная), запускается из Blob
 function tchWorkerMain() {
+  let art=null;
   let LSOFT = null, A = null, AD = null, S = null, TONES = null, G = null, CELL = 64, CW = 0, SEA = null, SEAK = 0.5; const T = new Map();
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   function tint(set, v, tone0) {
@@ -83,7 +86,8 @@ function tchWorkerMain() {
     q.sort((a, b) => a.y - b.y);
     const cv = new OffscreenCanvas(P + 2, P + 2), c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
     c.setTransform(L, 0, 0, L, 1 - X0 * L, 1 - Y0 * L); const e0 = 1 / L;
-    for (const m of q) sprite(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
+    if(art && f===2) art.paint(c,q,S,A,L,X0-e0,Y0-e0,X1+e0,Y1+e0,sprite);
+    else for (const m of q) sprite(c, m, L, X0 - e0, Y0 - e0, X1 + e0, Y1 + e0);
     if (LSOFT) { c.globalCompositeOperation = 'destination-in'; c.drawImage(LSOFT, X0 - e0, Y0 - e0, CS + 2 * e0, CS + 2 * e0, X0 - e0, Y0 - e0, CS + 2 * e0, CS + 2 * e0); c.globalCompositeOperation = 'source-over'; }   // P3: всё — в пределах видимой суши
     if (f === 0.5) { c.setTransform(1, 0, 0, 1, 0, 0); const im = c.getImageData(0, 0, P + 2, P + 2), d = im.data;   // AD2: светотень — серый кусок готовится здесь, один раз
       for (let o = 0; o < d.length; o += 4) { const a = d[o + 3]; if (!a) continue; const g = (d[o] * 0.2126 + d[o + 1] * 0.7152 + d[o + 2] * 0.0722) / 255 * 0.8; d[o] = d[o + 1] = d[o + 2] = 0; d[o + 3] = a * (1 - g) * 0.5; }
@@ -93,6 +97,7 @@ function tchWorkerMain() {
   onmessage = e => {
     const d = e.data;
     if (d.t === 'init') {
+      if(d.watercolor)art=terrainArt95((w,h)=>new OffscreenCanvas(w,h));
       A = d.atlas; S = d.sets; TONES = d.tones; CELL = d.cell; CW = d.cw;
       const ac = new OffscreenCanvas(A.width, A.height); AD = ac.getContext('2d', { willReadFrequently: true }); AD.drawImage(A, 0, 0);
       G = new Map(); for (const o of d.items) { const k = Math.floor(o.y / CELL) * CW + Math.floor(o.x / CELL); let a = G.get(k); if (!a) G.set(k, a = []); a.push(o); }
@@ -108,7 +113,7 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
   if (TCH.wst || HEADLESS || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') { TCH.wst = TCH.wst || -1; return; }
   TCH.wst = 1;
   try {
-    const url = URL.createObjectURL(new Blob(['(' + tchWorkerMain.toString() + ')()'], { type: 'text/javascript' })), w = new Worker(url);
+    const url = URL.createObjectURL(new Blob([terrainArt95.toString(), '\n(' + tchWorkerMain.toString() + ')()'], { type: 'text/javascript' })), w = new Worker(url);
     w.onmessage = e => { const d = e.data;
       if (d.t === 'done') {
         TCH.pend.delete(d.key);
@@ -122,7 +127,7 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
     w.onerror = () => { TCH.wst = -1; scheduleVector(); };
     createImageBitmap(atlas).then(bm => {
       const it = items.map(o => ({ x: o.x, y: o.y, w: o.w, set: o.set, v: o.v, tone: o.tone, c: o.c ? 1 : 0, kd: o.kd }));
-      w.postMessage({ t: 'init', atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
+      w.postMessage({ t: 'init', watercolor: ISWC, atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, kind: s.kind, rel: s.rel, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
       TCH.w = w; TCH.wst = 2; scheduleVector();
     }).catch(() => { TCH.wst = -1; scheduleVector(); });
   } catch (e) { TCH.wst = -1; }
@@ -327,13 +332,15 @@ function paintVector() {
     ctx.drawImage(img, vx0 * k, vy0 * k, (vx1 - vx0) * k, (vy1 - vy0) * k, dx0, dy0, dx1 - dx0, dy1 - dy0);
     if(terrain)drawHiTiles(ctx,vx0,vy0,vx1,vy1,toS,HIC);
     else if(z*dpr>=1.15&&HS.idx)drawHiTiles(ctx,vx0,vy0,vx1,vy1,toS,HS);
+    seaPaint95(ctx,vx0,vy0,vx1,vy1,z,dpr,v);
     if(terrain)groundDetail(ctx,vx0,vy0,vx1,vy1,z,dpr,v);
   } else { ctx.fillStyle = '#808080'; ctx.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0); }
   PM('подложка, плитки');
   const polNow = polA() > 0 && G && G.prov && PIX.ids;
   if (polNow) { PM('подложка, плитки'); if(terrain&&terrain.f===FSH)polModels(ctx, vx0, vy0, vx1, vy1, z, dpr, v); polFill(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: заливка'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('горы-светотень'); }   // Y5: горы — светотенью поверх заливки (в её тоне)   // W3: заливка держав — над подложкой и снежными хребтами, под реками, дорогами и поселениями
-  if(terrain||!ISWC)riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (!polNow) { PM('карта: реки'); terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain); PM('деревья, рельеф'); }
+  // Draw the channel continuously across terrain tile changes, below roads and settlement icons.
+  if(terrain||!ISWC||(UI.mapMode!=='pol'&&z>GEO_T0))riversSmall(ctx, vx0, vy0, vx1, vy1, z, dpr, v);   // J5: малые реки — линией (в ближних плитках их нет)
   if (UI.roadsOn) roadsDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: дороги');   // AD7: опыт — дороги выключены (UI.roadsOn = true — вернуть)   // X5: дороги — поверх рельефа (спрайты деревьев, холмов, кустов и кочек вблизи перекрывали полотно — дорога рвалась)
   if(terrain)landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, true);   // AE: водопады — под значками поселений
   settleDraw(ctx, vx0, vy0, vx1, vy1, z, dpr, v); PM('карта: поселения');   // K5: временные значки поселений

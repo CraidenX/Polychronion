@@ -88,6 +88,44 @@ function gdWorker() {   // K: слой резкой фактуры земли с
   } catch (e) { GD.wst = -1; }
   return false;
 }
+// Reuse a single camera-sized buffer for watercolor washes. Keep rivers,
+ // inland lakes and country colors outside the sea pass.
+const marine95={};
+function seaPaint95(ctx,x0,y0,x1,y1,z,dpr,v){
+  if(!ISWC||UI.mapMode==='pol'||!WV.mask)return;
+  if(!marine95.image){
+    const im=marine95.image=new Image();
+    im.onload=()=>{
+      const tile=document.createElement('canvas');
+      tile.width=tile.height=1024;
+      const c=tile.getContext('2d');
+      for(const i of [0,1])for(const j of [0,1]){
+        c.setTransform(i?-1:1,0,0,j?-1:1,i?1024:0,j?1024:0);
+        c.drawImage(im,0,0,512,512);
+      }
+      marine95.tile=tile;scheduleVector();
+    };
+    im.src='watercolor-sea.webp';
+  }
+  if(!marine95.tile)return;
+  const cv=marine95.cv??=document.createElement('canvas'),k=z*dpr;
+  if(cv.width!==ctx.canvas.width||cv.height!==ctx.canvas.height){
+    cv.width=ctx.canvas.width;cv.height=ctx.canvas.height;
+  }
+  const c=cv.getContext('2d');
+  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);
+  c.setTransform(k,0,0,k,v.x*dpr,v.y*dpr);
+  const pattern=marine95.pattern??=c.createPattern(marine95.tile,'repeat');
+  pattern.setTransform(new DOMMatrix().scale(95/1024));
+  c.fillStyle=pattern;c.fillRect(x0,y0,x1-x0,y1-y0);
+  c.globalCompositeOperation='destination-in';
+  c.drawImage(WV.mask,0,0,MAPINFO.W,MAPINFO.H);
+  c.globalCompositeOperation='source-over';
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha=.32;ctx.drawImage(cv,0,0);
+  ctx.globalAlpha=.46;ctx.globalCompositeOperation='soft-light';ctx.drawImage(cv,0,0);
+  ctx.restore();
+}
 function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
   const a = clamp((z * dpr - 4) / 4, 0, 1); if (a <= 0) return;
   if (!GD.st) gdLoad();
