@@ -176,7 +176,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 167, "date": "22.12.2026 10:00"};
+const GAME_VERSION = {"v": 168, "date": "22.12.2026 10:19"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -4141,7 +4141,11 @@ function icoLoad() {
         if(direction>.25&&S.pass_2)row[0]='pass_2';
         if(direction<-.25&&row[0]==='pass_2'&&S.pass_1)row[0]='pass_1';
       }
-      const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
+      const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => {
+        // Isolated inverted knoll south of the lake in Aetolia. Keep DK indices intact.
+        if(set==='lego_hill'&&v===1&&x===1369&&y===1345)return;
+        put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) });
+      });   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
       Object.assign(TSP, { st: 2, wf: t.wf || null, wfm: t.wfm || null, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
       for (const md of TSP.models) { md.img = new Image(); md.img.onload = () => scheduleVector(); md.img.src = md.file; }
@@ -4546,6 +4550,13 @@ function rivLoad() {
     fetch('holdzones.json').then(r => r.json()).then(z => { holdInit(z); HZ.P = HZ.poly.map(L => { const p = new Path2D(); for (const a of L) { p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); } return p; }); }).catch(() => {});   // AC: зоны охвата владений
     fetch('settlezones.json').then(r => r.json()).then(z => { RIVS.sz = z.zones; RIVS.lv = z.levels; for (const q of z.zones) if (q) q.P = q.poly.map(a => { const p = new Path2D(); p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); return p; }); scheduleVector(); }).catch(() => {});
     for (const e of j.edges) { const a = Float32Array.from(e.p); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < a.length; i += 2) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); } RIVS.lines.push({ a, w: e.w, b: e.b, o: e.o, bb: [x0, y0, x1, y1] }); }
+    const nodes=new Set(),junctions=new Set();
+    const ends=r=>[r.a[0]+','+r.a[1],r.a.at(-2)+','+r.a.at(-1)];
+    for(const r of RIVS.lines)for(const k of ends(r)){
+      if(nodes.has(k))junctions.add(k);
+      nodes.add(k);
+    }
+    for(const r of RIVS.lines)if(!r.b)r.joined=ends(r).map(k=>junctions.has(k));
     RIVS.br = b.bridges || []; RIVS.st = 2; VEC.key = ''; RIVS.bh = null; scheduleVector();
   }).catch(() => { RIVS.st = 3; });
 }
@@ -5534,6 +5545,9 @@ function falls167(m){
   const mask=x.getImageData(0,0,w,h).data;
   x.clearRect(0,0,w,h);x.drawImage(tintedSprite(m.set,0,m.tone),0,0);
   const im=x.getImageData(0,0,w,h),a=im.data,d=new Float32Array(w*h);
+  // Use the same soil grain as the foothills, sampled once per landmark.
+  const soil=mapArt95.soil(),n=soil.width;
+  const grainMap=soil.getContext('2d').getImageData(0,0,n,n).data;
   let outlet=null,best=0;
   for(let i=0;i<d.length;i++){
     const j=i*4,u=i%w,v=Math.floor(i/w);
@@ -5548,24 +5562,31 @@ function falls167(m){
     if(u+1<w)d[i]=Math.min(d[i],d[i+1]+1);
     if(v+1<h)d[i]=Math.min(d[i],d[i+w]+1);
     const water=Math.max(mask[j],mask[j+1],mask[j+2])/255;
-    const bank=clamp(1-d[i]/(w*.052),0,1)*(1-water);
-    const grain=.5+.5*Math.sin(.82*u+.31*v+Math.sin(.36*v)*2);
-    a[j+3]*=1-bank*(.82+.13*grain);
-    a[j]+=bank*(10+grain*7);a[j+1]+=bank*(16+grain*6);
-    a[j+2]-=bank*5;
+    const tx=Math.floor((m.x+u*m.w/w)*n/21)%n,ty=Math.floor((m.y+v*m.w/w)*n/21)%n;
+    const k=4*(ty*n+tx),grain=grainMap[k+3]/255;
+    const edge=clamp(1-d[i]/(w*(.045+.063*v/h)),0,1);
+    const bank=edge*edge*(3-2*edge)*(1-water);
+    const amount=bank*(.28+grain*.58);
+    a[j+3]*=1-bank*(.98-.26*grain);
+    for(let q=0;q<3;q++)a[j+q]+=(grainMap[k+q]-a[j+q])*amount;
   }
   x.putImageData(im,0,0);
-  return m.bank167={cv,outlet:best>.04?outlet:null};
+  const shadow=document.createElement('canvas');
+  shadow.width=w;shadow.height=h;
+  const sh=shadow.getContext('2d');
+  sh.filter='blur('+Math.max(1,w*.012)+'px)';
+  sh.drawImage(cv,0,0);sh.filter='none';
+  sh.globalCompositeOperation='source-in';sh.fillStyle='#283c22';sh.fillRect(0,0,w,h);
+  return m.bank167={cv,shadow,outlet:best>.04?outlet:null};
 }
 function waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,alpha){
   const b=falls167(m);
   ctx.save();ctx.setTransform(k,0,0,k,v.x*dpr,v.y*dpr);ctx.globalAlpha=alpha;
-  const ground=ctx.createRadialGradient(0,0,0,0,0,1);
-  ground.addColorStop(0,'rgba(49,62,43,.42)');ground.addColorStop(1,'rgba(73,98,57,0)');
-  ctx.save();ctx.translate(x0+w*.52,y0+h*.82);ctx.scale(w*.54,h*.28);
-  ctx.fillStyle=ground;ctx.fillRect(-1,-1,2,2);ctx.restore();
+  // Contact follows the cutout, including the two banks of the plunge pool.
+  ctx.save();ctx.globalAlpha=alpha*.27;
+  ctx.drawImage(b.shadow,x0+.10,y0+.19,w,h);ctx.restore();
   if(b.outlet&&RIVS.st===2&&b.lines!==RIVS.lines){
-    b.lines=RIVS.lines;b.link=null;
+    b.lines=RIVS.lines;b.link=null;b.stream=null;
     const x=x0+b.outlet[0]*w,y=y0+b.outlet[1]*h;
     let dist=Math.min(w*.32,7);
     for(const r of RIVS.lines){
@@ -5581,10 +5602,10 @@ function waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,alpha){
   }
   if(b.link){
     const [x,y,px,py,rw]=b.link;
-    ctx.beginPath();ctx.moveTo(x,y);ctx.bezierCurveTo(x,y+.35,px,py-.35,px,py);
-    ctx.lineCap='round';ctx.lineWidth=rw*.18+.45;ctx.strokeStyle='rgba(103,125,75,.38)';ctx.stroke();
-    ctx.lineWidth=rw*.18;ctx.strokeStyle='#538e92';ctx.stroke();
-    ctx.lineWidth=rw*.058;ctx.strokeStyle='rgba(187,218,191,.52)';ctx.stroke();
+    // Cache the outlet path with its parent reach and use the river renderer.
+    b.stream??=[{a:[x,y,x*.6+px*.4,y*.6+py*.4+.19,px,py],w:rw,b:false,joined:[true,true],
+      bb:[Math.min(x,px),Math.min(y,py),Math.max(x,px),Math.max(y,py)]}];
+    mapArt95.rivers(ctx,b.stream,x0-8,y0-8,x0+w+8,y0+h+8,k/dpr,dpr,v,catmull);
   }
   ctx.drawImage(b.cv,x0,y0,w,h);ctx.restore();
 }
@@ -5653,7 +5674,21 @@ function transition95(){
  }
  return c;
 }
-function banks95({p,w,b}){
+// Cut short corners on tributaries only. Keep both network nodes fixed.
+function brook168(p){
+ const out=[p[0],p[1]];
+ for(let i=2;i<p.length-2;i+=2){
+  for(const d of [-2,2]){
+   const dx=p[i+d]-p[i],dy=p[i+d+1]-p[i+1];
+   const t=Math.min(.22,.62/(Math.hypot(dx,dy)||1));
+   out.push(p[i]+t*dx,p[i+1]+t*dy);
+  }
+ }
+ out.push(p.at(-2),p.at(-1));
+ return out;
+}
+function banks95(reach){
+ const {p,w,b,joined}=reach;
  const samples=[],rand=rng(Math.round(p[0]*8192+p[1]*71)),phase=rand()*6.28;
  let distance=0;
  for(let i=2;i<p.length;i+=2){
@@ -5667,6 +5702,20 @@ function banks95({p,w,b}){
    samples.push({x,y,d:distance});
   }
  }
+ if(!b){
+  // Lateral flow varies continuously in world space, dying out at junctions.
+  const path=new Path2D();
+  let prev=samples[0];
+  for(let i=0;i<samples.length;i++){
+   const a=samples[i],next=samples[i+1]||a;
+   const dx=next.x-prev.x,dy=next.y-prev.y;
+   const sway=(.105*Math.sin(a.d*1.35+phase)+.036*Math.sin(a.d*3.1))*smooth71(Math.min(a.d,distance-a.d)/1.3);
+   const shift=sway/(Math.hypot(dx,dy)||1);
+   prev={x:a.x,y:a.y};a.x-=dy*shift;a.y+=dx*shift;
+   path[i?'lineTo':'moveTo'](a.x,a.y);
+  }
+  reach.path=path;
+ }
  const shapes=Array.from({length:5},()=>new Path2D()),glints=new Path2D(),far=shapes.map(()=>[]);
 
  for(let i=0;i<samples.length;i++){
@@ -5675,15 +5724,16 @@ function banks95({p,w,b}){
   const bend=clamp(((x-a.x)*(c.y-y)-(y-a.y)*(c.x-x))*15,-1,1);
   const r=w*(b?.092:.103)*(1+.17*Math.sin(d*.79+phase)+.095*Math.sin(d*2.6+phase)+.065*(rand()-.5));
   const shoal=.15+.12*Math.sin(d*1.6+phase),drift=.22*Math.sin(d*.94+phase)-.28*bend;
-  const bank=.12+.105*Math.sin(d*1.31+phase)+.08*rand();
-  const taper=.28+.72*smooth71(Math.min(d,distance-d)/(r+.55));
-  const widths=[r+bank+.16,r+bank*.65,r,r*(.75-shoal*.65),r*(.36+.14*Math.cos(d*1.35))].map(q=>q*taper);
+  const bank=(.12+.105*Math.sin(d*1.31+phase)+.08*rand())*(b?1:.58);
+  const end=Math.min(joined?.[0]?Infinity:d,joined?.[1]?Infinity:distance-d);
+  const taper=.28+.72*smooth71(end/(r+(b?.55:1.55)));
+  const widths=[r+bank+(b?.16:.23),r+bank*(b?.65:.42),r,r*(.75-shoal*.65),r*(.36+.14*Math.cos(d*1.35))].map(q=>q*taper);
   for(let j=0;j<5;j++){
-   const offset=taper*(j<2?(rand()-.5)*.11:j===2?0:r*drift*(j===3?.67:1));
+   const offset=taper*(j<2?(rand()-.5)*.11+(!b?.085*Math.sin(d*2+phase):0):j===2?0:r*drift*(j===3?.67:1));
    const l=offset+widths[j],h=offset-widths[j];
    shapes[j][i?'lineTo':'moveTo'](x+nx*l,y+ny*l);far[j].push(x+nx*h,y+ny*h);
   }
-  if(rand()<.105&&taper>.9){
+  if(rand()<(b?.105:.16)&&taper>.9){
    for(let h=0;h<3;h++){
     const g=r*(rand()*1.25-.64),along=(rand()-.5)*.54;
     const px=x+nx*g+ny*along,py=y+ny*g-nx*along;
@@ -5725,11 +5775,11 @@ function watercolor95(x,visible,z,k){
   if(j===2){
    // Continuous thalweg across joins, including subpixel tributaries.
    x.globalAlpha=1;x.strokeStyle=colors[2];
-   for(const r of visible){x.lineWidth=Math.max(1.35/k,r.w*.092);x.stroke(r.path)}
+   for(const r of visible){x.lineWidth=Math.max(1.35/k,r.w*(r.b?.092:.056));x.stroke(r.path)}
   }
   if(j===3){
    x.strokeStyle=colors[3];
-   for(const r of visible){x.lineWidth=r.w*.074;x.stroke(r.path)}
+   for(const r of visible){if(!r.b)continue;x.lineWidth=r.w*.074;x.stroke(r.path)}
   }
  }
  x.fillStyle='rgba(225,239,209,.76)';x.globalAlpha=fade;
@@ -5746,8 +5796,8 @@ function watercolor95(x,visible,z,k){
    if(b[2]<x0-6||b[0]>x1+6||b[3]<y0-6||b[1]>y1+6||line.a.length<4)continue;
    let r=reaches.get(line.a);
    if(!r){
-    const path=new Path2D();curve(path,line.a,0,0,1);
-    r={p:line.a,b:line.b,w:line.w,path};reaches.set(line.a,r);
+    const path=new Path2D();if(line.b)curve(path,line.a,0,0,1);
+    r={p:line.b?line.a:brook168(line.a),b:line.b,w:line.w,path,joined:line.joined};reaches.set(line.a,r);
    }
    visible.push(r);
   }
@@ -5781,11 +5831,21 @@ function watercolor95(x,visible,z,k){
     const a=data[(j*96+i)*4+3]/255,t=(base-j)/span;
     z[j*96+i]=255*a*Math.min(1,span/60)*(hill?.24*Math.sin(t*Math.PI):t);
    }
+   // Follow both shoulders of a pass. Keep the tower and trail clear.
+   if(sets[m.set].kind==='pass'){
+    const flank=smooth71((Math.abs(i-48)-10)/24);
+    for(let j=top;j<=base;j++){
+     const a=data[4*(96*j+i)+3]/255;
+     const slope=smooth71((j-top)/span*1.5);
+     im.data[4*(96*j+i)+3]=flank*a*(62+105*slope);
+    }
+   }
    const radius=Math.min(15,span*.36);
    for(let j=Math.max(top,Math.floor(base-radius));j<base+radius;j++){
     const t=(j-base)/radius;
     const center=sets[m.set].kind==='pass'?smooth71(Math.abs(i-48)/25):1;
-    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20)*center;
+    const k=4*(96*j+i)+3;
+    im.data[k]=Math.max(im.data[k],188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20)*center);
    }
   }
   ctx.putImageData(im,0,0);
@@ -5929,7 +5989,7 @@ function watercolor95(x,visible,z,k){
    draw(c,m,L,x0,y0,x1,y1);
   }
  }
- return {rivers,paint};
+ return {rivers,paint,soil:()=>texture??=transition95()};
 }
 const mapArt95=terrainArt95((w,h)=>{
  const c=document.createElement('canvas');c.width=w;c.height=h;return c;
@@ -6179,12 +6239,54 @@ function tchPrefetchTarget(z,dpr,f) {
   const w=$('mapwrap').clientWidth,h=$('mapwrap').clientHeight;
   const X0=ZA.mx-ZA.cx/zz,Y0=ZA.my-ZA.cy/zz,X1=X0+w/zz,Y1=Y0+h/zz;
   for(let y=Math.floor(Y0/S);y<=Math.floor(Y1/S);y++)for(let x=Math.floor(X0/S);x<=Math.floor(X1/S);x++)
-    tchQueue(L,f,x,y,5e4+Math.hypot((x+.5)*S-(X0+X1)/2,(y+.5)*S-(Y0+Y1)/2));
+    tchQueue(L,f,x,y,-5000+Math.hypot((x+.5)*S-(X0+X1)/2,(y+.5)*S-(Y0+Y1)/2));
 }
 function tchTrim() {
   if(TCH.m.size<=TCH.MAX)return;
   const old=[...TCH.m.entries()].filter(([key])=>!key.startsWith("1:2:")&&!key.startsWith("0.5:0.5:")).sort((a,b)=>a[1].use-b[1].use).slice(0,TCH.m.size-TCH.MAX);
   for(const [key,e] of old){if(e.cv.close)e.cv.close();TCH.m.delete(key);}
+}
+// Only retain keys for the last visible grid. Recheck the LRU before
+// sampling a parent, since a bitmap may have been closed since that frame.
+function terrainFocus168(plan,f,now){
+  const prev=TCH.focus,next=new Map(),L=plan[0]?.L;
+  TCH.focus={L,f,cells:next};
+  if(!L||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  for(const p of plan){
+    const key=p.cx+':'+p.cy,level=p.tiles[0].L;
+    const old=prev?.f===f&&prev.L<=L&&prev.cells.get(Math.floor(p.cx*prev.L/L)+':'+Math.floor(p.cy*prev.L/L));
+    const state={level};
+    next.set(key,state);
+    if(!old||level>L)continue;
+    const from=old.from??old.level;
+    if(from>=level)continue;
+    const x=Math.floor(p.cx*from/L),y=Math.floor(p.cy*from/L);
+    const e=TCH.m.get(from+':'+f+':'+x+':'+y);
+    if(!e)continue;
+    const start=old.start??now,t=(now-start)/180;
+    if(t>=1)continue;
+    e.use=++TCH.use;
+    state.start=start;state.from=from;
+    p.mix={from,x,y,e,t:t*t*(3-2*t)};
+    scheduleVector();
+  }
+}
+// Interpolate premultiplied pixels in one reusable tile. Blending the two
+// images directly over the map would expose the ground between them.
+function terrainMix168(p,P){
+  const tile=p.tiles[0],{from,x,y,e,t}=p.mix;
+  const cv=TCH.mixCanvas??=document.createElement('canvas');
+  if(cv.width!==P+2||cv.height!==P+2)cv.width=cv.height=P+2;
+  const c=cv.getContext('2d');
+  c.save();c.clearRect(0,0,P+2,P+2);
+  for(const [src,L,i,j,a] of [[e,from,x,y,1-t],[tile.e,tile.L,tile.x,tile.y,t]]){
+    const scale=p.L/L,pad=(src.cv.width-P)/2;
+    c.globalAlpha=a;
+    c.drawImage(src.cv,1+(i*scale-p.cx)*P-pad*scale,1+(j*scale-p.cy)*P-pad*scale,src.cv.width*scale,src.cv.height*scale);
+    c.globalCompositeOperation='lighter';
+  }
+  c.restore();
+  return {x:p.cx,y:p.cy,L:p.L,e:{cv}};
 }
 function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
   TCH.vis.clear();TCH.q.length=0;TCH.sub=0;TCH.empty=0;
@@ -6193,6 +6295,7 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
   tchSea();
   const f=UI.mapMode==='pol'?FSH:2;
   if(z<=GEO_T0){
+    TCH.focus=null;
     if(TCH.wst===2&&z>=.85){
       warm167(vx0,vy0,vx1,vy1,f,0);
       warm167(vx0,vy0,vx1,vy1,f===2?FSH:2,5000);
@@ -6252,6 +6355,8 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
         tchQueue(L,f,cx,cy,1e5+Math.hypot((cx+.5)*CS-mx,(cy+.5)*CS-my));
     if(TCH.lsReady)tchPump();
   } else if(TCH.wst!==1&&TCH.empty)scheduleVector();
+  if(ground&&!TCH.empty)terrainFocus168(plan,f,performance.now());
+  else TCH.focus=null;
   // Trim only after marking the visible sources recently used.
   tchTrim();
   return ground&&TCH.empty===0?{f,plan}:null;
@@ -6271,7 +6376,7 @@ function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain) {
     const S=P/part.L, x0=Math.round(dpr*v.x+part.cx*S*k),y0=Math.round(dpr*v.y+part.cy*S*k);
     const x1=Math.round(dpr*v.x+(part.cx+1)*S*k),y1=Math.round(dpr*v.y+(part.cy+1)*S*k);
     ctx.save();ctx.beginPath();ctx.rect(x0,y0,x1-x0,y1-y0);ctx.clip();
-    for(const tile of part.tiles){
+    for(const tile of part.mix?[terrainMix168(part,P)]:part.tiles){
       // Only ownership of edge pixels is rounded. The original raster
       // (including the overscan texel) uses the precise world transform.
       const U=P/tile.L,scale=k/tile.L;

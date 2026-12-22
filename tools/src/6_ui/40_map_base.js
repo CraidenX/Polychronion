@@ -235,7 +235,11 @@ function icoLoad() {
         if(direction>.25&&S.pass_2)row[0]='pass_2';
         if(direction<-.25&&row[0]==='pass_2'&&S.pass_1)row[0]='pass_1';
       }
-      const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
+      const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => {
+        // Isolated inverted knoll south of the lake in Aetolia. Keep DK indices intact.
+        if(set==='lego_hill'&&v===1&&x===1369&&y===1345)return;
+        put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) });
+      });   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
       Object.assign(TSP, { st: 2, wf: t.wf || null, wfm: t.wfm || null, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
       for (const md of TSP.models) { md.img = new Image(); md.img.onload = () => scheduleVector(); md.img.src = md.file; }

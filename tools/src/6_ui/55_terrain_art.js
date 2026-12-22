@@ -37,7 +37,21 @@ function transition95(){
  }
  return c;
 }
-function banks95({p,w,b}){
+// Cut short corners on tributaries only. Keep both network nodes fixed.
+function brook168(p){
+ const out=[p[0],p[1]];
+ for(let i=2;i<p.length-2;i+=2){
+  for(const d of [-2,2]){
+   const dx=p[i+d]-p[i],dy=p[i+d+1]-p[i+1];
+   const t=Math.min(.22,.62/(Math.hypot(dx,dy)||1));
+   out.push(p[i]+t*dx,p[i+1]+t*dy);
+  }
+ }
+ out.push(p.at(-2),p.at(-1));
+ return out;
+}
+function banks95(reach){
+ const {p,w,b,joined}=reach;
  const samples=[],rand=rng(Math.round(p[0]*8192+p[1]*71)),phase=rand()*6.28;
  let distance=0;
  for(let i=2;i<p.length;i+=2){
@@ -51,6 +65,20 @@ function banks95({p,w,b}){
    samples.push({x,y,d:distance});
   }
  }
+ if(!b){
+  // Lateral flow varies continuously in world space, dying out at junctions.
+  const path=new Path2D();
+  let prev=samples[0];
+  for(let i=0;i<samples.length;i++){
+   const a=samples[i],next=samples[i+1]||a;
+   const dx=next.x-prev.x,dy=next.y-prev.y;
+   const sway=(.105*Math.sin(a.d*1.35+phase)+.036*Math.sin(a.d*3.1))*smooth71(Math.min(a.d,distance-a.d)/1.3);
+   const shift=sway/(Math.hypot(dx,dy)||1);
+   prev={x:a.x,y:a.y};a.x-=dy*shift;a.y+=dx*shift;
+   path[i?'lineTo':'moveTo'](a.x,a.y);
+  }
+  reach.path=path;
+ }
  const shapes=Array.from({length:5},()=>new Path2D()),glints=new Path2D(),far=shapes.map(()=>[]);
 
  for(let i=0;i<samples.length;i++){
@@ -59,15 +87,16 @@ function banks95({p,w,b}){
   const bend=clamp(((x-a.x)*(c.y-y)-(y-a.y)*(c.x-x))*15,-1,1);
   const r=w*(b?.092:.103)*(1+.17*Math.sin(d*.79+phase)+.095*Math.sin(d*2.6+phase)+.065*(rand()-.5));
   const shoal=.15+.12*Math.sin(d*1.6+phase),drift=.22*Math.sin(d*.94+phase)-.28*bend;
-  const bank=.12+.105*Math.sin(d*1.31+phase)+.08*rand();
-  const taper=.28+.72*smooth71(Math.min(d,distance-d)/(r+.55));
-  const widths=[r+bank+.16,r+bank*.65,r,r*(.75-shoal*.65),r*(.36+.14*Math.cos(d*1.35))].map(q=>q*taper);
+  const bank=(.12+.105*Math.sin(d*1.31+phase)+.08*rand())*(b?1:.58);
+  const end=Math.min(joined?.[0]?Infinity:d,joined?.[1]?Infinity:distance-d);
+  const taper=.28+.72*smooth71(end/(r+(b?.55:1.55)));
+  const widths=[r+bank+(b?.16:.23),r+bank*(b?.65:.42),r,r*(.75-shoal*.65),r*(.36+.14*Math.cos(d*1.35))].map(q=>q*taper);
   for(let j=0;j<5;j++){
-   const offset=taper*(j<2?(rand()-.5)*.11:j===2?0:r*drift*(j===3?.67:1));
+   const offset=taper*(j<2?(rand()-.5)*.11+(!b?.085*Math.sin(d*2+phase):0):j===2?0:r*drift*(j===3?.67:1));
    const l=offset+widths[j],h=offset-widths[j];
    shapes[j][i?'lineTo':'moveTo'](x+nx*l,y+ny*l);far[j].push(x+nx*h,y+ny*h);
   }
-  if(rand()<.105&&taper>.9){
+  if(rand()<(b?.105:.16)&&taper>.9){
    for(let h=0;h<3;h++){
     const g=r*(rand()*1.25-.64),along=(rand()-.5)*.54;
     const px=x+nx*g+ny*along,py=y+ny*g-nx*along;
@@ -109,11 +138,11 @@ function watercolor95(x,visible,z,k){
   if(j===2){
    // Continuous thalweg across joins, including subpixel tributaries.
    x.globalAlpha=1;x.strokeStyle=colors[2];
-   for(const r of visible){x.lineWidth=Math.max(1.35/k,r.w*.092);x.stroke(r.path)}
+   for(const r of visible){x.lineWidth=Math.max(1.35/k,r.w*(r.b?.092:.056));x.stroke(r.path)}
   }
   if(j===3){
    x.strokeStyle=colors[3];
-   for(const r of visible){x.lineWidth=r.w*.074;x.stroke(r.path)}
+   for(const r of visible){if(!r.b)continue;x.lineWidth=r.w*.074;x.stroke(r.path)}
   }
  }
  x.fillStyle='rgba(225,239,209,.76)';x.globalAlpha=fade;
@@ -130,8 +159,8 @@ function watercolor95(x,visible,z,k){
    if(b[2]<x0-6||b[0]>x1+6||b[3]<y0-6||b[1]>y1+6||line.a.length<4)continue;
    let r=reaches.get(line.a);
    if(!r){
-    const path=new Path2D();curve(path,line.a,0,0,1);
-    r={p:line.a,b:line.b,w:line.w,path};reaches.set(line.a,r);
+    const path=new Path2D();if(line.b)curve(path,line.a,0,0,1);
+    r={p:line.b?line.a:brook168(line.a),b:line.b,w:line.w,path,joined:line.joined};reaches.set(line.a,r);
    }
    visible.push(r);
   }
@@ -165,11 +194,21 @@ function watercolor95(x,visible,z,k){
     const a=data[(j*96+i)*4+3]/255,t=(base-j)/span;
     z[j*96+i]=255*a*Math.min(1,span/60)*(hill?.24*Math.sin(t*Math.PI):t);
    }
+   // Follow both shoulders of a pass. Keep the tower and trail clear.
+   if(sets[m.set].kind==='pass'){
+    const flank=smooth71((Math.abs(i-48)-10)/24);
+    for(let j=top;j<=base;j++){
+     const a=data[4*(96*j+i)+3]/255;
+     const slope=smooth71((j-top)/span*1.5);
+     im.data[4*(96*j+i)+3]=flank*a*(62+105*slope);
+    }
+   }
    const radius=Math.min(15,span*.36);
    for(let j=Math.max(top,Math.floor(base-radius));j<base+radius;j++){
     const t=(j-base)/radius;
     const center=sets[m.set].kind==='pass'?smooth71(Math.abs(i-48)/25):1;
-    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20)*center;
+    const k=4*(96*j+i)+3;
+    im.data[k]=Math.max(im.data[k],188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20)*center);
    }
   }
   ctx.putImageData(im,0,0);
@@ -313,7 +352,7 @@ function watercolor95(x,visible,z,k){
    draw(c,m,L,x0,y0,x1,y1);
   }
  }
- return {rivers,paint};
+ return {rivers,paint,soil:()=>texture??=transition95()};
 }
 const mapArt95=terrainArt95((w,h)=>{
  const c=document.createElement('canvas');c.width=w;c.height=h;return c;
