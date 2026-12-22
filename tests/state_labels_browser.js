@@ -219,6 +219,15 @@ const server=http.createServer((req,res)=>{
         c.drawImage=before;
         assert(Math.abs(args[1]+6/L-v.x)<1e-6&&Math.abs(args[2]+6/L-v.y)<1e-6,'rounded world origin');
       }
+      const detail=document.createElement('canvas');detail.width=detail.height=P+2;
+      const dc=detail.getContext('2d');dc.fillStyle='#3366dd';dc.fillRect(0,0,P+2,P+2);
+      const part={cx:1,cy:1,L:6,tiles:[{L:6,x:1,y:1,e:{cv:detail}}]};
+      const pixel=t=>{
+        part.mix={from:3,x:0,y:0,e:tile,t};
+        return [...terrainMix168(part,P).e.cv.getContext('2d').getImageData(120,120,1,1).data];
+      };
+      const a=pixel(0),b=pixel(.5),d=pixel(1);
+      assert(a[0]>b[0]&&b[0]>d[0]&&b[3]===255,'ground exposed during refinement '+b);
       // The dry pass must not expose the clean background if a tile is pending.
       const H={idx:{T:512},has:new Set(['0_0']),img:new Map([['0_0',{ok:false}]]),use:0};
       assert(drawHiTiles(null,0,0,100,100,null,H)===false,'pending ground considered ready');
@@ -301,11 +310,17 @@ const server=http.createServer((req,res)=>{
     await live.waitForFunction(()=>!!(RIVS.rn&&TSP.wfm),{},{timeout:20000});
     const details=await live.evaluate(()=>{
       const all=[...ICO.sg.values()].flat();
+      if(all.some(m=>m.set==='lego_hill'&&m.x===1369&&m.y===1345))throw Error('Aetolia knoll');
       const passes=all.filter(m=>m.set?.startsWith('pass_'));
       const aligned=passes.filter(m=>RIVS.rn.passes.some(([x,y])=>x===m.x&&y===m.y));
       const falls=TSP.lms.filter(m=>m.wf),cv=document.createElement('canvas');
       cv.width=320;cv.height=240;
       const c=cv.getContext('2d');
+      for(const z of [4,8.35,16,20]){
+        c.clearRect(0,0,320,240);
+        mapArt95.rivers(c,RIVS.lines,1280,1300,1375,1370,z,1,{x:160-1329.5*z,y:120-1334.5*z},catmull);
+        if(!c.getImageData(159,119,2,2).data.some((v,i)=>i%4===3&&v>110))throw Error('Aetolia confluence '+z);
+      }
       for(const m of falls){
         c.clearRect(0,0,320,240);
         const h=m.w*m.r[3]/m.r[2];

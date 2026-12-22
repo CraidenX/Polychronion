@@ -243,12 +243,54 @@ function tchPrefetchTarget(z,dpr,f) {
   const w=$('mapwrap').clientWidth,h=$('mapwrap').clientHeight;
   const X0=ZA.mx-ZA.cx/zz,Y0=ZA.my-ZA.cy/zz,X1=X0+w/zz,Y1=Y0+h/zz;
   for(let y=Math.floor(Y0/S);y<=Math.floor(Y1/S);y++)for(let x=Math.floor(X0/S);x<=Math.floor(X1/S);x++)
-    tchQueue(L,f,x,y,5e4+Math.hypot((x+.5)*S-(X0+X1)/2,(y+.5)*S-(Y0+Y1)/2));
+    tchQueue(L,f,x,y,-5000+Math.hypot((x+.5)*S-(X0+X1)/2,(y+.5)*S-(Y0+Y1)/2));
 }
 function tchTrim() {
   if(TCH.m.size<=TCH.MAX)return;
   const old=[...TCH.m.entries()].filter(([key])=>!key.startsWith("1:2:")&&!key.startsWith("0.5:0.5:")).sort((a,b)=>a[1].use-b[1].use).slice(0,TCH.m.size-TCH.MAX);
   for(const [key,e] of old){if(e.cv.close)e.cv.close();TCH.m.delete(key);}
+}
+// Only retain keys for the last visible grid. Recheck the LRU before
+// sampling a parent, since a bitmap may have been closed since that frame.
+function terrainFocus168(plan,f,now){
+  const prev=TCH.focus,next=new Map(),L=plan[0]?.L;
+  TCH.focus={L,f,cells:next};
+  if(!L||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  for(const p of plan){
+    const key=p.cx+':'+p.cy,level=p.tiles[0].L;
+    const old=prev?.f===f&&prev.L<=L&&prev.cells.get(Math.floor(p.cx*prev.L/L)+':'+Math.floor(p.cy*prev.L/L));
+    const state={level};
+    next.set(key,state);
+    if(!old||level>L)continue;
+    const from=old.from??old.level;
+    if(from>=level)continue;
+    const x=Math.floor(p.cx*from/L),y=Math.floor(p.cy*from/L);
+    const e=TCH.m.get(from+':'+f+':'+x+':'+y);
+    if(!e)continue;
+    const start=old.start??now,t=(now-start)/180;
+    if(t>=1)continue;
+    e.use=++TCH.use;
+    state.start=start;state.from=from;
+    p.mix={from,x,y,e,t:t*t*(3-2*t)};
+    scheduleVector();
+  }
+}
+// Interpolate premultiplied pixels in one reusable tile. Blending the two
+// images directly over the map would expose the ground between them.
+function terrainMix168(p,P){
+  const tile=p.tiles[0],{from,x,y,e,t}=p.mix;
+  const cv=TCH.mixCanvas??=document.createElement('canvas');
+  if(cv.width!==P+2||cv.height!==P+2)cv.width=cv.height=P+2;
+  const c=cv.getContext('2d');
+  c.save();c.clearRect(0,0,P+2,P+2);
+  for(const [src,L,i,j,a] of [[e,from,x,y,1-t],[tile.e,tile.L,tile.x,tile.y,t]]){
+    const scale=p.L/L,pad=(src.cv.width-P)/2;
+    c.globalAlpha=a;
+    c.drawImage(src.cv,1+(i*scale-p.cx)*P-pad*scale,1+(j*scale-p.cy)*P-pad*scale,src.cv.width*scale,src.cv.height*scale);
+    c.globalCompositeOperation='lighter';
+  }
+  c.restore();
+  return {x:p.cx,y:p.cy,L:p.L,e:{cv}};
 }
 function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
   TCH.vis.clear();TCH.q.length=0;TCH.sub=0;TCH.empty=0;
@@ -257,6 +299,7 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
   tchSea();
   const f=UI.mapMode==='pol'?FSH:2;
   if(z<=GEO_T0){
+    TCH.focus=null;
     if(TCH.wst===2&&z>=.85){
       warm167(vx0,vy0,vx1,vy1,f,0);
       warm167(vx0,vy0,vx1,vy1,f===2?FSH:2,5000);
@@ -316,6 +359,8 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
         tchQueue(L,f,cx,cy,1e5+Math.hypot((cx+.5)*CS-mx,(cy+.5)*CS-my));
     if(TCH.lsReady)tchPump();
   } else if(TCH.wst!==1&&TCH.empty)scheduleVector();
+  if(ground&&!TCH.empty)terrainFocus168(plan,f,performance.now());
+  else TCH.focus=null;
   // Trim only after marking the visible sources recently used.
   tchTrim();
   return ground&&TCH.empty===0?{f,plan}:null;
@@ -335,7 +380,7 @@ function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain) {
     const S=P/part.L, x0=Math.round(dpr*v.x+part.cx*S*k),y0=Math.round(dpr*v.y+part.cy*S*k);
     const x1=Math.round(dpr*v.x+(part.cx+1)*S*k),y1=Math.round(dpr*v.y+(part.cy+1)*S*k);
     ctx.save();ctx.beginPath();ctx.rect(x0,y0,x1-x0,y1-y0);ctx.clip();
-    for(const tile of part.tiles){
+    for(const tile of part.mix?[terrainMix168(part,P)]:part.tiles){
       // Only ownership of edge pixels is rounded. The original raster
       // (including the overscan texel) uses the precise world transform.
       const U=P/tile.L,scale=k/tile.L;

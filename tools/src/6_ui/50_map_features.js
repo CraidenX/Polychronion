@@ -114,6 +114,13 @@ function rivLoad() {
     fetch('holdzones.json').then(r => r.json()).then(z => { holdInit(z); HZ.P = HZ.poly.map(L => { const p = new Path2D(); for (const a of L) { p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); } return p; }); }).catch(() => {});   // AC: зоны охвата владений
     fetch('settlezones.json').then(r => r.json()).then(z => { RIVS.sz = z.zones; RIVS.lv = z.levels; for (const q of z.zones) if (q) q.P = q.poly.map(a => { const p = new Path2D(); p.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) p.lineTo(a[i], a[i + 1]); p.closePath(); return p; }); scheduleVector(); }).catch(() => {});
     for (const e of j.edges) { const a = Float32Array.from(e.p); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < a.length; i += 2) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); } RIVS.lines.push({ a, w: e.w, b: e.b, o: e.o, bb: [x0, y0, x1, y1] }); }
+    const nodes=new Set(),junctions=new Set();
+    const ends=r=>[r.a[0]+','+r.a[1],r.a.at(-2)+','+r.a.at(-1)];
+    for(const r of RIVS.lines)for(const k of ends(r)){
+      if(nodes.has(k))junctions.add(k);
+      nodes.add(k);
+    }
+    for(const r of RIVS.lines)if(!r.b)r.joined=ends(r).map(k=>junctions.has(k));
     RIVS.br = b.bridges || []; RIVS.st = 2; VEC.key = ''; RIVS.bh = null; scheduleVector();
   }).catch(() => { RIVS.st = 3; });
 }
@@ -1102,6 +1109,9 @@ function falls167(m){
   const mask=x.getImageData(0,0,w,h).data;
   x.clearRect(0,0,w,h);x.drawImage(tintedSprite(m.set,0,m.tone),0,0);
   const im=x.getImageData(0,0,w,h),a=im.data,d=new Float32Array(w*h);
+  // Use the same soil grain as the foothills, sampled once per landmark.
+  const soil=mapArt95.soil(),n=soil.width;
+  const grainMap=soil.getContext('2d').getImageData(0,0,n,n).data;
   let outlet=null,best=0;
   for(let i=0;i<d.length;i++){
     const j=i*4,u=i%w,v=Math.floor(i/w);
@@ -1116,24 +1126,31 @@ function falls167(m){
     if(u+1<w)d[i]=Math.min(d[i],d[i+1]+1);
     if(v+1<h)d[i]=Math.min(d[i],d[i+w]+1);
     const water=Math.max(mask[j],mask[j+1],mask[j+2])/255;
-    const bank=clamp(1-d[i]/(w*.052),0,1)*(1-water);
-    const grain=.5+.5*Math.sin(.82*u+.31*v+Math.sin(.36*v)*2);
-    a[j+3]*=1-bank*(.82+.13*grain);
-    a[j]+=bank*(10+grain*7);a[j+1]+=bank*(16+grain*6);
-    a[j+2]-=bank*5;
+    const tx=Math.floor((m.x+u*m.w/w)*n/21)%n,ty=Math.floor((m.y+v*m.w/w)*n/21)%n;
+    const k=4*(ty*n+tx),grain=grainMap[k+3]/255;
+    const edge=clamp(1-d[i]/(w*(.045+.063*v/h)),0,1);
+    const bank=edge*edge*(3-2*edge)*(1-water);
+    const amount=bank*(.28+grain*.58);
+    a[j+3]*=1-bank*(.98-.26*grain);
+    for(let q=0;q<3;q++)a[j+q]+=(grainMap[k+q]-a[j+q])*amount;
   }
   x.putImageData(im,0,0);
-  return m.bank167={cv,outlet:best>.04?outlet:null};
+  const shadow=document.createElement('canvas');
+  shadow.width=w;shadow.height=h;
+  const sh=shadow.getContext('2d');
+  sh.filter='blur('+Math.max(1,w*.012)+'px)';
+  sh.drawImage(cv,0,0);sh.filter='none';
+  sh.globalCompositeOperation='source-in';sh.fillStyle='#283c22';sh.fillRect(0,0,w,h);
+  return m.bank167={cv,shadow,outlet:best>.04?outlet:null};
 }
 function waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,alpha){
   const b=falls167(m);
   ctx.save();ctx.setTransform(k,0,0,k,v.x*dpr,v.y*dpr);ctx.globalAlpha=alpha;
-  const ground=ctx.createRadialGradient(0,0,0,0,0,1);
-  ground.addColorStop(0,'rgba(49,62,43,.42)');ground.addColorStop(1,'rgba(73,98,57,0)');
-  ctx.save();ctx.translate(x0+w*.52,y0+h*.82);ctx.scale(w*.54,h*.28);
-  ctx.fillStyle=ground;ctx.fillRect(-1,-1,2,2);ctx.restore();
+  // Contact follows the cutout, including the two banks of the plunge pool.
+  ctx.save();ctx.globalAlpha=alpha*.27;
+  ctx.drawImage(b.shadow,x0+.10,y0+.19,w,h);ctx.restore();
   if(b.outlet&&RIVS.st===2&&b.lines!==RIVS.lines){
-    b.lines=RIVS.lines;b.link=null;
+    b.lines=RIVS.lines;b.link=null;b.stream=null;
     const x=x0+b.outlet[0]*w,y=y0+b.outlet[1]*h;
     let dist=Math.min(w*.32,7);
     for(const r of RIVS.lines){
@@ -1149,10 +1166,10 @@ function waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,alpha){
   }
   if(b.link){
     const [x,y,px,py,rw]=b.link;
-    ctx.beginPath();ctx.moveTo(x,y);ctx.bezierCurveTo(x,y+.35,px,py-.35,px,py);
-    ctx.lineCap='round';ctx.lineWidth=rw*.18+.45;ctx.strokeStyle='rgba(103,125,75,.38)';ctx.stroke();
-    ctx.lineWidth=rw*.18;ctx.strokeStyle='#538e92';ctx.stroke();
-    ctx.lineWidth=rw*.058;ctx.strokeStyle='rgba(187,218,191,.52)';ctx.stroke();
+    // Cache the outlet path with its parent reach and use the river renderer.
+    b.stream??=[{a:[x,y,x*.6+px*.4,y*.6+py*.4+.19,px,py],w:rw,b:false,joined:[true,true],
+      bb:[Math.min(x,px),Math.min(y,py),Math.max(x,px),Math.max(y,py)]}];
+    mapArt95.rivers(ctx,b.stream,x0-8,y0-8,x0+w+8,y0+h+8,k/dpr,dpr,v,catmull);
   }
   ctx.drawImage(b.cv,x0,y0,w,h);ctx.restore();
 }
