@@ -262,7 +262,20 @@ const server=http.createServer((req,res)=>{
       if(probe){
         seaGLInit();
         if(!SGL.ok||!seaGLDraw(1,1,320,240,true)||SGL.gl.getError()!==0)throw Error('Sea shader');
-        seaGLDraw(0,1,0,0,false);
+        const old={...UI.view},gl=SGL.gl;
+        // A patch of open Black Sea must change even without shore foam.
+        try{
+          for(const z of [.65,2.4,6.8]){
+            Object.assign(UI.view,{z,x:160-2680*z,y:120-710*z});
+            const water=t=>{
+              seaGLDraw(t,1,320,240,true);
+              const data=new Uint8Array(320*240*4);
+              gl.readPixels(0,0,320,240,gl.RGBA,gl.UNSIGNED_BYTE,data);return data;
+            };
+            const first=water(1),next=water(3);
+            if(!next.some((a,i)=>Math.abs(a-first[i])>=2))throw Error('Stationary sea '+z);
+          }
+        }finally{Object.assign(UI.view,old);seaGLDraw(0,1,0,0,false)}
       }
       const sample=(cx,cy)=>tchBuild(6,2,cx,cy).cv.getContext('2d').getImageData(0,0,258,258).data.some((a,i)=>i%4===3&&a>60);
       const canvas=document.createElement('canvas');canvas.width=360;canvas.height=240;
@@ -275,6 +288,28 @@ const server=http.createServer((req,res)=>{
       return {channels,relief:sample(40,17)||sample(39,18)||sample(41,17),worker:TCH.wst};
     });
     assert.deepEqual(art,{channels:[true,true],relief:true,worker:2});
+    await live.waitForFunction(()=>!!(RIVS.rn&&TSP.wfm),{},{timeout:20000});
+    const details=await live.evaluate(()=>{
+      const all=[...ICO.sg.values()].flat();
+      const passes=all.filter(m=>m.set?.startsWith('pass_'));
+      const aligned=passes.filter(m=>RIVS.rn.passes.some(([x,y])=>x===m.x&&y===m.y));
+      const falls=TSP.lms.filter(m=>m.wf),cv=document.createElement('canvas');
+      cv.width=320;cv.height=240;
+      const c=cv.getContext('2d');
+      for(const m of falls){
+        c.clearRect(0,0,320,240);
+        const h=m.w*m.r[3]/m.r[2];
+        waterfallBank167(c,m,m.x-m.w/2,m.y-h*m.an,m.w,h,8,{x:160-m.x*8,y:195-m.y*8},1,1);
+        if(!c.getImageData(0,0,320,240).data.some((v,i)=>i%4===3&&v>150))throw Error(m.set);
+        const job=wfBuild(m,96);let result;
+        do result=job.next();while(!result.done);
+        wfRender(result.value,1);
+      }
+      return {passes:passes.length,aligned:aligned.length,falls:falls.length,links:falls.filter(m=>m.bank167.link).length};
+    });
+    console.log('TERRAIN DETAILS '+JSON.stringify(details));
+    assert(details.passes>0&&details.passes===details.aligned);
+    assert(details.falls>0&&details.links>0);
     assert.deepEqual(liveErrors,[],'normal game browser errors');
     console.log('LIVE TERRAIN '+JSON.stringify(liveSamples));
     await live.close();

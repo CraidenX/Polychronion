@@ -176,7 +176,7 @@ table.t td,table.t th{border-bottom:1px solid #3a2b42;padding:3px 6px;text-align
 <script src="borders.js"></script>
 <script src="roads.js"></script>
 <script>
-const GAME_VERSION = {"v": 166, "date": "20.12.2026 12:24"};
+const GAME_VERSION = {"v": 167, "date": "22.12.2026 10:00"};
 'use strict';
 /* =====================================================================
    ДЕРЖАВА ПАЛЕОЛОГОВ — один файл. Разделы:
@@ -4013,7 +4013,9 @@ function seaPaint95(ctx,x0,y0,x1,y1,z,dpr,v){
     };
     im.src='watercolor-sea.webp';
   }
-  if(!marine95.tile)return;
+  // No mirrored pattern at low or medium zoom. Keep pigment only up close.
+  if(!marine95.tile||z<=4)return;
+  const amount=clamp((z-4)/3,0,1);
   const cv=marine95.cv??=document.createElement('canvas'),k=z*dpr;
   if(cv.width!==ctx.canvas.width||cv.height!==ctx.canvas.height){
     cv.width=ctx.canvas.width;cv.height=ctx.canvas.height;
@@ -4028,8 +4030,8 @@ function seaPaint95(ctx,x0,y0,x1,y1,z,dpr,v){
   c.drawImage(WV.mask,0,0,MAPINFO.W,MAPINFO.H);
   c.globalCompositeOperation='source-over';
   ctx.save();ctx.setTransform(1,0,0,1,0,0);
-  ctx.globalAlpha=.32;ctx.drawImage(cv,0,0);
-  ctx.globalAlpha=.46;ctx.globalCompositeOperation='soft-light';ctx.drawImage(cv,0,0);
+  ctx.globalAlpha=.14*amount;ctx.drawImage(cv,0,0);
+  ctx.globalAlpha=.32*amount;ctx.globalCompositeOperation='soft-light';ctx.drawImage(cv,0,0);
   ctx.restore();
 }
 function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -4045,7 +4047,7 @@ function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     else if (!moving || !c) detailBuild(vx0, vy0, vx1, vy1, kb); else { clearTimeout(GD.t); GD.t = setTimeout(scheduleVector, 180); } }
   const g = GD.c; if (!g) return;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(g.cv, dpr * v.x + g.X0 * kz, dpr * v.y + g.Y0 * kz, (g.X1 - g.X0) * kz, (g.Y1 - g.Y0) * kz);   // во время приближения — растянутый прежний слой
+  ctx.drawImage(g.cv, dpr * v.x + g.X0 * kz, dpr * v.y + g.Y0 * kz, g.cv.width*kz/g.kz, g.cv.height*kz/g.kz);   // во время приближения — растянутый прежний слой
   ctx.restore();
 }
 /* --- векторные границы (borders.js): рисуются на холсте размером с экран, только видимая часть ---
@@ -4113,8 +4115,9 @@ function icoLoad() {
   if (ICO.st || !ISWC || HEADLESS || location.protocol === 'file:') return; ICO.st = 1;
   const img = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
   const bin = f => fetch(f).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); });
+  const roads=roadData167().then(r=>r.passes||[]).catch(()=>[]);
   const terrain = Promise.all([fetch('terrain_sprites.json').then(r => { if (!r.ok) throw 0; return r.json(); }), img('terrain_atlas.webp')]).then(([j, at]) => j.wf ? Promise.all([img(j.wf), j.wfm ? img(j.wfm).catch(() => null) : null]).then(([wf, wfm]) => ({ j, at, wf, wfm }), () => { j.landmarks = j.landmarks.filter(l => !l.wf); return { j, at }; }) : { j, at }).catch(() => null);   // AE: водопады — свой атлас
-  terrain.then(t => Promise.all([t ? bin(`icons_t${WCV}.bin`).catch(() => bin(`icons${WCV}.bin`)) : bin(`icons${WCV}.bin`), img('trees.png'), t])).then(([buf, im, t]) => {
+  terrain.then(t => Promise.all([t ? bin(`icons_t${WCV}.bin`).catch(() => bin(`icons${WCV}.bin`)) : bin(`icons${WCV}.bin`), img('trees.png'), t, roads])).then(([buf, im, t, passes]) => {
     const dv = new DataView(buf), nm = dv.getUint32(0, true), nt = dv.getUint32(4, true); let o = 8;
     const rgb = q => `rgb(${dv.getUint8(q)},${dv.getUint8(q + 1)},${dv.getUint8(q + 2)})`, CELL = 64, cw = Math.ceil(MAPINFO.W / CELL) + 1;
     const mg = new Map(), tg = new Map(), sg = new Map(), put = (g, x, y, v) => { const k = Math.floor(y / CELL) * cw + Math.floor(x / CELL); let a = g.get(k); if (!a) g.set(k, a = []); a.push(v); };
@@ -4128,6 +4131,16 @@ function icoLoad() {
     for (let i = 0; i < nt; i++, o += 6) { const b = dv.getUint8(o + 5); put(tg, dv.getUint16(o, true) / 8, dv.getUint16(o + 2, true) / 8, { x: dv.getUint16(o, true) / 8, y: dv.getUint16(o + 2, true) / 8, r: dv.getUint8(o + 4) / 100, con: b & 1, idx: b >> 1, tone: TTN[i] != null ? parseInt(TTN[i], 16) : -1 }); }
     if (t) {
       const S = t.j.sets;
+      // Align only the painted mountain passes. Navigation and route nodes are unchanged.
+      for(const row of t.j.items){
+        if(S[row[0]].kind!=='pass')continue;
+        const pass=snapPass167(row[2],row[3],passes);
+        if(!pass)continue;
+        row[2]=pass[0];row[3]=pass[1];
+        const direction=Math.sin(2*pass[2]);
+        if(direction>.25&&S.pass_2)row[0]='pass_2';
+        if(direction<-.25&&row[0]==='pass_2'&&S.pass_1)row[0]='pass_1';
+      }
       const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
       Object.assign(TSP, { st: 2, wf: t.wf || null, wfm: t.wfm || null, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });
@@ -4448,8 +4461,11 @@ function tintCanvas(src, sx, sy, sw, sh, col, an, tb, sat, rel) {
 function pretintStart(j, lite) {   // lite: куски строит фоновый поток (своя подкраска) — здесь только уникальные горы
   if (TSP.pre) return;
   if (lite && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) lite = false;
-  const at = TSP.atlas, pc = document.createElement('canvas'); pc.width = at.width; pc.height = at.height;
-  const px = pc.getContext('2d', { willReadFrequently: true }); px.drawImage(at, 0, 0); TSP.pxc = px;
+  // Avoid a second full atlas readback when the worker handles normal sprites.
+  if(!lite){
+    const at=TSP.atlas,pc=document.createElement('canvas');pc.width=at.width;pc.height=at.height;
+    const px=pc.getContext('2d',{willReadFrequently:true});px.drawImage(at,0,0);TSP.pxc=px;
+  }
   const seen = new Set(), q = [], cd = typeof REGION_DEFS !== 'undefined' && typeof RNAME !== 'undefined' && REGION_DEFS.find(d => RNAME[d[0]] === 'Константинополь'), cap = (cd && MAPINFO.pos[cd[0]]) || [2330, 1010];
   if (!lite) for (const it of j.items) { const k = it[0] + ':' + it[1] + ':' + (it[6] == null ? -1 : it[6]); if (!seen.has(k)) { seen.add(k); q.push([Math.hypot(it[2] - cap[0], it[3] - cap[1]), it[0], it[1], it[6] == null ? -1 : it[6]]); } }
   for (const l of j.landmarks) if (!l.model) q.push([0, l.set, 0, l.tone == null ? -1 : l.tone]);
@@ -4471,6 +4487,12 @@ function preloadAll() {
     const urls = [...HI.idx.tiles.map(t => HI.dir + '/' + t[0] + '_' + t[1] + '.jpg'), ...HIC.idx.tiles.map(t => HIC.dir + '/' + t[0] + '_' + t[1] + '.jpg')];
     PRL.tilesN = urls.length; let i = 0;
     const keys = [...HI.idx.tiles.map(t => [HI, t[0] + '_' + t[1]]), ...HIC.idx.tiles.map(t => [HIC, t[0] + '_' + t[1]])];
+    const start=MAPINFO.pos[RID('konst')]||[2357,1000];
+    const distance=([h,key])=>{
+      const [x,y]=key.split('_').map(Number);
+      return Math.hypot((x+.5)*h.idx.T-start[0],(y+.5)*h.idx.T-start[1])+(h===HIC?0:160);
+    };
+    keys.sort((a,b)=>distance(a)-distance(b));
     const next = () => { if (i >= keys.length) return; const [Hs, key] = keys[i++]; let e = Hs.img.get(key);   // сразу распакованная картинка в наборе плиток
       if (e) { PRL.tiles++; next(); return; }
       const im = new Image(); e = { im, ok: false, use: 0 }; Hs.img.set(key, e);
@@ -4495,12 +4517,24 @@ function prlFrac() {   // доля готовности тяжёлой част�
 }
 // K2: реки — граф (rivers.json, mkrivgraph.py) и мосты (bridges.json)
 const RIVS = { st: 0, lines: [], br: [], st5: [], pm: [] };
+let roadRequest167;
+function roadData167(){
+  return roadRequest167??=fetch('roadnet.json').then(r=>r.json());
+}
+function snapPass167(x,y,passes){
+  let nearest=null,d=8;
+  for(const p of passes){
+    const dist=Math.hypot(x-p[0],y-p[1]);
+    if(dist<d){nearest=p;d=dist}
+  }
+  return nearest;
+}
 function rivLoad() {
   if (RIVS.st || HEADLESS || typeof fetch === 'undefined' || location.protocol === 'file:') return; RIVS.st = 1;
   Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] })), fetch('passes.json').then(r => r.json()).catch(() => ({ passes: [] }))]).then(([j, b, se, pm]) => {
     RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
-    fetch('roadnet.json').then(r => r.json()).then(rn => {   // U2/U3: дорожная сеть (mkroadnet.py)
+    roadData167().then(rn => {   // U2/U3: дорожная сеть (mkroadnet.py)
       const segs = rn.seg.map(([l, d, e, kl]) => { let x = e[0] / 10, y = e[1] / 10; const P = new Path2D(); P.moveTo(x, y); let x0 = x, y0 = y, x1 = x, y1 = y;
         for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; P.lineTo(x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
         return { l, d, P, bb: [x0, y0, x1, y1], k: kl && kl.length ? kl : null }; });
@@ -5489,6 +5523,71 @@ function tintedTree(con, idx, tone) {
   return tintGet('t' + con + ':' + idx + ':' + tone, () => tintCanvas(ICO.atlas, idx * N, con * N, N, N, col, 0.72));
 }
 // уникальные горы вблизи — поверх границ (G4); в политическом режиме — с тем же оттенком державы
+// Soften the actual contour in atlas space. Preserve the waterfall, pools
+// and foam, including their alignment with the animated mask.
+function falls167(m){
+  if(m.bank167)return m.bank167;
+  const r=m.r,w=r[2],h=r[3],cv=document.createElement('canvas');
+  cv.width=w;cv.height=h;
+  const x=cv.getContext('2d',{willReadFrequently:true});
+  if(TSP.wfm)x.drawImage(TSP.wfm,r[0],r[1],w,h,0,0,w,h);
+  const mask=x.getImageData(0,0,w,h).data;
+  x.clearRect(0,0,w,h);x.drawImage(tintedSprite(m.set,0,m.tone),0,0);
+  const im=x.getImageData(0,0,w,h),a=im.data,d=new Float32Array(w*h);
+  let outlet=null,best=0;
+  for(let i=0;i<d.length;i++){
+    const j=i*4,u=i%w,v=Math.floor(i/w);
+    d[i]=a[j+3]<60?0:Math.min(u+1,v+1,w-u,h-v);
+    if(u)d[i]=Math.min(d[i],d[i-1]+1);
+    if(v)d[i]=Math.min(d[i],d[i-w]+1);
+    const score=mask[j+1]/255*(v/h)**3;
+    if(a[j+3]>100&&score>best){best=score;outlet=[(u+.5)/w,(v+.5)/h]}
+  }
+  for(let i=d.length-1;i>=0;i--){
+    const j=i*4,u=i%w,v=Math.floor(i/w);
+    if(u+1<w)d[i]=Math.min(d[i],d[i+1]+1);
+    if(v+1<h)d[i]=Math.min(d[i],d[i+w]+1);
+    const water=Math.max(mask[j],mask[j+1],mask[j+2])/255;
+    const bank=clamp(1-d[i]/(w*.052),0,1)*(1-water);
+    const grain=.5+.5*Math.sin(.82*u+.31*v+Math.sin(.36*v)*2);
+    a[j+3]*=1-bank*(.82+.13*grain);
+    a[j]+=bank*(10+grain*7);a[j+1]+=bank*(16+grain*6);
+    a[j+2]-=bank*5;
+  }
+  x.putImageData(im,0,0);
+  return m.bank167={cv,outlet:best>.04?outlet:null};
+}
+function waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,alpha){
+  const b=falls167(m);
+  ctx.save();ctx.setTransform(k,0,0,k,v.x*dpr,v.y*dpr);ctx.globalAlpha=alpha;
+  const ground=ctx.createRadialGradient(0,0,0,0,0,1);
+  ground.addColorStop(0,'rgba(49,62,43,.42)');ground.addColorStop(1,'rgba(73,98,57,0)');
+  ctx.save();ctx.translate(x0+w*.52,y0+h*.82);ctx.scale(w*.54,h*.28);
+  ctx.fillStyle=ground;ctx.fillRect(-1,-1,2,2);ctx.restore();
+  if(b.outlet&&RIVS.st===2&&b.lines!==RIVS.lines){
+    b.lines=RIVS.lines;b.link=null;
+    const x=x0+b.outlet[0]*w,y=y0+b.outlet[1]*h;
+    let dist=Math.min(w*.32,7);
+    for(const r of RIVS.lines){
+      const [l,t,right,bt]=r.bb;
+      if(x<l-dist||x>right+dist||y<t-dist||y>bt+dist)continue;
+      for(let i=2;i<r.a.length;i+=2){
+        const ax=r.a[i-2],ay=r.a[i-1],dx=r.a[i]-ax,dy=r.a[i+1]-ay;
+        const u=clamp(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1),0,1);
+        const px=ax+dx*u,py=ay+dy*u,len=Math.hypot(px-x,py-y);
+        if(len<dist&&py>=y-.9){dist=len;b.link=[x,y,px,py,r.w]}
+      }
+    }
+  }
+  if(b.link){
+    const [x,y,px,py,rw]=b.link;
+    ctx.beginPath();ctx.moveTo(x,y);ctx.bezierCurveTo(x,y+.35,px,py-.35,px,py);
+    ctx.lineCap='round';ctx.lineWidth=rw*.18+.45;ctx.strokeStyle='rgba(103,125,75,.38)';ctx.stroke();
+    ctx.lineWidth=rw*.18;ctx.strokeStyle='#538e92';ctx.stroke();
+    ctx.lineWidth=rw*.058;ctx.strokeStyle='rgba(187,218,191,.52)';ctx.stroke();
+  }
+  ctx.drawImage(b.cv,x0,y0,w,h);ctx.restore();
+}
 function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: только водопады (до значков поселений: город Эдесса — на террасе)
   const u = geoU(z); if (u <= 0 || TSP.st !== 2) return;
   const k = dpr * z, a = 1, pa = polA();
@@ -5496,6 +5595,7 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: тол
     if (m.model || !m.r || !!m.wf !== !!wf) continue;
     const r = m.r, w = m.w, h = w * r[3] / r[2], x0 = m.x - w / 2, y0 = m.y - h * m.an;
     if (x0 > vx1 || x0 + w < vx0 || y0 > vy1 || y0 + h < vy0) continue;
+    if(wf&&ISWC&&pa===0){waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,a);continue}
     const tw = Math.max(1, Math.ceil(w * k)), th = Math.max(1, Math.ceil(h * k)), t = TL.lmc || (TL.lmc = document.createElement('canvas'));
     if (t.width < tw || t.height < th) { t.width = Math.max(t.width, tw); t.height = Math.max(t.height, th); }
     const c = t.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, tw, th); c.imageSmoothingQuality = 'high';
@@ -5669,7 +5769,7 @@ function watercolor95(x,visible,z,k){
   c.clearRect(0,0,96,96);c.drawImage(atlas,...sets[m.set].r[m.v].slice(0,4),0,0,96,96);
   const data=c.getImageData(0,0,96,96).data;
   const foot=make(96,112),ctx=X(foot),im=ctx.createImageData(96,112),z=new Uint8Array(96*96);
-  const hill=sets[m.set].kind==='hill',bases=new Uint8Array(96);
+  const hill=['hill','pass'].includes(sets[m.set].kind),bases=new Uint8Array(96);
   for(let i=0;i<96;i++){
    let base=95,top=0;
    while(base>=0&&data[(base*96+i)*4+3]<38)base--;
@@ -5684,7 +5784,8 @@ function watercolor95(x,visible,z,k){
    const radius=Math.min(15,span*.36);
    for(let j=Math.max(top,Math.floor(base-radius));j<base+radius;j++){
     const t=(j-base)/radius;
-    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20);
+    const center=sets[m.set].kind==='pass'?smooth71(Math.abs(i-48)/25):1;
+    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20)*center;
    }
   }
   ctx.putImageData(im,0,0);
@@ -5724,7 +5825,7 @@ function watercolor95(x,visible,z,k){
  const chips=new Map();
  function scree(c,p,sets,atlas,L){
   const bank=sets.lego_rock?.r;
-  if(!bank||!bank.length||p.m.c||sets[p.m.set].kind==='hill'||L<6)return;
+  if(!bank||!bank.length||p.m.c||['hill','pass'].includes(sets[p.m.set].kind)||L<6)return;
   const {bases}=profile(p.m,sets,atlas);
   const roll=rng(Math.imul(Math.round(p.x*16),73531)^Math.round(p.m.y*32));
   c.save();c.globalAlpha=L===6?.26:.48;
@@ -5783,16 +5884,19 @@ function watercolor95(x,visible,z,k){
  }
  let apron;
  function paint(c,q,sets,atlas,L,x0,y0,x1,y1,draw){
-  const peaks=[],trees=[];
+  const peaks=[],trees=[],passes=[];
   for(const m of q){
    const st=sets[m.set],r=st.r[m.v],h=m.w*r[3]/r[2],x=m.x-m.w/2,y=m.y-h*st.anchor;
-   if(['mountain','impass','hill'].includes(st.kind)){
+   if(['mountain','impass','hill','pass'].includes(st.kind)){
     peaks.push({m,x:m.x,w:m.w,h,x0:x,y0:y});
    }
    if(x>x1+4||x+m.w*1.45<x0||y>y1+4||y+h*1.5<y0)continue;
    if(m.set.startsWith('tree_'))trees.push(m);
+   else if(st.kind==='pass')passes.push(m);
    else draw(c,m,L,x0,y0,x1,y1);
   }
+  // The saddle and tower must stay legible in front of adjoining ridges.
+  for(const m of passes)draw(c,m,L,x0,y0,x1,y1);
   const visible=peaks.filter(p=>p.x0<x1&&p.x0+p.w>x0&&p.y0<y1&&p.y0+p.h*1.17>y0);
   if(visible.length){
    texture??=transition95();
@@ -5819,6 +5923,7 @@ function watercolor95(x,visible,z,k){
   const list=[];
   for(const tree of trees)list.push(...grove(tree,peaks,sets,atlas));
   for(const m of list.sort((a,b)=>a.y-b.y)){
+   if(passes.some(p=>Math.abs(p.x-m.x)<3&&Math.abs(p.y-m.y)<3))continue;
    const st=sets[m.set],r=st.r[m.v],h=m.w*r[3]/r[2];
    shade(c,m,atlas,r,m.x-m.w/2,m.y-h*st.anchor,m.w,h,st.anchor);
    draw(c,m,L,x0,y0,x1,y1);
@@ -5933,7 +6038,10 @@ function tchWorkerMain() {
       const ac = new OffscreenCanvas(A.width, A.height); AD = ac.getContext('2d', { willReadFrequently: true }); AD.drawImage(A, 0, 0);
       G = new Map(); for (const o of d.items) { const k = Math.floor(o.y / CELL) * CW + Math.floor(o.x / CELL); let a = G.get(k); if (!a) G.set(k, a = []); a.push(o); }
       const keys = [], seen = new Set(); for (const o of d.items) { const k = o.set + ':' + o.v + ':' + o.tone; if (!seen.has(k)) { seen.add(k); keys.push(o); } }
-      let i = 0; const step = () => { const t0 = performance.now(); while (i < keys.length && performance.now() - t0 < 30) { const o = keys[i++]; tint(o.set, o.v, o.tone); } postMessage({ t: 'pre', i, n: keys.length }); if (i < keys.length) setTimeout(step, 0); };
+      // Prime the starting region first. Other variants are tinted on first use.
+      keys.sort((a,b)=>Math.hypot(a.x-d.start[0],a.y-d.start[1])-Math.hypot(b.x-d.start[0],b.y-d.start[1]));
+      keys.length=Math.min(170,keys.length);
+      let i = 0; const step = () => { const t0 = performance.now(); while (i < keys.length && performance.now() - t0 < 8) { const o = keys[i++]; tint(o.set, o.v, o.tone); } postMessage({ t: 'pre', i, n: keys.length }); if (i < keys.length) setTimeout(step, 0); };
       step();
     } else if (d.t === 'sea') { SEA = d.sea; SEAK = d.k; }
     else if (d.t === 'lsoft') { LSOFT = d.bm; }
@@ -5950,7 +6058,10 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
         TCH.pend.delete(d.key);
         const old=TCH.m.get(d.key); if(old&&old.cv.close)old.cv.close();
         TCH.m.set(d.key,{cv:d.bm,use:++TCH.use});
-        if(TCH.vis.has(d.key))scheduleVector();
+        if(TCH.vis.has(d.key)){
+          // Coalesce bursts. Otherwise every worker reply rebuilds the entire frame.
+          if(!TCH.repaint)TCH.repaint=setTimeout(()=>{TCH.repaint=0;scheduleVector()},40);
+        }
         tchPump();
       }
       else if (d.t === 'fail') { TCH.pend.delete(d.key); TCH.wst = -1; scheduleVector(); }
@@ -5958,7 +6069,7 @@ function tchWorkerStart(atlas, sets, tones, items) {   // запуск фоно�
     w.onerror = () => { TCH.wst = -1; scheduleVector(); };
     createImageBitmap(atlas).then(bm => {
       const it = items.map(o => ({ x: o.x, y: o.y, w: o.w, set: o.set, v: o.v, tone: o.tone, c: o.c ? 1 : 0, kd: o.kd }));
-      w.postMessage({ t: 'init', watercolor: ISWC, atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, kind: s.kind, rel: s.rel, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
+      w.postMessage({ t: 'init', start:MAPINFO.pos[RID('konst')]||[2357,1000], watercolor: ISWC, atlas: bm, sets: Object.fromEntries(Object.entries(sets).map(([k, s]) => [k, { r: s.r, anchor: s.anchor, kind: s.kind, rel: s.rel, tint: s.tint || null }])), tones, items: it, cell: ICO.CELL, cw: ICO.cw }, [bm]);
       TCH.w = w; TCH.wst = 2; scheduleVector();
     }).catch(() => { TCH.wst = -1; scheduleVector(); });
   } catch (e) { TCH.wst = -1; }
@@ -5976,8 +6087,23 @@ function tchPump() {   // очередь заказов: не больше 4 н�
 // AB4: куски деревьев заранее, в простое фонового потока: на титуле — вокруг стартового вида (Константинополь), в игре — от камеры наружу.
 // Не больше 60 % кэша, чтобы не вытеснять видимые
 function tchIdle() {
-  setTimeout(tchIdle, 200);
+  setTimeout(tchIdle, 160);
   if (TCH.wst === 2) tchSea();
+  if(TCH.lsReady && TCH.seaSent && TCH.wst===2 && !document.hidden && !TCH.prepared){
+    // Coarse coverage uses the very same atlas, anchors and grove seeds.
+    // Keep this small level resident, even after a long pan.
+    const S=TCH.P,home=MAPINFO.pos[RID('konst')]||[2357,1000];
+    const cells=[];
+    for(let y=0;y*S<MAPINFO.H;y++)for(let x=0;x*S<MAPINFO.W;x++)
+      cells.push([Math.hypot((x+.5)*S-home[0],(y+.5)*S-home[1]),x,y]);
+    TCH.prepared=cells.sort((a,b)=>a[0]-b[0]);
+  }
+  if(TCH.prepared&&TCH.prepared.length&&TCH.wst===2&&!document.hidden&&TCH.q.length===0&&TCH.pend.size<4){
+    for(let i=0;i<5&&TCH.prepared.length;i++){
+      const [d,x,y]=TCH.prepared.shift();tchQueue(1,2,x,y,d);
+    }
+    tchPump();
+  }
   if (TCH.wst === 2 && TCH.q.length && !document.hidden) { tchPump(); return; }   // очередь вида (видимые, запас за краем, цель колеса) — отправлять и в покое: кадров нет, а очередь стояла бы
   if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.6 || document.hidden) return;
   const inGame = G && !$('app').classList.contains('hidden'), v = UI.view, w = $('mapwrap');
@@ -6045,7 +6171,7 @@ function tchPrefetchTarget(z,dpr,f) {
 }
 function tchTrim() {
   if(TCH.m.size<=TCH.MAX)return;
-  const old=[...TCH.m.entries()].sort((a,b)=>a[1].use-b[1].use).slice(0,TCH.m.size-TCH.MAX);
+  const old=[...TCH.m.entries()].filter(([key])=>!key.startsWith("1:2:")).sort((a,b)=>a[1].use-b[1].use).slice(0,TCH.m.size-TCH.MAX);
   for(const [key,e] of old){if(e.cv.close)e.cv.close();TCH.m.delete(key);}
 }
 function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
@@ -6055,6 +6181,11 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
   tchSea();
   const f=UI.mapMode==='pol'?FSH:2;
   if(z<=GEO_T0){
+    if(f===2&&TCH.wst===2&&z>=.85){
+      const size=TCH.P,midX=(vx0+vx1)/2,midY=(vy0+vy1)/2;
+      for(let y=Math.floor(vy0/size);y<vy1/size;y++)for(let x=Math.floor(vx0/size);x<vx1/size;x++)
+        tchQueue(1,f,x,y,Math.hypot((x+.5)*size-midX,(y+.5)*size-midY));
+    }
     tchPrefetchTarget(z,dpr,f);tchPump();return null;
   }
   HIC.load();
@@ -6073,7 +6204,12 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
     if(worker)tchQueue(L,f,cx,cy,d,true);
     else if(TCH.wst!==1&&!TCH.m.has(key)&&performance.now()-start<12)
       TCH.m.set(key,{...tchBuild(L,f,cx,cy),use:++TCH.use});
-    const src=tchTileSources(TCH.m,P,TCH.LV,L,f,cx,cy);
+    let src=tchTileSources(TCH.m,P,TCH.LV,L,f,cx,cy);
+    if(!src&&f===2){
+      const x=Math.floor(cx/L),y=Math.floor(cy/L),e=TCH.m.get('1:2:'+x+':'+y);
+      if(e)src={exact:false,tiles:[{L:1,x,y,e}]};
+      else if(worker)tchQueue(1,f,x,y,-2e4+d,true);
+    }
     if(!src){
       TCH.empty++;
       if(worker&&L!==3) {
@@ -6082,13 +6218,22 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
       }
       continue;
     }
-    if(!src.exact)TCH.sub++;
+    if(!src.exact){
+      TCH.sub++;
+      if(worker&&src.tiles[0].L===1&&L>=6)tchQueue(3,f,Math.floor(cx*3/L),Math.floor(cy*3/L),-1e4+d,true);
+    }
     for(const tile of src.tiles)tile.e.use=++TCH.use;
     plan.push({cx,cy,L,tiles:src.tiles});
   }
   if(worker){
     tchPrefetchTarget(z,dpr,f);
     const margin=Math.max(CS,(vx1-vx0)*.35);
+    if(f===2){
+      const span=P/3;
+      for(let y=Math.floor((vy0-margin)/span);y<(vy1+margin)/span;y++)
+       for(let x=Math.floor((vx0-margin)/span);x<(vx1+margin)/span;x++)
+        tchQueue(3,f,x,y,7e4+Math.hypot((x+.5)*span-mx,(y+.5)*span-my));
+    }
     for(let cy=Math.floor((vy0-margin)/CS);cy<=Math.floor((vy1+margin)/CS);cy++)
       for(let cx=Math.floor((vx0-margin)/CS);cx<=Math.floor((vx1+margin)/CS);cx++)
         tchQueue(L,f,cx,cy,1e5+Math.hypot((cx+.5)*CS-mx,(cy+.5)*CS-my));
@@ -6114,9 +6259,18 @@ function terrainLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, terrain) {
     const x1=Math.round(dpr*v.x+(part.cx+1)*S*k),y1=Math.round(dpr*v.y+(part.cy+1)*S*k);
     ctx.save();ctx.beginPath();ctx.rect(x0,y0,x1-x0,y1-y0);ctx.clip();
     for(const tile of part.tiles){
-      const U=P/tile.L,a=Math.round(dpr*v.x+tile.x*U*k),b=Math.round(dpr*v.y+tile.y*U*k);
-      const c=Math.round(dpr*v.x+(tile.x+1)*U*k),d=Math.round(dpr*v.y+(tile.y+1)*U*k);
-      ctx.drawImage(tile.e.cv,1,1,P,P,a,b,c-a,d-b);
+      // Only ownership of edge pixels is rounded. The original raster
+      // (including the overscan texel) uses the precise world transform.
+      const U=P/tile.L,scale=k/tile.L;
+      const a=dpr*v.x+tile.x*U*k,b=dpr*v.y+tile.y*U*k;
+      const bw=tile.e.cv.width,bh=tile.e.cv.height;
+      const pad=(bw-P)*.5;
+      if(tile.L>part.L){
+        const l=Math.round(a),t=Math.round(b);
+        ctx.save();ctx.beginPath();ctx.rect(l,t,Math.round(a+U*k)-l,Math.round(b+U*k)-t);ctx.clip();
+      }
+      ctx.drawImage(tile.e.cv,a-pad*scale,b-pad*scale,bw*scale,bh*scale);
+      if(tile.L>part.L)ctx.restore();
     }
     ctx.restore();
   }
@@ -6836,7 +6990,19 @@ void main(){
  float burst=0.;
  if(motion.w>0. && surf>0.)burst=motion.w*min(1.3,surf*1.28)*overview(p,d,t,z,coast.b);
  const vec3 whiteWater=vec3(.92,.98,.95);
- if(motion.z<=0.){float opacity=wet*min(.86,burst);gl_FragColor=vec4(whiteWater*opacity,opacity);return;}
+ // At a distance use slow travelling fronts, with no repeating tile.
+ float wide=0.;
+ if(closeView<1.){
+  float q=noise(p*.014+vec2(time*.021,-time*.028));
+  float flank=noise(p*.032+vec2(-time*.042,time*.029));
+  float pulse=.5+.5*sin(dot(p,vec2(.078,.145))+q*4.+flank*1.6-time*.83);
+  float veil=smoothstep(.35,.91,flank*.6+q*.4);
+  wide=(.018+.12*veil)*(.28+.72*smoothstep(.43,.97,pulse))*smoothstep(.2,6.,d);
+ }
+ if(motion.z<=0.){
+  float surfA=min(.86,burst),bodyA=wide*(1.-surfA);
+  gl_FragColor=vec4(wet*(whiteWater*surfA+vec3(.44,.82,.83)*bodyA),wet*(surfA+bodyA));return;
+ }
  float openWater=mix(.28,1.,coast.b)*(.38+.62*smoothstep(.3,7.,d));
  float warp=noise(p*.46+vec2(.055*t,-.11*t));
  float grain=noise(p*vec2(1.7,3.8)+vec2(-.18*t,.28*t));
@@ -6869,7 +7035,9 @@ void main(){
   rgb=mix(rgb,whiteWater,burst/max(total,.0001));
   base=min(.86,total);
  }
- float opacity=wet*base;
+ float veilA=wide*(1.-closeView)*(1.-base);
+ rgb=(rgb*base+vec3(.44,.82,.83)*veilA)/max(.0001,base+veilA);
+ float opacity=wet*(base+veilA);
  vec3 tint=mix(vec3(.26,.64,.65),vec3(.065,.29,.43),smoothstep(0.,18.,d));
  float washAlpha=wet*closeView*.22*(1.-opacity);
  gl_FragColor=vec4(rgb*opacity+tint*washAlpha,opacity+washAlpha);
@@ -7087,7 +7255,7 @@ const WF_KF = 12, WF_FOAM_T = 2.8, WF_FALL_T = 1.4, WF_BR_T = 2.0;   // пена
 function* wfBuild(m, W) {   // заготовка водопада на ширину W px: основа (подкрашенный кусок), маски, текстуры-петли
   const r = m.r, H = Math.max(2, Math.round(W * r[3] / r[2])), N = W * H, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
-  x.drawImage(tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, W, H); const base = x.getImageData(0, 0, W, H).data.slice();
+  x.drawImage(ISWC?falls167(m).cv:tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, W, H); const base = x.getImageData(0, 0, W, H).data.slice();
   x.clearRect(0, 0, W, H); x.drawImage(TSP.wfm, r[0], r[1], r[2], r[3], 0, 0, W, H); const md = x.getImageData(0, 0, W, H).data;   // A маски — разрыв границы, здесь не нужен (getImageData — без умножения на A)
   const fall = new Float32Array(N), pool = new Float32Array(N), foam = new Float32Array(N);
   for (let i = 0; i < N; i++) { const a = md[i * 4 + 3] / 255 || 0; if (!a) continue; fall[i] = md[i * 4] / 255; pool[i] = md[i * 4 + 1] / 255; foam[i] = md[i * 4 + 2] / 255; }
@@ -7149,7 +7317,7 @@ function wfFrame0(now) {
       J.ms = Math.max(J.ms, performance.now() - t1); if (r_.done) { WFA.c.set(m.set, e = r_.value); WFA.ms = J.ms; WFA.job = null; } }
     if (!e) continue;
     if (tick) wfRender(e, T);
-    x.globalAlpha = a; x.imageSmoothingQuality = 'high'; x.drawImage(e.cv, dpr * v.x + x0 * k, dpr * v.y + y0 * k, Math.ceil(w * k), Math.ceil(h * k));
+    x.globalAlpha = a; x.imageSmoothingQuality = 'high'; x.drawImage(e.cv, dpr * v.x + x0 * k, dpr * v.y + y0 * k, w*k, h*k);
   }
   x.globalAlpha = 1; if (tick) WFA.last = now; if (WFA.job && !seen.has(WFA.job.set)) WFA.job = null;   // ушёл с экрана — заготовку бросить
   const hv = RIVS.hitsV; if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const kk = z / hv.z;   // таблички — поверх воды

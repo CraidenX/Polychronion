@@ -450,7 +450,19 @@ void main(){
  float burst=0.;
  if(motion.w>0. && surf>0.)burst=motion.w*min(1.3,surf*1.28)*overview(p,d,t,z,coast.b);
  const vec3 whiteWater=vec3(.92,.98,.95);
- if(motion.z<=0.){float opacity=wet*min(.86,burst);gl_FragColor=vec4(whiteWater*opacity,opacity);return;}
+ // At a distance use slow travelling fronts, with no repeating tile.
+ float wide=0.;
+ if(closeView<1.){
+  float q=noise(p*.014+vec2(time*.021,-time*.028));
+  float flank=noise(p*.032+vec2(-time*.042,time*.029));
+  float pulse=.5+.5*sin(dot(p,vec2(.078,.145))+q*4.+flank*1.6-time*.83);
+  float veil=smoothstep(.35,.91,flank*.6+q*.4);
+  wide=(.018+.12*veil)*(.28+.72*smoothstep(.43,.97,pulse))*smoothstep(.2,6.,d);
+ }
+ if(motion.z<=0.){
+  float surfA=min(.86,burst),bodyA=wide*(1.-surfA);
+  gl_FragColor=vec4(wet*(whiteWater*surfA+vec3(.44,.82,.83)*bodyA),wet*(surfA+bodyA));return;
+ }
  float openWater=mix(.28,1.,coast.b)*(.38+.62*smoothstep(.3,7.,d));
  float warp=noise(p*.46+vec2(.055*t,-.11*t));
  float grain=noise(p*vec2(1.7,3.8)+vec2(-.18*t,.28*t));
@@ -483,7 +495,9 @@ void main(){
   rgb=mix(rgb,whiteWater,burst/max(total,.0001));
   base=min(.86,total);
  }
- float opacity=wet*base;
+ float veilA=wide*(1.-closeView)*(1.-base);
+ rgb=(rgb*base+vec3(.44,.82,.83)*veilA)/max(.0001,base+veilA);
+ float opacity=wet*(base+veilA);
  vec3 tint=mix(vec3(.26,.64,.65),vec3(.065,.29,.43),smoothstep(0.,18.,d));
  float washAlpha=wet*closeView*.22*(1.-opacity);
  gl_FragColor=vec4(rgb*opacity+tint*washAlpha,opacity+washAlpha);
@@ -701,7 +715,7 @@ const WF_KF = 12, WF_FOAM_T = 2.8, WF_FALL_T = 1.4, WF_BR_T = 2.0;   // пена
 function* wfBuild(m, W) {   // заготовка водопада на ширину W px: основа (подкрашенный кусок), маски, текстуры-петли
   const r = m.r, H = Math.max(2, Math.round(W * r[3] / r[2])), N = W * H, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
-  x.drawImage(tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, W, H); const base = x.getImageData(0, 0, W, H).data.slice();
+  x.drawImage(ISWC?falls167(m).cv:tintedSprite(m.set, 0, m.tone), 0, 0, r[2], r[3], 0, 0, W, H); const base = x.getImageData(0, 0, W, H).data.slice();
   x.clearRect(0, 0, W, H); x.drawImage(TSP.wfm, r[0], r[1], r[2], r[3], 0, 0, W, H); const md = x.getImageData(0, 0, W, H).data;   // A маски — разрыв границы, здесь не нужен (getImageData — без умножения на A)
   const fall = new Float32Array(N), pool = new Float32Array(N), foam = new Float32Array(N);
   for (let i = 0; i < N; i++) { const a = md[i * 4 + 3] / 255 || 0; if (!a) continue; fall[i] = md[i * 4] / 255; pool[i] = md[i * 4 + 1] / 255; foam[i] = md[i * 4 + 2] / 255; }
@@ -763,7 +777,7 @@ function wfFrame0(now) {
       J.ms = Math.max(J.ms, performance.now() - t1); if (r_.done) { WFA.c.set(m.set, e = r_.value); WFA.ms = J.ms; WFA.job = null; } }
     if (!e) continue;
     if (tick) wfRender(e, T);
-    x.globalAlpha = a; x.imageSmoothingQuality = 'high'; x.drawImage(e.cv, dpr * v.x + x0 * k, dpr * v.y + y0 * k, Math.ceil(w * k), Math.ceil(h * k));
+    x.globalAlpha = a; x.imageSmoothingQuality = 'high'; x.drawImage(e.cv, dpr * v.x + x0 * k, dpr * v.y + y0 * k, w*k, h*k);
   }
   x.globalAlpha = 1; if (tick) WFA.last = now; if (WFA.job && !seen.has(WFA.job.set)) WFA.job = null;   // ушёл с экрана — заготовку бросить
   const hv = RIVS.hitsV; if (hv && RIVS.hits) { x.setTransform(dpr, 0, 0, dpr, 0, 0); const kk = z / hv.z;   // таблички — поверх воды
