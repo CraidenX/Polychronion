@@ -29,8 +29,11 @@ function tintCanvas(src, sx, sy, sw, sh, col, an, tb, sat, rel) {
 function pretintStart(j, lite) {   // lite: куски строит фоновый поток (своя подкраска) — здесь только уникальные горы
   if (TSP.pre) return;
   if (lite && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) lite = false;
-  const at = TSP.atlas, pc = document.createElement('canvas'); pc.width = at.width; pc.height = at.height;
-  const px = pc.getContext('2d', { willReadFrequently: true }); px.drawImage(at, 0, 0); TSP.pxc = px;
+  // Avoid a second full atlas readback when the worker handles normal sprites.
+  if(!lite){
+    const at=TSP.atlas,pc=document.createElement('canvas');pc.width=at.width;pc.height=at.height;
+    const px=pc.getContext('2d',{willReadFrequently:true});px.drawImage(at,0,0);TSP.pxc=px;
+  }
   const seen = new Set(), q = [], cd = typeof REGION_DEFS !== 'undefined' && typeof RNAME !== 'undefined' && REGION_DEFS.find(d => RNAME[d[0]] === 'Константинополь'), cap = (cd && MAPINFO.pos[cd[0]]) || [2330, 1010];
   if (!lite) for (const it of j.items) { const k = it[0] + ':' + it[1] + ':' + (it[6] == null ? -1 : it[6]); if (!seen.has(k)) { seen.add(k); q.push([Math.hypot(it[2] - cap[0], it[3] - cap[1]), it[0], it[1], it[6] == null ? -1 : it[6]]); } }
   for (const l of j.landmarks) if (!l.model) q.push([0, l.set, 0, l.tone == null ? -1 : l.tone]);
@@ -52,6 +55,12 @@ function preloadAll() {
     const urls = [...HI.idx.tiles.map(t => HI.dir + '/' + t[0] + '_' + t[1] + '.jpg'), ...HIC.idx.tiles.map(t => HIC.dir + '/' + t[0] + '_' + t[1] + '.jpg')];
     PRL.tilesN = urls.length; let i = 0;
     const keys = [...HI.idx.tiles.map(t => [HI, t[0] + '_' + t[1]]), ...HIC.idx.tiles.map(t => [HIC, t[0] + '_' + t[1]])];
+    const start=MAPINFO.pos[RID('konst')]||[2357,1000];
+    const distance=([h,key])=>{
+      const [x,y]=key.split('_').map(Number);
+      return Math.hypot((x+.5)*h.idx.T-start[0],(y+.5)*h.idx.T-start[1])+(h===HIC?0:160);
+    };
+    keys.sort((a,b)=>distance(a)-distance(b));
     const next = () => { if (i >= keys.length) return; const [Hs, key] = keys[i++]; let e = Hs.img.get(key);   // сразу распакованная картинка в наборе плиток
       if (e) { PRL.tiles++; next(); return; }
       const im = new Image(); e = { im, ok: false, use: 0 }; Hs.img.set(key, e);
@@ -76,12 +85,24 @@ function prlFrac() {   // доля готовности тяжёлой част�
 }
 // K2: реки — граф (rivers.json, mkrivgraph.py) и мосты (bridges.json)
 const RIVS = { st: 0, lines: [], br: [], st5: [], pm: [] };
+let roadRequest167;
+function roadData167(){
+  return roadRequest167??=fetch('roadnet.json').then(r=>r.json());
+}
+function snapPass167(x,y,passes){
+  let nearest=null,d=8;
+  for(const p of passes){
+    const dist=Math.hypot(x-p[0],y-p[1]);
+    if(dist<d){nearest=p;d=dist}
+  }
+  return nearest;
+}
 function rivLoad() {
   if (RIVS.st || HEADLESS || typeof fetch === 'undefined' || location.protocol === 'file:') return; RIVS.st = 1;
   Promise.all([fetch('rivers.json').then(r => r.json()), fetch('bridges.json').then(r => r.json()).catch(() => ({ bridges: [] })), fetch('settlements.json').then(r => r.json()).catch(() => ({ settlements: [] })), fetch('passes.json').then(r => r.json()).catch(() => ({ passes: [] }))]).then(([j, b, se, pm]) => {
     RIVS.pm = pm.passes || [];
     RIVS.st5 = se.settlements || [];
-    fetch('roadnet.json').then(r => r.json()).then(rn => {   // U2/U3: дорожная сеть (mkroadnet.py)
+    roadData167().then(rn => {   // U2/U3: дорожная сеть (mkroadnet.py)
       const segs = rn.seg.map(([l, d, e, kl]) => { let x = e[0] / 10, y = e[1] / 10; const P = new Path2D(); P.moveTo(x, y); let x0 = x, y0 = y, x1 = x, y1 = y;
         for (let i = 2; i < e.length; i += 2) { x += e[i] / 10; y += e[i + 1] / 10; P.lineTo(x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
         return { l, d, P, bb: [x0, y0, x1, y1], k: kl && kl.length ? kl : null }; });
@@ -1070,6 +1091,71 @@ function tintedTree(con, idx, tone) {
   return tintGet('t' + con + ':' + idx + ':' + tone, () => tintCanvas(ICO.atlas, idx * N, con * N, N, N, col, 0.72));
 }
 // уникальные горы вблизи — поверх границ (G4); в политическом режиме — с тем же оттенком державы
+// Soften the actual contour in atlas space. Preserve the waterfall, pools
+// and foam, including their alignment with the animated mask.
+function falls167(m){
+  if(m.bank167)return m.bank167;
+  const r=m.r,w=r[2],h=r[3],cv=document.createElement('canvas');
+  cv.width=w;cv.height=h;
+  const x=cv.getContext('2d',{willReadFrequently:true});
+  if(TSP.wfm)x.drawImage(TSP.wfm,r[0],r[1],w,h,0,0,w,h);
+  const mask=x.getImageData(0,0,w,h).data;
+  x.clearRect(0,0,w,h);x.drawImage(tintedSprite(m.set,0,m.tone),0,0);
+  const im=x.getImageData(0,0,w,h),a=im.data,d=new Float32Array(w*h);
+  let outlet=null,best=0;
+  for(let i=0;i<d.length;i++){
+    const j=i*4,u=i%w,v=Math.floor(i/w);
+    d[i]=a[j+3]<60?0:Math.min(u+1,v+1,w-u,h-v);
+    if(u)d[i]=Math.min(d[i],d[i-1]+1);
+    if(v)d[i]=Math.min(d[i],d[i-w]+1);
+    const score=mask[j+1]/255*(v/h)**3;
+    if(a[j+3]>100&&score>best){best=score;outlet=[(u+.5)/w,(v+.5)/h]}
+  }
+  for(let i=d.length-1;i>=0;i--){
+    const j=i*4,u=i%w,v=Math.floor(i/w);
+    if(u+1<w)d[i]=Math.min(d[i],d[i+1]+1);
+    if(v+1<h)d[i]=Math.min(d[i],d[i+w]+1);
+    const water=Math.max(mask[j],mask[j+1],mask[j+2])/255;
+    const bank=clamp(1-d[i]/(w*.052),0,1)*(1-water);
+    const grain=.5+.5*Math.sin(.82*u+.31*v+Math.sin(.36*v)*2);
+    a[j+3]*=1-bank*(.82+.13*grain);
+    a[j]+=bank*(10+grain*7);a[j+1]+=bank*(16+grain*6);
+    a[j+2]-=bank*5;
+  }
+  x.putImageData(im,0,0);
+  return m.bank167={cv,outlet:best>.04?outlet:null};
+}
+function waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,alpha){
+  const b=falls167(m);
+  ctx.save();ctx.setTransform(k,0,0,k,v.x*dpr,v.y*dpr);ctx.globalAlpha=alpha;
+  const ground=ctx.createRadialGradient(0,0,0,0,0,1);
+  ground.addColorStop(0,'rgba(49,62,43,.42)');ground.addColorStop(1,'rgba(73,98,57,0)');
+  ctx.save();ctx.translate(x0+w*.52,y0+h*.82);ctx.scale(w*.54,h*.28);
+  ctx.fillStyle=ground;ctx.fillRect(-1,-1,2,2);ctx.restore();
+  if(b.outlet&&RIVS.st===2&&b.lines!==RIVS.lines){
+    b.lines=RIVS.lines;b.link=null;
+    const x=x0+b.outlet[0]*w,y=y0+b.outlet[1]*h;
+    let dist=Math.min(w*.32,7);
+    for(const r of RIVS.lines){
+      const [l,t,right,bt]=r.bb;
+      if(x<l-dist||x>right+dist||y<t-dist||y>bt+dist)continue;
+      for(let i=2;i<r.a.length;i+=2){
+        const ax=r.a[i-2],ay=r.a[i-1],dx=r.a[i]-ax,dy=r.a[i+1]-ay;
+        const u=clamp(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1),0,1);
+        const px=ax+dx*u,py=ay+dy*u,len=Math.hypot(px-x,py-y);
+        if(len<dist&&py>=y-.9){dist=len;b.link=[x,y,px,py,r.w]}
+      }
+    }
+  }
+  if(b.link){
+    const [x,y,px,py,rw]=b.link;
+    ctx.beginPath();ctx.moveTo(x,y);ctx.bezierCurveTo(x,y+.35,px,py-.35,px,py);
+    ctx.lineCap='round';ctx.lineWidth=rw*.18+.45;ctx.strokeStyle='rgba(103,125,75,.38)';ctx.stroke();
+    ctx.lineWidth=rw*.18;ctx.strokeStyle='#538e92';ctx.stroke();
+    ctx.lineWidth=rw*.058;ctx.strokeStyle='rgba(187,218,191,.52)';ctx.stroke();
+  }
+  ctx.drawImage(b.cv,x0,y0,w,h);ctx.restore();
+}
 function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: только водопады (до значков поселений: город Эдесса — на террасе)
   const u = geoU(z); if (u <= 0 || TSP.st !== 2) return;
   const k = dpr * z, a = 1, pa = polA();
@@ -1077,6 +1163,7 @@ function landmarksLive(ctx, vx0, vy0, vx1, vy1, z, dpr, v, wf) {   // wf: тол
     if (m.model || !m.r || !!m.wf !== !!wf) continue;
     const r = m.r, w = m.w, h = w * r[3] / r[2], x0 = m.x - w / 2, y0 = m.y - h * m.an;
     if (x0 > vx1 || x0 + w < vx0 || y0 > vy1 || y0 + h < vy0) continue;
+    if(wf&&ISWC&&pa===0){waterfallBank167(ctx,m,x0,y0,w,h,k,v,dpr,a);continue}
     const tw = Math.max(1, Math.ceil(w * k)), th = Math.max(1, Math.ceil(h * k)), t = TL.lmc || (TL.lmc = document.createElement('canvas'));
     if (t.width < tw || t.height < th) { t.width = Math.max(t.width, tw); t.height = Math.max(t.height, th); }
     const c = t.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, tw, th); c.imageSmoothingQuality = 'high';

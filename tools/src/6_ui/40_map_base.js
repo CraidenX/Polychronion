@@ -107,7 +107,9 @@ function seaPaint95(ctx,x0,y0,x1,y1,z,dpr,v){
     };
     im.src='watercolor-sea.webp';
   }
-  if(!marine95.tile)return;
+  // No mirrored pattern at low or medium zoom. Keep pigment only up close.
+  if(!marine95.tile||z<=4)return;
+  const amount=clamp((z-4)/3,0,1);
   const cv=marine95.cv??=document.createElement('canvas'),k=z*dpr;
   if(cv.width!==ctx.canvas.width||cv.height!==ctx.canvas.height){
     cv.width=ctx.canvas.width;cv.height=ctx.canvas.height;
@@ -122,8 +124,8 @@ function seaPaint95(ctx,x0,y0,x1,y1,z,dpr,v){
   c.drawImage(WV.mask,0,0,MAPINFO.W,MAPINFO.H);
   c.globalCompositeOperation='source-over';
   ctx.save();ctx.setTransform(1,0,0,1,0,0);
-  ctx.globalAlpha=.32;ctx.drawImage(cv,0,0);
-  ctx.globalAlpha=.46;ctx.globalCompositeOperation='soft-light';ctx.drawImage(cv,0,0);
+  ctx.globalAlpha=.14*amount;ctx.drawImage(cv,0,0);
+  ctx.globalAlpha=.32*amount;ctx.globalCompositeOperation='soft-light';ctx.drawImage(cv,0,0);
   ctx.restore();
 }
 function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
@@ -139,7 +141,7 @@ function groundDetail(ctx, vx0, vy0, vx1, vy1, z, dpr, v) {
     else if (!moving || !c) detailBuild(vx0, vy0, vx1, vy1, kb); else { clearTimeout(GD.t); GD.t = setTimeout(scheduleVector, 180); } }
   const g = GD.c; if (!g) return;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(g.cv, dpr * v.x + g.X0 * kz, dpr * v.y + g.Y0 * kz, (g.X1 - g.X0) * kz, (g.Y1 - g.Y0) * kz);   // во время приближения — растянутый прежний слой
+  ctx.drawImage(g.cv, dpr * v.x + g.X0 * kz, dpr * v.y + g.Y0 * kz, g.cv.width*kz/g.kz, g.cv.height*kz/g.kz);   // во время приближения — растянутый прежний слой
   ctx.restore();
 }
 /* --- векторные границы (borders.js): рисуются на холсте размером с экран, только видимая часть ---
@@ -207,8 +209,9 @@ function icoLoad() {
   if (ICO.st || !ISWC || HEADLESS || location.protocol === 'file:') return; ICO.st = 1;
   const img = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
   const bin = f => fetch(f).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); });
+  const roads=roadData167().then(r=>r.passes||[]).catch(()=>[]);
   const terrain = Promise.all([fetch('terrain_sprites.json').then(r => { if (!r.ok) throw 0; return r.json(); }), img('terrain_atlas.webp')]).then(([j, at]) => j.wf ? Promise.all([img(j.wf), j.wfm ? img(j.wfm).catch(() => null) : null]).then(([wf, wfm]) => ({ j, at, wf, wfm }), () => { j.landmarks = j.landmarks.filter(l => !l.wf); return { j, at }; }) : { j, at }).catch(() => null);   // AE: водопады — свой атлас
-  terrain.then(t => Promise.all([t ? bin(`icons_t${WCV}.bin`).catch(() => bin(`icons${WCV}.bin`)) : bin(`icons${WCV}.bin`), img('trees.png'), t])).then(([buf, im, t]) => {
+  terrain.then(t => Promise.all([t ? bin(`icons_t${WCV}.bin`).catch(() => bin(`icons${WCV}.bin`)) : bin(`icons${WCV}.bin`), img('trees.png'), t, roads])).then(([buf, im, t, passes]) => {
     const dv = new DataView(buf), nm = dv.getUint32(0, true), nt = dv.getUint32(4, true); let o = 8;
     const rgb = q => `rgb(${dv.getUint8(q)},${dv.getUint8(q + 1)},${dv.getUint8(q + 2)})`, CELL = 64, cw = Math.ceil(MAPINFO.W / CELL) + 1;
     const mg = new Map(), tg = new Map(), sg = new Map(), put = (g, x, y, v) => { const k = Math.floor(y / CELL) * cw + Math.floor(x / CELL); let a = g.get(k); if (!a) g.set(k, a = []); a.push(v); };
@@ -222,6 +225,16 @@ function icoLoad() {
     for (let i = 0; i < nt; i++, o += 6) { const b = dv.getUint8(o + 5); put(tg, dv.getUint16(o, true) / 8, dv.getUint16(o + 2, true) / 8, { x: dv.getUint16(o, true) / 8, y: dv.getUint16(o + 2, true) / 8, r: dv.getUint8(o + 4) / 100, con: b & 1, idx: b >> 1, tone: TTN[i] != null ? parseInt(TTN[i], 16) : -1 }); }
     if (t) {
       const S = t.j.sets;
+      // Align only the painted mountain passes. Navigation and route nodes are unchanged.
+      for(const row of t.j.items){
+        if(S[row[0]].kind!=='pass')continue;
+        const pass=snapPass167(row[2],row[3],passes);
+        if(!pass)continue;
+        row[2]=pass[0];row[3]=pass[1];
+        const direction=Math.sin(2*pass[2]);
+        if(direction>.25&&S.pass_2)row[0]='pass_2';
+        if(direction<-.25&&row[0]==='pass_2'&&S.pass_1)row[0]='pass_1';
+      }
       const DK = t.j.dk || ''; t.j.items.forEach(([set, v, x, y, w, c, tone], i) => put(sg, x, y, { set, v, x, y, w, c, tone: (tone == null ? -1 : tone) + (+DK[i] || 0) * 16, r: S[set].r[v], an: S[set].anchor, kd: spriteKind(set) }));   // AA3: глубина в массиве — в старших битах тона (×16)
       for (const l of t.j.landmarks) if (!l.model) put(sg, l.x, l.y, Object.assign(l, { v: 0, r: S[l.set].r[0], an: S[l.set].anchor, lm: true, tone: l.tone == null ? -1 : l.tone }));
       Object.assign(TSP, { st: 2, wf: t.wf || null, wfm: t.wfm || null, atlas: t.at, sets: S, lms: t.j.landmarks, ischia: t.j.ischia, models: t.j.models || [], tones: t.j.tones || null });

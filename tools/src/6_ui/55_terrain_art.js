@@ -153,7 +153,7 @@ function watercolor95(x,visible,z,k){
   c.clearRect(0,0,96,96);c.drawImage(atlas,...sets[m.set].r[m.v].slice(0,4),0,0,96,96);
   const data=c.getImageData(0,0,96,96).data;
   const foot=make(96,112),ctx=X(foot),im=ctx.createImageData(96,112),z=new Uint8Array(96*96);
-  const hill=sets[m.set].kind==='hill',bases=new Uint8Array(96);
+  const hill=['hill','pass'].includes(sets[m.set].kind),bases=new Uint8Array(96);
   for(let i=0;i<96;i++){
    let base=95,top=0;
    while(base>=0&&data[(base*96+i)*4+3]<38)base--;
@@ -168,7 +168,8 @@ function watercolor95(x,visible,z,k){
    const radius=Math.min(15,span*.36);
    for(let j=Math.max(top,Math.floor(base-radius));j<base+radius;j++){
     const t=(j-base)/radius;
-    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20);
+    const center=sets[m.set].kind==='pass'?smooth71(Math.abs(i-48)/25):1;
+    im.data[4*(96*j+i)+3]=188*(1-smooth71(Math.abs(t)))*Math.min(1,span/20)*center;
    }
   }
   ctx.putImageData(im,0,0);
@@ -208,7 +209,7 @@ function watercolor95(x,visible,z,k){
  const chips=new Map();
  function scree(c,p,sets,atlas,L){
   const bank=sets.lego_rock?.r;
-  if(!bank||!bank.length||p.m.c||sets[p.m.set].kind==='hill'||L<6)return;
+  if(!bank||!bank.length||p.m.c||['hill','pass'].includes(sets[p.m.set].kind)||L<6)return;
   const {bases}=profile(p.m,sets,atlas);
   const roll=rng(Math.imul(Math.round(p.x*16),73531)^Math.round(p.m.y*32));
   c.save();c.globalAlpha=L===6?.26:.48;
@@ -267,16 +268,19 @@ function watercolor95(x,visible,z,k){
  }
  let apron;
  function paint(c,q,sets,atlas,L,x0,y0,x1,y1,draw){
-  const peaks=[],trees=[];
+  const peaks=[],trees=[],passes=[];
   for(const m of q){
    const st=sets[m.set],r=st.r[m.v],h=m.w*r[3]/r[2],x=m.x-m.w/2,y=m.y-h*st.anchor;
-   if(['mountain','impass','hill'].includes(st.kind)){
+   if(['mountain','impass','hill','pass'].includes(st.kind)){
     peaks.push({m,x:m.x,w:m.w,h,x0:x,y0:y});
    }
    if(x>x1+4||x+m.w*1.45<x0||y>y1+4||y+h*1.5<y0)continue;
    if(m.set.startsWith('tree_'))trees.push(m);
+   else if(st.kind==='pass')passes.push(m);
    else draw(c,m,L,x0,y0,x1,y1);
   }
+  // The saddle and tower must stay legible in front of adjoining ridges.
+  for(const m of passes)draw(c,m,L,x0,y0,x1,y1);
   const visible=peaks.filter(p=>p.x0<x1&&p.x0+p.w>x0&&p.y0<y1&&p.y0+p.h*1.17>y0);
   if(visible.length){
    texture??=transition95();
@@ -303,6 +307,7 @@ function watercolor95(x,visible,z,k){
   const list=[];
   for(const tree of trees)list.push(...grove(tree,peaks,sets,atlas));
   for(const m of list.sort((a,b)=>a.y-b.y)){
+   if(passes.some(p=>Math.abs(p.x-m.x)<3&&Math.abs(p.y-m.y)<3))continue;
    const st=sets[m.set],r=st.r[m.v],h=m.w*r[3]/r[2];
    shade(c,m,atlas,r,m.x-m.w/2,m.y-h*st.anchor,m.w,h,st.anchor);
    draw(c,m,L,x0,y0,x1,y1);
