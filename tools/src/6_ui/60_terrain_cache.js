@@ -150,26 +150,38 @@ function tchPump() {   // очередь заказов: не больше 4 н�
 }
 // AB4: куски деревьев заранее, в простое фонового потока: на титуле — вокруг стартового вида (Константинополь), в игре — от камеры наружу.
 // Не больше 60 % кэша, чтобы не вытеснять видимые
+// The political layer only needs relief shading. Half resolution keeps
+// its permanent coverage to 66 tiles. All normal levels divide both grids.
+function coarse167(f){return f===FSH?.5:1}
+function warm167(x0,y0,x1,y1,f,priority){
+  const level=coarse167(f),span=TCH.P/level;
+  const mx=(x0+x1)/2,my=(y0+y1)/2;
+  for(let y=Math.floor(y0/span);y<y1/span;y++)for(let x=Math.floor(x0/span);x<x1/span;x++)
+    tchQueue(level,f,x,y,priority+Math.hypot((x+.5)*span-mx,(y+.5)*span-my));
+}
 function tchIdle() {
   setTimeout(tchIdle, 160);
   if (TCH.wst === 2) tchSea();
   if(TCH.lsReady && TCH.seaSent && TCH.wst===2 && !document.hidden && !TCH.prepared){
     // Coarse coverage uses the very same atlas, anchors and grove seeds.
     // Keep this small level resident, even after a long pan.
-    const S=TCH.P,home=MAPINFO.pos[RID('konst')]||[2357,1000];
+    const home=MAPINFO.pos[RID('konst')]||[2357,1000];
     const cells=[];
-    for(let y=0;y*S<MAPINFO.H;y++)for(let x=0;x*S<MAPINFO.W;x++)
-      cells.push([Math.hypot((x+.5)*S-home[0],(y+.5)*S-home[1]),x,y]);
+    for(const f of [2,FSH]){
+      const S=TCH.P/coarse167(f);
+      for(let y=0;y*S<MAPINFO.H;y++)for(let x=0;x*S<MAPINFO.W;x++)
+        cells.push([Math.hypot((x+.5)*S-home[0],(y+.5)*S-home[1]),x,y,f]);
+    }
     TCH.prepared=cells.sort((a,b)=>a[0]-b[0]);
   }
   if(TCH.prepared&&TCH.prepared.length&&TCH.wst===2&&!document.hidden&&TCH.q.length===0&&TCH.pend.size<4){
     for(let i=0;i<5&&TCH.prepared.length;i++){
-      const [d,x,y]=TCH.prepared.shift();tchQueue(1,2,x,y,d);
+      const [d,x,y,f]=TCH.prepared.shift();tchQueue(coarse167(f),f,x,y,d);
     }
     tchPump();
   }
   if (TCH.wst === 2 && TCH.q.length && !document.hidden) { tchPump(); return; }   // очередь вида (видимые, запас за краем, цель колеса) — отправлять и в покое: кадров нет, а очередь стояла бы
-  if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.6 || document.hidden) return;
+  if (TCH.wst !== 2 || !TCH.lsReady || !TCH.seaSent || ICO.st !== 2 || TSP.st !== 2 || TCH.q.length || TCH.pend.size > 2 || TCH.m.size >= TCH.MAX * 0.79 || document.hidden) return;
   const inGame = G && !$('app').classList.contains('hidden'), v = UI.view, w = $('mapwrap');
   let cx, cy, L = 3, f = 2;
   if (inGame && w && w.clientWidth) { cx = (w.clientWidth / 2 - v.x) / v.z; cy = (w.clientHeight / 2 - v.y) / v.z; const k = Math.min(2, devicePixelRatio || 1) * v.z; if (geoU(v.z) > 0) L = tchLv(k); f = UI.mapMode === 'pol' ? FSH : 2; }
@@ -178,7 +190,7 @@ function tchIdle() {
     const dp = Math.min(2, devicePixelRatio || 1), Wd = innerWidth, Hd = innerHeight; let n = 0;
     for (const f2 of [2, FSH]) for (const L2 of TCH.LV) { if (!tchLvOk(L2, dp)) continue; const zz = L2 / dp, CS2 = TCH.P / L2, hw = Wd / 2 / zz * 1.2, hh = Hd / 2 / zz * 1.2;
       for (let Y = Math.floor((p[1] - hh) / CS2); Y <= Math.floor((p[1] + hh) / CS2); Y++) for (let X = Math.floor((p[0] - hw) / CS2); X <= Math.floor((p[0] + hw) / CS2); X++) {
-        const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 3 || TCH.m.size >= TCH.MAX * 0.6) return;
+        const key = L2 + ':' + f2 + ':' + X + ':' + Y; if (TCH.m.has(key) || TCH.pend.has(key)) continue; if (n >= 3 || TCH.m.size >= TCH.MAX * 0.79) return;
         TCH.pend.add(key); TCH.w.postMessage({ t: 'build', key, L: L2, f: f2, cx: X, cy: Y, P: TCH.P }); TCH.idleN = (TCH.idleN || 0) + 1; n++; } }
     return; }
   // AG3: в игре — сначала экран вокруг камеры на всех трёх ступенях (ближайшая к текущей — первой): приближение к центру застаёт куски готовыми
@@ -235,7 +247,7 @@ function tchPrefetchTarget(z,dpr,f) {
 }
 function tchTrim() {
   if(TCH.m.size<=TCH.MAX)return;
-  const old=[...TCH.m.entries()].filter(([key])=>!key.startsWith("1:2:")).sort((a,b)=>a[1].use-b[1].use).slice(0,TCH.m.size-TCH.MAX);
+  const old=[...TCH.m.entries()].filter(([key])=>!key.startsWith("1:2:")&&!key.startsWith("0.5:0.5:")).sort((a,b)=>a[1].use-b[1].use).slice(0,TCH.m.size-TCH.MAX);
   for(const [key,e] of old){if(e.cv.close)e.cv.close();TCH.m.delete(key);}
 }
 function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
@@ -245,10 +257,9 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
   tchSea();
   const f=UI.mapMode==='pol'?FSH:2;
   if(z<=GEO_T0){
-    if(f===2&&TCH.wst===2&&z>=.85){
-      const size=TCH.P,midX=(vx0+vx1)/2,midY=(vy0+vy1)/2;
-      for(let y=Math.floor(vy0/size);y<vy1/size;y++)for(let x=Math.floor(vx0/size);x<vx1/size;x++)
-        tchQueue(1,f,x,y,Math.hypot((x+.5)*size-midX,(y+.5)*size-midY));
+    if(TCH.wst===2&&z>=.85){
+      warm167(vx0,vy0,vx1,vy1,f,0);
+      warm167(vx0,vy0,vx1,vy1,f===2?FSH:2,5000);
     }
     tchPrefetchTarget(z,dpr,f);tchPump();return null;
   }
@@ -269,10 +280,11 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
     else if(TCH.wst!==1&&!TCH.m.has(key)&&performance.now()-start<12)
       TCH.m.set(key,{...tchBuild(L,f,cx,cy),use:++TCH.use});
     let src=tchTileSources(TCH.m,P,TCH.LV,L,f,cx,cy);
-    if(!src&&f===2){
-      const x=Math.floor(cx/L),y=Math.floor(cy/L),e=TCH.m.get('1:2:'+x+':'+y);
-      if(e)src={exact:false,tiles:[{L:1,x,y,e}]};
-      else if(worker)tchQueue(1,f,x,y,-2e4+d,true);
+    if(!src){
+      const base=coarse167(f),x=Math.floor(cx*base/L),y=Math.floor(cy*base/L);
+      const e=TCH.m.get(base+':'+f+':'+x+':'+y);
+      if(e)src={exact:false,tiles:[{L:base,x,y,e}]};
+      else if(worker)tchQueue(base,f,x,y,-2e4+d,true);
     }
     if(!src){
       TCH.empty++;
@@ -284,15 +296,16 @@ function terrainPrepare(vx0,vy0,vx1,vy1,z,dpr) {
     }
     if(!src.exact){
       TCH.sub++;
-      if(worker&&src.tiles[0].L===1&&L>=6)tchQueue(3,f,Math.floor(cx*3/L),Math.floor(cy*3/L),-1e4+d,true);
+      if(worker&&src.tiles[0].L<=1&&L>=6)tchQueue(3,f,Math.floor(cx*3/L),Math.floor(cy*3/L),-1e4+d,true);
     }
     for(const tile of src.tiles)tile.e.use=++TCH.use;
     plan.push({cx,cy,L,tiles:src.tiles});
   }
   if(worker){
     tchPrefetchTarget(z,dpr,f);
+    warm167(vx0,vy0,vx1,vy1,f===2?FSH:2,3000);
     const margin=Math.max(CS,(vx1-vx0)*.35);
-    if(f===2){
+    {
       const span=P/3;
       for(let y=Math.floor((vy0-margin)/span);y<(vy1+margin)/span;y++)
        for(let x=Math.floor((vx0-margin)/span);x<(vx1+margin)/span;x++)

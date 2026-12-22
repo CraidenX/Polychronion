@@ -209,6 +209,16 @@ const server=http.createServer((req,res)=>{
       terrainLive(c,0,0,P/6,P/6,6,1,{x:0,y:0},{f:FSH,plan:[{cx:0,cy:0,L:6,tiles:[{L:6,x:0,y:0,e:tile}]}]});
       let rgba=[...c.getImageData(128,128,1,1).data];
       assert(rgba.join(',')==='119,85,51,255','terrain replacement not opaque '+rgba);
+      // Every parent fallback must put the same world point at the same
+      // fractional screen position. Only the clip rectangle is rounded.
+      for(const L of [0.5,1,3,6]){
+        const before=c.drawImage.bind(c);let args;
+        c.drawImage=(...a)=>{args=a;before(...a)};
+        const v={x:-.27,y:-.39};
+        terrainLive(c,0,0,P/6,P/6,6,1,v,{f:FSH,plan:[{cx:0,cy:0,L:6,tiles:[{L,x:0,y:0,e:tile}]}]});
+        c.drawImage=before;
+        assert(Math.abs(args[1]+6/L-v.x)<1e-6&&Math.abs(args[2]+6/L-v.y)<1e-6,'rounded world origin');
+      }
       // The dry pass must not expose the clean background if a tile is pending.
       const H={idx:{T:512},has:new Set(['0_0']),img:new Map([['0_0',{ok:false}]]),use:0};
       assert(drawHiTiles(null,0,0,100,100,null,H)===false,'pending ground considered ready');
